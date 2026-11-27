@@ -144,6 +144,8 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     return file(pathname, res);
   });
 
+  // Changes made before chokidar's first scan finishes are never reported, so listen only after it.
+  await new Promise<void>((ready) => watcher.once("ready", () => ready()));
   try {
     await new Promise<void>((ready, fail) => {
       server.once("error", fail);

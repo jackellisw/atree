@@ -29536,6 +29536,7 @@ data: ${json3}
     if (pathname === "/events") return events(req, res);
     return file2(pathname, res);
   });
+  await new Promise((ready) => watcher.once("ready", () => ready()));
   try {
     await new Promise((ready, fail) => {
       server.once("error", fail);

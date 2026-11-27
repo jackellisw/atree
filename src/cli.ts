@@ -5,8 +5,10 @@ import { Command } from "commander";
 import openBrowser from "open";
 import { z } from "zod";
 import { HookPayload, applyMark } from "./hooks.js";
+import { launch } from "./launch.js";
 import {
   type Graph,
+  GraphError,
   MarkStatus,
   type Node,
   addDependency,
@@ -52,11 +54,16 @@ program
   .option("--kind <kind>", "head or thread", "thread")
   .option("--mode <mode>", "discuss or build (threads only)")
   .option("--parent <id>", "the head this node belongs to")
+  .option("--brief <text>", "what the piece does and which files it owns; launch puts it in the prompt")
   .description("add a node; threads start queued")
   .action(
-    command((id: string, opts: { title: string; kind: string; mode?: string; parent?: string }) => {
-      const node = newNode({ id, ...opts }, now());
-      store.update(repo(), (g) => addNode(g, node));
+    command((id: string, opts: { title: string; kind: string; mode?: string; parent?: string; brief?: string }) => {
+      const { brief, ...fields } = opts;
+      if (brief !== undefined && brief.trim() === "") throw new GraphError("--brief needs text");
+      const node = newNode({ id, ...fields }, now());
+      const root = repo();
+      store.update(root, (g) => addNode(g, node));
+      if (brief !== undefined) store.writeBrief(root, node.id, brief);
     }),
   );
 
@@ -71,6 +78,12 @@ program
       store.update(repo(), (g) => addDependency(g, a, b, now()));
     }),
   );
+
+program
+  .command("launch")
+  .argument("<id>", "a ready thread")
+  .description("start the Claude Code session for a ready thread: discuss in a tmux window, build with claude --bg")
+  .action(command((id: string) => console.log(launch(repo(), parseNodeId(id), process.env))));
 
 program
   .command("done")

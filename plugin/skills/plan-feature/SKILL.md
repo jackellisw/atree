@@ -1,0 +1,64 @@
+---
+name: plan-feature
+description: Split a feature into pieces of work, write them to the agent-tree graph, and start one Claude Code session for each piece that is ready. Use when the user wants to plan a feature for parallel sessions, or says "plan this feature" or "agent-tree plan".
+---
+
+# Plan a feature
+
+Turn the user's feature into a graph of pieces, then start a session for each piece that can start now.
+
+## 1. Split the feature
+
+- Make each piece one session's work, ending in one branch and one PR straight to main.
+- Split along file and module boundaries. Two pieces that can run at the same time must not edit the same files. If they would, merge them or make one depend on the other.
+- Use `discuss` for a piece that needs the user's decisions. Use `build` for a piece a session can do alone.
+- Put related pieces under a head if that helps. A head is a grouping only and has no session.
+- Add a dependency only where one piece needs another piece's result.
+
+## 2. Write the graph
+
+Run these from the repo root:
+
+- `agent-tree init "<feature>"`
+- `agent-tree add <id> --title "<title>" --mode discuss|build --parent <head> --brief "<brief>"` for each piece. Leave out `--parent` for a piece with no head. `agent-tree add <id> --kind head --title "<title>"` adds a head.
+- `agent-tree depends <id> <on-id>` for each dependency.
+
+Ids are lowercase slugs. An id is also the name of the piece's worktree and session.
+
+The brief says what the piece does and names the files or folders it owns. `launch` puts the brief in the session's prompt and tells the session to keep to those files.
+
+## 3. Confirm, then launch
+
+Show the user the output of `agent-tree status`. Pieces marked `ready` can start now. Ask the user to confirm the plan. Change it if they ask.
+
+When the user confirms, run `agent-tree launch <id>` for each ready piece:
+
+- A discuss piece opens in a new tmux window, because it needs the user.
+- A build piece runs in the background with `claude --bg`.
+
+Each session runs `agent-tree done <id>` when its piece is finished. After that, run `agent-tree status` again and launch the pieces that became ready. The user can watch the graph with `/agent-tree`.
+
+If `launch` fails with `Workspace not trusted`, ask the user to run `claude` once in the repo and accept the trust prompt. Then launch again.
+
+## Example
+
+Webhook delivery in 4 pieces. The retry policy needs the user, so it is a discuss piece. The worker needs the policy and the delivery store. The log page reads the store.
+
+```sh
+agent-tree init "Webhook delivery v1"
+agent-tree add webhooks --kind head --title "Webhook delivery"
+agent-tree add retry-policy --parent webhooks --mode discuss --title "Retry policy" \
+  --brief "Settle the retry count, the backoff and when a delivery is dropped. Write the result to docs/webhooks/retry-policy.md. Owns that file only."
+agent-tree add delivery-store --parent webhooks --mode build --title "Delivery store" \
+  --brief "Add the deliveries table and its queries. Owns src/db/migrations/ and src/db/deliveries.ts."
+agent-tree add delivery-worker --parent webhooks --mode build --title "Delivery worker" \
+  --brief "Send queued deliveries and retry them as docs/webhooks/retry-policy.md says. Owns src/webhooks/worker.ts and test/webhooks/worker.test.ts."
+agent-tree add delivery-log --parent webhooks --mode build --title "Delivery log page" \
+  --brief "Show each delivery and its attempts. Owns src/web/deliveries/."
+agent-tree depends delivery-worker retry-policy
+agent-tree depends delivery-worker delivery-store
+agent-tree depends delivery-log delivery-store
+agent-tree status
+```
+
+`status` marks `retry-policy` and `delivery-store` ready. After the user confirms, run `agent-tree launch retry-policy` and `agent-tree launch delivery-store`.

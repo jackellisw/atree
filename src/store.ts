@@ -1,9 +1,9 @@
-// The only module that writes graph.json.
+// The only module that writes under .agent-tree/: graph.json and the piece briefs.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
-import { type Graph, GraphError, parseGraph } from "./schema.js";
+import { type Graph, GraphError, type NodeId, parseGraph } from "./schema.js";
 
 export class NotARepo extends Error {
   override name = "NotARepo";
@@ -33,6 +33,7 @@ export function findRepoRoot(cwd: string): string {
 
 const dir = (root: string) => join(root, ".agent-tree");
 const graphFile = (root: string) => join(dir(root), "graph.json");
+const briefFile = (root: string, id: NodeId) => join(dir(root), "briefs", `${id}.md`);
 
 export function load(root: string): Graph {
   let text: string;
@@ -77,9 +78,23 @@ export function update(root: string, fn: (graph: Graph) => Graph): Graph {
 }
 
 function write(root: string, graph: Graph): void {
-  const tmp = join(dir(root), `graph.json.${process.pid}.${Date.now()}.tmp`);
-  writeFileSync(tmp, JSON.stringify(graph, null, 2) + "\n");
-  renameSync(tmp, graphFile(root));
+  writeThenRename(graphFile(root), JSON.stringify(graph, null, 2) + "\n");
+}
+
+/** A piece's brief: what it does and which files it owns. Kept beside graph.json, not in it. */
+export function writeBrief(root: string, id: NodeId, text: string): void {
+  mkdirSync(dirname(briefFile(root, id)), { recursive: true });
+  writeThenRename(briefFile(root, id), text.trim() + "\n");
+}
+
+export function readBrief(root: string, id: NodeId): string | null {
+  return existsSync(briefFile(root, id)) ? readFileSync(briefFile(root, id), "utf8").trim() : null;
+}
+
+function writeThenRename(file: string, text: string): void {
+  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, text);
+  renameSync(tmp, file);
 }
 
 // proper-lockfile's sync API takes no retries, so lockSync retries by hand.

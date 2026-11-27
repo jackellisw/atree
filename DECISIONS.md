@@ -50,9 +50,19 @@ These follow from the spec and the approved changes. None of them changes the sp
 - `open` honours `$BROWSER` and passes it to the `open` package as the app. Tests point it at a stub script, so no window opens.
 - The viewer lays the graph out left to right: each node sits one column right of the furthest node it waits on, so heads sit right of their children. Solid lines are parent links and dashed lines are `depends_on`.
 - The Playwright check runs with `npm run test:e2e`, not `npm test`, because it needs a downloaded browser (`npx playwright install chromium`).
+- `add --brief <text>` writes the piece's brief to `.agent-tree/briefs/<id>.md` through `store.ts`. `graph.json` keeps its schema. The brief is written after the node is added, so a refused `add` leaves no brief. An empty brief is refused.
+- `launch` checks that the node is a ready thread and saves a discuss piece's session id in one `store.update`, under the lock. It spawns only after that write. A build launch writes nothing.
+- `launch` leaves the status `queued`. The first `UserPromptSubmit` hook sets `building`. A second `launch` before that hook fires starts a second session. A spawn that fails exits 1 and keeps the saved id. A retry saves a new one.
+- Claude runs from the repo root, even when `launch` runs in a subfolder or worktree.
+- Discuss pieces open with `tmux new-window -d`. Inside tmux (`$TMUX` set) the window goes in the current session. Outside tmux it goes in a session named `agent-tree`. `launch` checks with `has-session -t =agent-tree` and creates the session when it is missing, then prints the attach command. `-d` keeps the user's view where it is when several pieces launch.
+- The claude arguments follow `--` as separate arguments, so tmux runs claude without a shell and the prompt needs no quoting. This was checked against tmux 3.8 on a private socket.
+- The prompt text lives in `src/launch.ts`. A piece with no brief is told to ask the user which files it owns.
+- There is no `launch --ready`. The planning skill launches each piece that `agent-tree status` marks `ready`.
+- The phase 3 check runs the one ```sh block in `plan-feature/SKILL.md`. It reads the dependencies from the block's `depends` lines and the ready pieces from `status`, so the check follows the example if the example changes.
+- `plugin.json` holds only name, version and description. Claude Code finds `skills/` and `hooks/hooks.json` at their default paths.
 
 ## Open items
 
 - `Notification` cannot be captured headlessly. The spike drives an interactive session in tmux to capture it, so the fixtures are real but the capture step is not a pure `claude -p` script.
 - The hook commands call `agent-tree` from `PATH`. Phase 4 decides how the plugin finds the CLI.
-- A repo must be trusted in Claude Code before `launch` can start a `--bg` session. `launch` reports Claude's error as it is. It does not accept the trust prompt for the user.
+- A repo must be trusted in Claude Code before `launch` can start a `--bg` session. `launch` reports Claude's error as it is. It does not accept the trust prompt for the user. The plan-feature skill tells the user how to accept it.

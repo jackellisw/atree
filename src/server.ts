@@ -2,7 +2,7 @@ import { createReadStream, statSync } from "node:fs";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { watch } from "chokidar";
-import type { Activity, NodeId } from "./schema.js";
+import type { Activity, ActivityMessage, NodeId } from "./schema.js";
 import * as store from "./store.js";
 
 export const DEFAULT_PORT = 4317;
@@ -58,7 +58,7 @@ export async function startServer(opts: { root: string; port: number; webDir: st
 
   const send = (res: ServerResponse, json: string) => res.write(`data: ${json}\n\n`);
   const sendActivity = (res: ServerResponse, json: string) => res.write(`event: activity\ndata: ${json}\n\n`);
-  const activityJson = (id: NodeId, activity: Activity) => JSON.stringify({ id, ...activity });
+  const activityJson = (id: NodeId, activity: Activity) => JSON.stringify({ id, ...activity } satisfies ActivityMessage);
 
   const graphFile = join(root, ".atree", "graph.json");
   // At depth 0 chokidar 6 never reports graph.json inside a .atree/ created after the watch starts, so watch at depth 1.
@@ -76,7 +76,7 @@ export async function startServer(opts: { root: string; port: number; webDir: st
   watcher.on("error", keepLastGraphOnScreen);
 
   function activityChanged(id: NodeId, unlinked: boolean): void {
-    let json = JSON.stringify({ id, gone: true });
+    let json = JSON.stringify({ id, gone: true } satisfies ActivityMessage);
     if (!unlinked) {
       const activity = store.loadActivity(root, id);
       if (activity === null) return;

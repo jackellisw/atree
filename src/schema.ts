@@ -47,6 +47,10 @@ export const Activity = z.object({
 });
 export type Activity = z.infer<typeof Activity>;
 
+/** One `event: activity` message on /events: a thread's latest activity, or word that it has none any more. */
+export const ActivityMessage = z.union([Activity.extend({ id: NodeId }), z.object({ id: NodeId, gone: z.literal(true) })]);
+export type ActivityMessage = z.infer<typeof ActivityMessage>;
+
 export const Graph = z
   .object({
     version: z.literal(1),

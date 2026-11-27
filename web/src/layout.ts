@@ -1,7 +1,7 @@
 import type { Graph, Node, NodeId } from "../../src/schema.js";
 
 /** Every card is one size, so each tree is a grid: one row per level, one column per piece. */
-export const CARD = { width: 184, height: 92 };
+export const CARD = { width: 184, height: 112 };
 export const GAP = { x: 16, y: 56, tree: 56 };
 export const PITCH = CARD.height + GAP.y;
 const CORNER = { tree: 8, hook: 10 };

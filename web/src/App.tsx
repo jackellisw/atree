@@ -14,54 +14,89 @@ import {
   useReactFlow,
   useViewportStore,
 } from "@xyflow/react";
-import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { type Graph, type Node, type NodeId, type Status, headStatus, isDone, parseGraph, waiters } from "../../src/schema.js";
+import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  type Activity,
+  ActivityMessage,
+  type Graph,
+  type Node,
+  type NodeId,
+  type Status,
+  headStatus,
+  isDone,
+  parseGraph,
+  waiters,
+} from "../../src/schema.js";
 import { CARD, type Link, type Plan, layout, rootOf, roots } from "./layout.js";
 
 /** Head: a goal. Draft: a planned thread no session has started. Thread: a thread a session has started. */
 type Kind = "head" | "draft" | "thread";
 type Tone = "waiting" | "blocked" | "ready" | "building" | "needs_you" | "done";
 
-type Piece = { node: Node; kind: Kind; tone: Tone; label: string; unblocks: number };
+/** `doing`: what the session is doing right now, kept only on a thread that is building or needs you. */
+type Piece = { node: Node; kind: Kind; tone: Tone; label: string; unblocks: number; doing: Activity | null };
 
 const KIND_LABEL: Record<Kind, string> = { head: "Head", draft: "Draft", thread: "Thread" };
 const THREAD_LABEL: Record<Status, string> = { queued: "Starting", building: "Building", needs_you: "Needs you", done: "Done" };
 
-function toPiece(graph: Graph, node: Node): Piece {
+function toPiece(graph: Graph, node: Node, activity: Activity | undefined): Piece {
   const unblocks = waiters(graph, node.id).size;
+  const doing = null;
   if (node.kind === "head") {
-    if (isDone(graph, node.id)) return { node, kind: "head", tone: "done", label: "Done", unblocks };
+    if (isDone(graph, node.id)) return { node, kind: "head", tone: "done", label: "Done", unblocks, doing };
     const { done, total } = headStatus(graph, node.id);
-    return { node, kind: "head", tone: "waiting", label: `Waiting ${done}/${total}`, unblocks };
+    return { node, kind: "head", tone: "waiting", label: `Waiting ${done}/${total}`, unblocks, doing };
   }
   if (node.status !== "queued" || node.session_id !== null) {
     const tone = node.status === "queued" ? "building" : node.status;
-    return { node, kind: "thread", tone, label: THREAD_LABEL[node.status], unblocks };
+    const live = tone === "building" || tone === "needs_you";
+    return { node, kind: "thread", tone, label: THREAD_LABEL[node.status], unblocks, doing: live ? (activity ?? null) : null };
   }
   const blockers = node.depends_on.filter((d) => !isDone(graph, d));
-  if (blockers.length === 0) return { node, kind: "draft", tone: "ready", label: "Ready to launch", unblocks };
+  if (blockers.length === 0) return { node, kind: "draft", tone: "ready", label: "Ready to launch", unblocks, doing };
   const on = blockers.length === 1 ? graph.nodes.find((n) => n.id === blockers[0])!.title : String(blockers.length);
-  return { node, kind: "draft", tone: "blocked", label: `Waiting on ${on}`, unblocks };
+  return { node, kind: "draft", tone: "blocked", label: `Waiting on ${on}`, unblocks, doing };
 }
 
 const byUnblocks = (a: Piece, b: Piece) => b.unblocks - a.unblocks || a.node.id.localeCompare(b.node.id);
 
 type Connection = "connecting" | "live" | "lost";
 
-/** EventSource reconnects on its own after a drop. */
-function useGraph(): { graph: Graph | null; connection: Connection } {
+type Live = { graph: Graph | null; activity: ReadonlyMap<NodeId, Activity>; connection: Connection };
+
+/**
+ * The graph arrives as default messages and each thread's activity as `event: activity` messages. EventSource
+ * reconnects on its own after a drop; the server resends every current activity on connect, so the map starts over.
+ */
+function useLive(): Live {
   const [graph, setGraph] = useState<Graph | null>(null);
+  const [activity, setActivity] = useState<ReadonlyMap<NodeId, Activity>>(new Map());
   const [connection, setConnection] = useState<Connection>("connecting");
   useEffect(() => {
     const source = new EventSource("/events");
-    source.onopen = () => setConnection("live");
+    source.onopen = () => {
+      setConnection("live");
+      setActivity(new Map());
+    };
     source.onerror = () => setConnection("lost");
     source.onmessage = (event: MessageEvent<string>) => {
       setGraph(parseGraph(JSON.parse(event.data)));
     };
+    source.addEventListener("activity", (event: MessageEvent<string>) => {
+      const message = ActivityMessage.parse(JSON.parse(event.data));
+      setActivity((before) => {
+        const after = new Map(before);
+        if ("gone" in message) after.delete(message.id);
+        else {
+          const { id, ...latest } = message;
+          after.set(id, latest);
+        }
+        return after;
+      });
+    });
     return () => source.close();
   }, []);
-  return { graph, connection };
+  return { graph, activity, connection };
 }
 
 function useChangeCounts(pieces: Piece[]): Map<NodeId, number> {
@@ -120,12 +155,44 @@ function Glyph({ tone, head = false }: { tone: Tone; head?: boolean }) {
 
 const cls = (...names: (string | false)[]) => names.filter(Boolean).join(" ");
 
+/** What a session asks or says gets a second line when there is room. Tool lines change often, so they keep to one. */
+const WORTH_TWO_LINES = new Set<Activity["kind"]>(["permission", "said"]);
+
+/** The latest thing a session did. A new text remounts it, which plays its quiet change cue. */
+function Doing({ activity, room = 1, testId }: { activity: Activity; room?: 1 | 2; testId?: string }) {
+  const two = room === 2 && WORTH_TWO_LINES.has(activity.kind);
+  return (
+    <span
+      key={activity.text}
+      className={cls("doing", `doing--${activity.kind}`, two && "doing--two")}
+      data-testid={testId}
+      title={activity.text}
+    >
+      {activity.text}
+    </span>
+  );
+}
+
+/** How many lines an element's text wraps to, kept current as fonts load and text changes. */
+function useLineCount(ref: RefObject<HTMLElement | null>): number {
+  const [lines, setLines] = useState(1);
+  useLayoutEffect(() => {
+    const el = ref.current!;
+    const observer = new ResizeObserver(() => setLines(Math.round(el.offsetHeight / parseFloat(getComputedStyle(el).lineHeight))));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [ref]);
+  return lines;
+}
+
 type CardData = { piece: Piece; progress: number; onRoute: boolean; pointed: boolean; changes: number };
 type CardNode = FlowNode<CardData, "card">;
 
 function CardView({ data }: NodeProps<CardNode>) {
   const { piece, progress, onRoute, pointed, changes } = data;
   const { node, kind, tone, label } = piece;
+  const title = useRef<HTMLDivElement>(null);
+  const titleLines = useLineCount(title);
   return (
     <div
       className={cls("card", `card--${kind}`, `tone--${tone}`, onRoute && "on-route", pointed && "is-pointed")}
@@ -141,7 +208,10 @@ function CardView({ data }: NodeProps<CardNode>) {
         {node.kind === "thread" && <span className="card__mode">{node.mode === "discuss" ? "Discuss" : "Build"}</span>}
         {piece.unblocks > 0 && <span className="card__unblocks">unblocks {piece.unblocks}</span>}
       </div>
-      <div className="card__title">{node.title}</div>
+      <div className="card__title" ref={title}>
+        {node.title}
+      </div>
+      {piece.doing && <Doing activity={piece.doing} room={titleLines > 1 ? 1 : 2} testId={`activity-${node.id}`} />}
       <div className="card__status">
         <span data-testid={`status-${node.id}`} title={label}>
           {label}
@@ -312,6 +382,7 @@ function Filters(props: {
       <button
         type="button"
         className={`chip tone--${p.tone}`}
+        title={p.doing?.text}
         onClick={() => focus(p.node.id)}
         onMouseEnter={() => onPoint(p.node.id)}
         onMouseLeave={() => onPoint(null)}
@@ -321,6 +392,7 @@ function Filters(props: {
         {(changes.get(p.node.id) ?? 0) > 0 && <span key={changes.get(p.node.id)} className="flash" aria-hidden="true" />}
         <Glyph tone={p.tone} />
         <span className="chip__title">{p.node.title}</span>
+        {p.doing && <Doing activity={p.doing} />}
         <span className="chip__count">
           unblocks <b>{p.unblocks}</b>
         </span>
@@ -395,9 +467,9 @@ function onCardFocus(target: EventTarget, point: (id: NodeId | null) => void): v
 const CONNECTION_LABEL: Record<Connection, string> = { connecting: "Connecting", live: "Live", lost: "Reconnecting" };
 
 export function App() {
-  const { graph, connection } = useGraph();
+  const { graph, activity, connection } = useLive();
   const plan = useMemo<Plan>(() => (graph ? layout(graph) : { positions: new Map(), links: [] }), [graph]);
-  const pieces = useMemo(() => (graph ? graph.nodes.map((n) => toPiece(graph, n)) : []), [graph]);
+  const pieces = useMemo(() => (graph ? graph.nodes.map((n) => toPiece(graph, n, activity.get(n.id))) : []), [graph, activity]);
   const changes = useChangeCounts(pieces);
   const needsYou = pieces.filter((p) => p.tone === "needs_you").sort(byUnblocks);
   const ready = pieces.filter((p) => p.tone === "ready").sort(byUnblocks);

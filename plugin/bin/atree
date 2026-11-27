@@ -25394,6 +25394,7 @@ var Activity = external_exports.object({
   kind: external_exports.enum(["tool", "permission", "said", "working"]),
   text: external_exports.string()
 });
+var ActivityMessage = external_exports.union([Activity.extend({ id: NodeId }), external_exports.object({ id: NodeId, gone: external_exports.literal(true) })]);
 var Graph = external_exports.object({
   version: external_exports.literal(1),
   feature: external_exports.string().min(1),

@@ -240,3 +240,17 @@ test("Shift-Enter in the finder on a piece under another root shows every root, 
   await expect(page.getByTestId("node-worker")).toBeVisible();
   await clearOfPanel(page, "worker");
 });
+
+test("the panel names the pieces it lists as the ones it unblocks directly, beside the count of all it unblocks", async ({ page }) => {
+  const { root } = await plan();
+  const { url } = await serve(root);
+  await page.goto(url);
+  await page.getByTestId("rf__node-schema").focus();
+  await page.keyboard.press("i");
+  const details = panel(page);
+  await expect(details.getByRole("heading", { level: 2 })).toHaveText("Event schema");
+  await expect(details).toContainText("unblocks 3");
+  const direct = details.getByRole("region", { name: "Directly unblocks" });
+  await expect(direct.getByRole("heading", { level: 3 })).toHaveText("Directly unblocks");
+  await expect(direct.getByRole("button")).toHaveText([/^Webhooks/, /^Delivery API/]);
+});

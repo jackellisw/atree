@@ -314,7 +314,7 @@ export function Details({ piece, waitsOn, unblocks, activity, canOpen, onShow, o
           </details>
         )}
         <Links label="Waits on" testId="waits-on" pieces={waitsOn} onShow={onShow} />
-        <Links label="Unblocks" testId="unblocks" pieces={unblocks} onShow={onShow} />
+        <Links label="Directly unblocks" testId="unblocks" pieces={unblocks} onShow={onShow} />
       </div>
       <section className="details__conversation" aria-label="Conversation">
         <h3>

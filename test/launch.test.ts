@@ -3,10 +3,11 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "n
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
-import { CLI, ENV, cli, graphText, node, ok, readGraph, tempDir, tempRepo } from "./helpers.js";
+import { CLI, ENV, cli, graphText, node, ok, payload, readGraph, tempDir, tempRepo, worktreeDir } from "./helpers.js";
 
 const PLUGIN = fileURLToPath(new URL("../plugin/", import.meta.url));
 const SKILL = join(PLUGIN, "skills", "plan-feature", "SKILL.md");
+const S1 = "11111111-1111-4111-8111-111111111111";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 type Call = { argv: string[]; cwd: string };
@@ -293,6 +294,19 @@ describe("what earlier pieces decided reaches the prompt", () => {
     }
     expect(prompt).not.toContain("other decided this.");
     expect(prompt).not.toContain("g2 (");
+  });
+
+  test("context adds nothing the launch prompt already said, then only what finishes later", async () => {
+    const s = stubs();
+    const root = await plan();
+    expect((await launch(root, "target", s)).code).toBe(0);
+    const prompt = () => cli(root, ["context"], payload("UserPromptSubmit", S1, worktreeDir(root, "target")));
+    expect(await prompt()).toEqual({ code: 0, stdout: "", stderr: "" });
+    await ok(root, ["add", "late", "--title", "Late part", "--mode", "build", "--parent", "target"]);
+    await ok(root, ["done", "late", "--summary", "late decided this."]);
+    const r = await prompt();
+    expect(r.stdout).toContain("late decided this.");
+    expect(r.stdout).not.toContain("dep decided this.");
   });
 
   test("a piece with nothing decided before it gets no such section", async () => {

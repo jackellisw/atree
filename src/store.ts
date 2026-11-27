@@ -91,6 +91,25 @@ export const readBrief = (root: string, id: NodeId) => readNote(root, "briefs", 
 export const writeSummary = (root: string, id: NodeId, text: string) => writeNote(root, "summaries", id, text);
 export const readSummary = (root: string, id: NodeId) => readNote(root, "summaries", id);
 
+const toldFile = (root: string, id: NodeId) => join(dir(root), "told", `${id}.json`);
+
+/** The done pieces a thread's session has been told about, by its launch prompt or by `context`. */
+export function readTold(root: string, id: NodeId): NodeId[] {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(toldFile(root, id), "utf8"));
+  } catch {
+    return [];
+  }
+  const parsed = NodeId.array().safeParse(raw);
+  return parsed.success ? parsed.data : [];
+}
+
+export function writeTold(root: string, id: NodeId, told: NodeId[]): void {
+  mkdirSync(dirname(toldFile(root, id)), { recursive: true });
+  writeThenRename(toldFile(root, id), JSON.stringify(told) + "\n");
+}
+
 const activityDir = (root: string) => join(dir(root), "activity");
 const activityFile = (root: string, id: NodeId) => join(activityDir(root), `${id}.json`);
 

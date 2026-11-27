@@ -54,7 +54,7 @@ function launchPrompt(feature: string, n: Thread, brief: string | null, decided:
       "Rules:",
       "- Keep to the files and modules the brief names. Other pieces run in parallel and own the rest.",
       "- Use one branch and one PR for this piece, straight to main.",
-      `- If this piece is too big for one session, split it into child pieces, each owning files of its own inside this piece's files. For each child run \`atree add <child-id> --parent ${n.id} --mode discuss|build --title "<title>" --brief "<what it does and the files it owns>"\`. Run \`atree depends <child-id> <other-child-id>\` where one child needs another's result, then \`atree launch <child-id>\` for each child that \`atree status\` marks ready. This piece waits on its children.`,
+      `- If this piece is too big for one session, split it into child pieces, each owning files of its own inside this piece's files. For each child run \`atree add <child-id> --parent ${n.id} --mode discuss|build --title "<title>" --brief "<what it does and the files it owns>"\`. Run \`atree depends <child-id> <other-child-id>\` where one child needs another's result, then \`atree launch <child-id>\` for each child that \`atree status\` marks ready. Keep this session going: this piece waits on its children, and each child's summary reaches you here with the next message after it finishes.`,
       `- When the piece is finished, run \`atree done ${n.id} --summary "<what you decided or built, and what the next pieces must know, in a few lines>"\`.`,
     ].join("\n"),
   ].join("\n\n");
@@ -72,11 +72,13 @@ export function launch(root: string, id: NodeId, env: NodeJS.ProcessEnv): string
   const brief = store.readBrief(root, id);
   const sessionId = SessionId.parse(randomUUID());
   let plan!: Launch;
-  store.update(root, (g) => {
+  const graph = store.update(root, (g) => {
     const next = planLaunch(g, id, brief, (t) => store.readSummary(root, t), sessionId, new Date().toISOString());
     plan = next.launch;
     return next.graph;
   });
+  // Every piece upstream of a ready thread finished before its session starts, so context reports only what finishes later.
+  store.writeTold(root, id, upstream(graph, id).map((t) => t.id));
 
   if (plan.mode === "build") {
     run("claude", plan.claudeArgs, root);

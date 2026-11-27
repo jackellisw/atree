@@ -25742,6 +25742,21 @@ var writeBrief = (root, id, text) => writeNote(root, "briefs", id, text);
 var readBrief = (root, id) => readNote(root, "briefs", id);
 var writeSummary = (root, id, text) => writeNote(root, "summaries", id, text);
 var readSummary = (root, id) => readNote(root, "summaries", id);
+var toldFile = (root, id) => join2(dir(root), "told", `${id}.json`);
+function readTold(root, id) {
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(toldFile(root, id), "utf8"));
+  } catch {
+    return [];
+  }
+  const parsed = NodeId.array().safeParse(raw);
+  return parsed.success ? parsed.data : [];
+}
+function writeTold(root, id, told) {
+  mkdirSync(dirname(toldFile(root, id)), { recursive: true });
+  writeThenRename(toldFile(root, id), JSON.stringify(told) + "\n");
+}
 var activityDir = (root) => join2(dir(root), "activity");
 var activityFile = (root, id) => join2(activityDir(root), `${id}.json`);
 function writeActivity(root, id, activity2) {
@@ -26052,7 +26067,7 @@ ${brief ?? "No brief was written for this piece. Ask the user which files it own
       "Rules:",
       "- Keep to the files and modules the brief names. Other pieces run in parallel and own the rest.",
       "- Use one branch and one PR for this piece, straight to main.",
-      `- If this piece is too big for one session, split it into child pieces, each owning files of its own inside this piece's files. For each child run \`atree add <child-id> --parent ${n.id} --mode discuss|build --title "<title>" --brief "<what it does and the files it owns>"\`. Run \`atree depends <child-id> <other-child-id>\` where one child needs another's result, then \`atree launch <child-id>\` for each child that \`atree status\` marks ready. This piece waits on its children.`,
+      `- If this piece is too big for one session, split it into child pieces, each owning files of its own inside this piece's files. For each child run \`atree add <child-id> --parent ${n.id} --mode discuss|build --title "<title>" --brief "<what it does and the files it owns>"\`. Run \`atree depends <child-id> <other-child-id>\` where one child needs another's result, then \`atree launch <child-id>\` for each child that \`atree status\` marks ready. Keep this session going: this piece waits on its children, and each child's summary reaches you here with the next message after it finishes.`,
       `- When the piece is finished, run \`atree done ${n.id} --summary "<what you decided or built, and what the next pieces must know, in a few lines>"\`.`
     ].join("\n")
   ].join("\n\n");
@@ -26067,11 +26082,12 @@ function launch(root, id, env) {
   const brief = readBrief(root, id);
   const sessionId = SessionId.parse(randomUUID());
   let plan;
-  update(root, (g) => {
+  const graph = update(root, (g) => {
     const next = planLaunch(g, id, brief, (t) => readSummary(root, t), sessionId, (/* @__PURE__ */ new Date()).toISOString());
     plan = next.launch;
     return next.graph;
   });
+  writeTold(root, id, upstream(graph, id).map((t) => t.id));
   if (plan.mode === "build") {
     run("claude", plan.claudeArgs, root);
     return `atree: started ${id} with claude --bg`;
@@ -26088,6 +26104,23 @@ function run(file2, args, cwd) {
   const r = spawnSync(file2, args, { cwd, stdio: "inherit" });
   if (r.error) throw new Error(`could not run ${file2}: ${r.error.message}`);
   if (r.status !== 0) throw new Error(`${file2} exited ${r.status ?? r.signal}`);
+}
+
+// src/rollup.ts
+function rollUp(root, payload) {
+  const graph = load(root);
+  const thread = findThread(graph, root, payload);
+  if (!thread) return "";
+  const told = readTold(root, thread.id);
+  const fresh = upstream(graph, thread.id).filter((t) => t.status === "done" && !told.includes(t.id));
+  if (fresh.length === 0) return "";
+  writeTold(root, thread.id, [...told, ...fresh.map((t) => t.id)]);
+  const finished = fresh.map((t) => {
+    const summary = readSummary(root, t.id);
+    return summary === null ? `${t.id} (${t.title}) is done. It left no summary.` : `${t.id} (${t.title}) is done. Its summary:
+${summary}`;
+  });
+  return [`atree: pieces that ${thread.id} waits on finished since your last message.`, ...finished].join("\n\n") + "\n";
 }
 
 // src/server.ts
@@ -29951,6 +29984,12 @@ async function activity() {
   const startedAt = new Date(performance.timeOrigin).toISOString();
   writeActivity(root, thread.id, activityFor(payload.data, root, thread, startedAt));
 }
+program2.command("context").description("hook entry point: read a UserPromptSubmit payload on stdin and print what finished since the session last heard").allowExcessArguments().allowUnknownOption().action(
+  neverFailAHook(async () => {
+    const payload = HookPayload.safeParse(JSON.parse(await readStdin()));
+    if (payload.success) process.stdout.write(rollUp(repo(), payload.data));
+  })
+);
 async function readStdin() {
   if (process.stdin.isTTY) return "";
   let input2 = "";

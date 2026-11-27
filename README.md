@@ -45,6 +45,7 @@ In a Claude Code session in your repo:
 | `atree open` | Opens the viewer, and starts its server if it is not running |
 | `atree serve` | Runs the viewer's server on port 4317, or on `ATREE_PORT` |
 | `atree mark building\|needs_you` | Updates a piece from a hook payload on stdin. The plugin's hooks call it |
+| `atree context` | Prints, for a running session, what the pieces it waits on decided since its last message. The plugin's `UserPromptSubmit` hook calls it |
 
 ## Try it without a project
 

@@ -7,6 +7,7 @@ import { z } from "zod";
 import { ActivityPayload, HookPayload, activityFor, applyMark, findThread } from "./hooks.js";
 import { findSession, goto, planCommands } from "./goto.js";
 import { launch } from "./launch.js";
+import { rollUp } from "./rollup.js";
 import {
   type Graph,
   GraphError,
@@ -235,6 +236,18 @@ async function activity(): Promise<void> {
   const startedAt = new Date(performance.timeOrigin).toISOString();
   store.writeActivity(root, thread.id, activityFor(payload.data, root, thread, startedAt));
 }
+
+program
+  .command("context")
+  .description("hook entry point: read a UserPromptSubmit payload on stdin and print what finished since the session last heard")
+  .allowExcessArguments()
+  .allowUnknownOption()
+  .action(
+    neverFailAHook(async () => {
+      const payload = HookPayload.safeParse(JSON.parse(await readStdin()));
+      if (payload.success) process.stdout.write(rollUp(repo(), payload.data));
+    }),
+  );
 
 /** A hook pipes its payload in. On a terminal there is none, so this returns "" rather than wait. */
 async function readStdin(): Promise<string> {

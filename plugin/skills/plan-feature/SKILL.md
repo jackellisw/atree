@@ -38,7 +38,7 @@ When the user confirms, run `atree launch <id>` for each ready piece:
 
 Each session runs `atree done <id> --summary "<text>"` when its piece is finished, and the summary reaches the pieces that wait on it. After that, run `atree status` again and launch the pieces that became ready. The user can watch the graph with `/atree`.
 
-A session whose piece is too big splits it with `atree add <child-id> --parent <id>`, then launches the children that are ready. The piece waits on its children.
+A session whose piece is too big splits it with `atree add <child-id> --parent <id>`, then launches the children that are ready. The piece waits on its children, and each child's summary reaches that session with its next message after the child finishes.
 
 If `launch` fails with `Workspace not trusted`, ask the user to run `claude` once in the repo and accept the trust prompt. Then launch again.
 

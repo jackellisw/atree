@@ -1,3 +1,5 @@
+import "@fontsource/b612/latin-400.css";
+import "@fontsource/b612/latin-700.css";
 import "@xyflow/react/dist/style.css";
 import "./styles.css";
 import { StrictMode } from "react";

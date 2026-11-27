@@ -38,6 +38,8 @@ const TYPES: Record<string, string> = {
   ".png": "image/png",
   ".ico": "image/x-icon",
   ".json": "application/json",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
 };
 
 /** Serves `root`'s graph and the built viewer in `webDir` until the process exits. Resolves to the URL. */

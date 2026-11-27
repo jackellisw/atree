@@ -147,23 +147,28 @@ function findNode(graph: Graph, id: NodeId): Node {
   return n;
 }
 
-/** How many distinct nodes wait on this one, directly or through others. */
-export function unblocks(graph: Graph, id: NodeId): number {
-  const waiters = new Map<NodeId, NodeId[]>();
+/** The distinct nodes that wait on this one, directly or through others. */
+export function waiters(graph: Graph, id: NodeId): Set<NodeId> {
+  const direct = new Map<NodeId, NodeId[]>();
   for (const [from, targets] of waitsOnMap(graph)) {
-    for (const t of targets) waiters.set(t, [...(waiters.get(t) ?? []), from]);
+    for (const t of targets) direct.set(t, [...(direct.get(t) ?? []), from]);
   }
   const seen = new Set<NodeId>();
   const queue = [id];
   for (let cur = queue.pop(); cur !== undefined; cur = queue.pop()) {
-    for (const w of waiters.get(cur) ?? []) {
+    for (const w of direct.get(cur) ?? []) {
       if (!seen.has(w)) {
         seen.add(w);
         queue.push(w);
       }
     }
   }
-  return seen.size;
+  return seen;
+}
+
+/** How many distinct nodes wait on this one, directly or through others. */
+export function unblocks(graph: Graph, id: NodeId): number {
+  return waiters(graph, id).size;
 }
 
 /** A head's progress over its children and dependencies. Rendered "Waiting done/total" or "Done". */

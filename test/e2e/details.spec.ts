@@ -66,7 +66,13 @@ test("the card's details button opens the panel beside the graph, and its links 
   const { s, url } = await serve(root);
   await page.goto(url);
   await expect(page.getByTestId("status-api")).toHaveText("Building");
-  const before = await page.getByTestId("node-api").boundingBox();
+  /** Where api sits relative to the other cards: the layout, which the panel must not change. */
+  const layout = async () => {
+    const api = (await page.getByTestId("node-api").boundingBox())!;
+    const others = await Promise.all(["webhooks", "schema", "worker"].map(async (id) => (await page.getByTestId(`node-${id}`).boundingBox())!));
+    return others.map((b) => [Math.round(b.x - api.x), Math.round(b.y - api.y)]);
+  };
+  const before = await layout();
 
   await page.getByRole("button", { name: "Details of Delivery API", exact: true }).click();
   const details = panel(page);
@@ -78,7 +84,10 @@ test("the card's details button opens the panel beside the graph, and its links 
   await expect(details.getByTestId("activity")).toHaveText("Working on your message");
   const conversation = details.getByTestId("conversation").getByRole("listitem");
   await expect(conversation).toHaveText([new RegExp(PROMPT.replace(/\./g, "\\.")), new RegExp(TOOL_LINE)]);
-  expect(await page.getByTestId("node-api").boundingBox()).toEqual(before);
+  expect(await layout()).toEqual(before);
+  const shown = (await page.getByTestId("node-api").boundingBox())!;
+  const side = (await details.boundingBox())!;
+  expect(shown.x + shown.width, "the card on show is not under the panel").toBeLessThanOrEqual(side.x);
   await page.waitForTimeout(300);
   expect(s.calls("claude"), "the details button never opens the session").toEqual([]);
 
@@ -92,6 +101,28 @@ test("the card's details button opens the panel beside the graph, and its links 
   await page.keyboard.press("Escape");
   await expect(details).toHaveCount(0);
   await expect(page.getByTestId("rf__node-schema")).toBeFocused();
+});
+
+test("the map pans, without moving any card, so the card on show is not under the panel", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
+  const { root } = await plan();
+  const { url } = await serve(root);
+  await page.goto(url);
+  const worker = page.getByTestId("node-worker");
+  await expect(worker).toBeVisible();
+  const gap = async () => {
+    const [a, b] = [(await page.getByTestId("node-api").boundingBox())!, (await worker.boundingBox())!];
+    return [Math.round(b.x - a.x), Math.round(b.y - a.y)];
+  };
+  const before = await gap();
+  const side = 900 - 420;
+  expect((await worker.boundingBox())!.x + 184, "the plan puts worker where the panel will be").toBeGreaterThan(side);
+
+  await worker.hover();
+  await page.getByRole("button", { name: "Details of Retry worker", exact: true }).click();
+  await expect(panel(page)).toBeVisible();
+  await expect.poll(async () => (await worker.boundingBox())!.x + 184).toBeLessThanOrEqual(side);
+  expect(await gap()).toEqual(before);
 });
 
 test("a new line in the transcript shows up after the session's next hook, without a reload", async ({ page }) => {

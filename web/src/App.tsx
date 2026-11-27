@@ -325,6 +325,39 @@ function useFitTop(boxes: { x: number; y: number }[]): () => void {
   return fit;
 }
 
+/** How far a span must move to fit between lo and hi; when it cannot fit, its start goes to lo. */
+function shiftInto(start: number, end: number, lo: number, hi: number): number {
+  if (start < lo || end - start > hi - lo) return lo - start;
+  return end > hi ? hi - end : 0;
+}
+
+/**
+ * Pans the map, no more than it must, so the card on show sits clear of the details panel, or above the drawer in a
+ * narrow window. Cards keep their places in the plan; only the view moves.
+ */
+function KeepClear({ id }: { id: NodeId | null }) {
+  const flow = useReactFlow();
+  useEffect(() => {
+    if (id === null) return;
+    const frame = requestAnimationFrame(() => {
+      const card = document.querySelector(`.react-flow__node[data-id="${id}"]`)?.getBoundingClientRect();
+      const panel = document.querySelector(".details")?.getBoundingClientRect();
+      const map = document.querySelector(".react-flow")?.getBoundingClientRect();
+      if (!card || !panel || !map) return;
+      const drawer = panel.left <= map.left;
+      const right = (drawer ? map.right : panel.left) - MARGIN;
+      const bottom = (drawer ? Math.min(panel.top, map.bottom) : map.bottom) - MARGIN;
+      const dx = shiftInto(card.left, card.right, map.left + MARGIN, right);
+      const dy = shiftInto(card.top, card.bottom, map.top + MARGIN, bottom);
+      if (dx === 0 && dy === 0) return;
+      const { x, y, zoom } = flow.getViewport();
+      void flow.setViewport({ x: x + dx, y: y + dy, zoom }, { duration: reducedMotion() ? 0 : 300 });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [id, flow]);
+  return null;
+}
+
 type View = { graph: Graph; pieces: Piece[]; plan: Plan; visible: Set<NodeId>; focus: Focus; pointed: NodeId | null };
 
 type CanvasProps = View & {
@@ -700,6 +733,7 @@ export function App() {
           ) : (
             <Placeholder title="Connecting to atree serve" />
           )}
+          <KeepClear id={detailedPiece ? detailed : null} />
           {detailedPiece && (
             <Details
               key={detailedPiece.node.id}

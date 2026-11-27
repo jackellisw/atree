@@ -58,7 +58,8 @@ type Conversation =
   | { state: "loading" }
   | { state: "missing" }
   | { state: "failed"; why: string }
-  | { state: "shown"; messages: TranscriptMessage[] };
+  /** `failed`: why the latest refresh failed, while the messages it could not replace stay on show. */
+  | { state: "shown"; messages: TranscriptMessage[]; failed: string | null };
 
 async function fetchConversation(id: NodeId): Promise<Conversation> {
   let res: Response;
@@ -72,7 +73,7 @@ async function fetchConversation(id: NodeId): Promise<Conversation> {
   if (!res.ok) return { state: "failed", why: `Couldn't load the conversation: ${ErrorBody.safeParse(body).data?.error ?? `HTTP ${res.status}`}.` };
   const parsed = Transcript.safeParse(body);
   if (!parsed.success) return { state: "failed", why: "atree serve sent a conversation this page doesn't understand." };
-  return { state: "shown", messages: parsed.data.messages };
+  return { state: "shown", messages: parsed.data.messages, failed: null };
 }
 
 /** The piece's conversation, fetched again whenever `pulse` (its latest activity) changes. */
@@ -84,7 +85,8 @@ function useConversation(id: NodeId, enabled: boolean, pulse: Activity | undefin
     let alive = true;
     const t = throttle(async () => {
       const next = await fetchConversation(id);
-      if (alive) setConversation(next);
+      if (!alive) return;
+      setConversation((before) => (next.state === "failed" && before.state === "shown" ? { ...before, failed: next.why } : next));
     }, GAP_MS);
     gate.current = t;
     return () => {
@@ -215,10 +217,15 @@ function ConversationView({ piece, conversation }: { piece: Piece; conversation:
     case "failed":
       return <Empty>{conversation.why}</Empty>;
     case "shown":
-      return conversation.messages.length === 0 ? (
-        <Empty>The session has not said anything yet.</Empty>
-      ) : (
-        <Messages messages={conversation.messages} />
+      return (
+        <>
+          {conversation.failed !== null && (
+            <p className="details__notice" data-testid="conversation-notice" role="status">
+              {conversation.failed} Showing the last one loaded.
+            </p>
+          )}
+          {conversation.messages.length === 0 ? <Empty>The session has not said anything yet.</Empty> : <Messages messages={conversation.messages} />}
+        </>
       );
   }
 }

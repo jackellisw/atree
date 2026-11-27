@@ -254,3 +254,28 @@ test("the panel names the pieces it lists as the ones it unblocks directly, besi
   await expect(direct.getByRole("heading", { level: 3 })).toHaveText("Directly unblocks");
   await expect(direct.getByRole("button")).toHaveText([/^Webhooks/, /^Delivery API/]);
 });
+
+test("a failed refresh keeps the conversation on show and says so beside it", async ({ page }) => {
+  const { root, transcript } = await plan();
+  const { url } = await serve(root);
+  await page.goto(url);
+  await page.getByRole("button", { name: "Details of Delivery API", exact: true }).click();
+  const details = panel(page);
+  const conversation = details.getByTestId("conversation").getByRole("listitem");
+  await expect(conversation).toHaveCount(2);
+  await page.waitForTimeout(2500);
+
+  await page.route("**/transcript/api", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "disk on fire" }) }));
+  const hook = () => ok(root, ["activity"], payload("Stop", S_API, worktreeDir(root, "api"), { transcript_path: transcript, last_assistant_message: `Done ${Date.now()}.` }));
+  await hook();
+  const notice = details.getByTestId("conversation-notice");
+  await expect(notice).toHaveText("Couldn't load the conversation: disk on fire. Showing the last one loaded.");
+  await expect(conversation).toHaveCount(2);
+  await expect(conversation.first()).toContainText(PROMPT);
+
+  await page.unroute("**/transcript/api");
+  await page.waitForTimeout(2500);
+  await hook();
+  await expect(notice).toHaveCount(0);
+  await expect(conversation).toHaveCount(2);
+});

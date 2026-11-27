@@ -270,6 +270,16 @@
   line-height: 1.5;
 }
 
+.details__notice {
+  margin: 0 16px 8px;
+  padding: 4px 8px;
+  border-left: 2px solid var(--alarm);
+  background: color-mix(in srgb, var(--alarm) 25%, var(--black));
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
 /* The conversation hangs on one thread, the way the map hangs pieces: a knot where each turn starts. */
 .messages {
   flex: 1;

@@ -594,25 +594,23 @@ h1 {
   font-weight: 400;
 }
 
-/* Details: a quiet square that shows on hover or focus, so it never competes with the card's status. */
+/* Details: a small tab on the card's corner, outside the text, so it never squeezes the card's own lines. */
 .card__details {
+  position: absolute;
+  top: -9px;
+  right: -9px;
+  z-index: 1;
   display: grid;
-  flex: none;
   place-items: center;
-  width: 20px;
-  height: 20px;
-  margin: -3px -5px -3px auto;
+  width: 22px;
+  height: 22px;
   padding: 0;
-  border: 1px solid transparent;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--muted);
+  border: 1px solid var(--outline);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--ink);
   cursor: pointer;
   opacity: 0;
-}
-
-.card__unblocks ~ .card__details {
-  margin-left: 2px;
 }
 
 .card__details svg {
@@ -633,8 +631,7 @@ h1 {
 
 .card__details:hover,
 .card.is-detailed .card__details {
-  border-color: var(--outline);
-  background: var(--raised);
+  border-color: var(--title);
   color: var(--title);
 }
 

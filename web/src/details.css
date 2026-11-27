@@ -275,7 +275,8 @@
   flex: 1;
   min-height: 0;
   margin: 0;
-  padding: 6px 16px 20px;
+  padding: 8px 16px 20px;
+  mask-image: linear-gradient(to bottom, transparent, var(--black) 14px);
   list-style: none;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -430,6 +431,10 @@ pre + .said,
     border-radius: 10px 10px 0 0;
     box-shadow: 0 -14px 36px color-mix(in srgb, var(--black) 70%, transparent);
     animation-name: drawer-in;
+  }
+
+  .details__about {
+    max-height: 30%;
   }
 
   .details.tone--needs_you .details__head {

@@ -231,6 +231,9 @@ h1 {
 }
 
 .queue li {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 3px;
   list-style: none;
 }
 
@@ -269,6 +272,32 @@ h1 {
 
 .chip.tone--needs_you:hover {
   box-shadow: 0 0 0 1px var(--title);
+}
+
+/* The Needs-you chip opens the session; this square beside it centres the card on the map instead. */
+.chip__locate {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  padding: 0;
+  border: 1px solid var(--outline);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.chip__locate:hover {
+  border-color: var(--muted);
+  color: var(--title);
+}
+
+.chip__locate svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
 }
 
 .chip__title {
@@ -391,6 +420,70 @@ h1 {
 .react-flow__node:focus-visible .card {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+
+/* A card with a session is a button: pointer, a brighter edge and an "Open session" hint on hover or focus. */
+.react-flow__node.is-openable {
+  cursor: pointer;
+}
+
+.react-flow__node.is-openable:hover .card {
+  border-color: var(--title);
+  box-shadow: 0 0 0 1px var(--title);
+}
+
+.card__open {
+  margin-left: auto;
+  color: var(--title);
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0;
+  transition: opacity 0.12s ease-out;
+}
+
+.card__open::after {
+  content: " \2192";
+}
+
+.react-flow__node.is-openable:hover .card__open,
+.react-flow__node.is-openable:focus-visible .card__open {
+  opacity: 1;
+}
+
+.toast-region {
+  position: fixed;
+  left: 50%;
+  bottom: 24px;
+  z-index: 10;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  pointer-events: none;
+}
+
+.toast {
+  padding: 10px 14px;
+  border: 1px solid var(--muted);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--title);
+  box-shadow: 0 8px 28px color-mix(in srgb, var(--black) 80%, transparent);
+  animation: toast-in 0.18s ease-out;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast,
+  .card__open {
+    animation: none;
+    transition: none;
+  }
 }
 
 .fit-icon {

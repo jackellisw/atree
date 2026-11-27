@@ -44,7 +44,7 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 var require_polyfills = __commonJS({
   "node_modules/graceful-fs/polyfills.js"(exports, module) {
     "use strict";
-    var constants = __require("constants");
+    var constants2 = __require("constants");
     var origCwd = process.cwd;
     var cwd = null;
     var platform3 = process.env.GRACEFUL_FS_PLATFORM || process.platform;
@@ -68,7 +68,7 @@ var require_polyfills = __commonJS({
     var chdir;
     module.exports = patch;
     function patch(fs8) {
-      if (constants.hasOwnProperty("O_SYMLINK") && process.version.match(/^v0\.6\.[0-2]|^v0\.5\./)) {
+      if (constants2.hasOwnProperty("O_SYMLINK") && process.version.match(/^v0\.6\.[0-2]|^v0\.5\./)) {
         patchLchmod(fs8);
       }
       if (!fs8.lutimes) {
@@ -170,7 +170,7 @@ var require_polyfills = __commonJS({
         fs9.lchmod = function(path4, mode, callback) {
           fs9.open(
             path4,
-            constants.O_WRONLY | constants.O_SYMLINK,
+            constants2.O_WRONLY | constants2.O_SYMLINK,
             mode,
             function(err, fd) {
               if (err) {
@@ -186,7 +186,7 @@ var require_polyfills = __commonJS({
           );
         };
         fs9.lchmodSync = function(path4, mode) {
-          var fd = fs9.openSync(path4, constants.O_WRONLY | constants.O_SYMLINK, mode);
+          var fd = fs9.openSync(path4, constants2.O_WRONLY | constants2.O_SYMLINK, mode);
           var threw = true;
           var ret;
           try {
@@ -206,9 +206,9 @@ var require_polyfills = __commonJS({
         };
       }
       function patchLutimes(fs9) {
-        if (constants.hasOwnProperty("O_SYMLINK") && fs9.futimes) {
+        if (constants2.hasOwnProperty("O_SYMLINK") && fs9.futimes) {
           fs9.lutimes = function(path4, at, mt, cb) {
-            fs9.open(path4, constants.O_SYMLINK, function(er, fd) {
+            fs9.open(path4, constants2.O_SYMLINK, function(er, fd) {
               if (er) {
                 if (cb) cb(er);
                 return;
@@ -221,7 +221,7 @@ var require_polyfills = __commonJS({
             });
           };
           fs9.lutimesSync = function(path4, at, mt) {
-            var fd = fs9.openSync(path4, constants.O_SYMLINK);
+            var fd = fs9.openSync(path4, constants2.O_SYMLINK);
             var ret;
             var threw = true;
             try {
@@ -1626,7 +1626,7 @@ var require_proper_lockfile = __commonJS({
 });
 
 // src/cli.ts
-import { spawn } from "child_process";
+import { spawn as spawn2 } from "child_process";
 import { fileURLToPath as fileURLToPath2 } from "url";
 
 // node_modules/commander/lib/error.js
@@ -5398,10 +5398,10 @@ var baseOpen = async (options) => {
   let { name: app, arguments: appArguments = [] } = options.app ?? {};
   appArguments = [...appArguments];
   if (Array.isArray(app)) {
-    return tryEachApp(app, (appName) => baseOpen({
+    return tryEachApp(app, (appName2) => baseOpen({
       ...options,
       app: {
-        name: appName,
+        name: appName2,
         arguments: appArguments
       },
       [fallbackAttemptSymbol]: true
@@ -7655,8 +7655,8 @@ function emoji() {
 }
 var ipv4 = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/;
 var ipv6 = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$/;
-var mac = (delimiter) => {
-  const escapedDelim = escapeRegex(delimiter ?? ":");
+var mac = (delimiter2) => {
+  const escapedDelim = escapeRegex(delimiter2 ?? ":");
   return new RegExp(`^(?:[0-9A-F]{2}${escapedDelim}){5}[0-9A-F]{2}$|^(?:[0-9a-f]{2}${escapedDelim}){5}[0-9a-f]{2}$`);
 };
 var cidrv4 = /^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\/([0-9]|[1-2][0-9]|3[0-2])$/;
@@ -25395,6 +25395,12 @@ var Activity = external_exports.object({
   text: external_exports.string()
 });
 var ActivityMessage = external_exports.union([Activity.extend({ id: NodeId }), external_exports.object({ id: NodeId, gone: external_exports.literal(true) })]);
+var GotoOutcome = external_exports.discriminatedUnion("result", [
+  external_exports.object({ result: external_exports.literal("focused"), window: external_exports.enum(["t3code", "terminal"]), note: external_exports.string() }),
+  external_exports.object({ result: external_exports.literal("found"), note: external_exports.string() }),
+  external_exports.object({ result: external_exports.literal("opened"), command: external_exports.string() }),
+  external_exports.object({ result: external_exports.literal("copy"), command: external_exports.string() })
+]);
 var Graph = external_exports.object({
   version: external_exports.literal(1),
   feature: external_exports.string().min(1),
@@ -25638,9 +25644,10 @@ function activityFor(payload, root, thread, at) {
   }
 }
 
-// src/launch.ts
-import { randomUUID } from "crypto";
-import { spawnSync } from "child_process";
+// src/goto.ts
+import { execFile as execFile7, spawn } from "child_process";
+import { accessSync, constants } from "fs";
+import { basename as basename2, delimiter, join as join3 } from "path";
 
 // src/store.ts
 var import_proper_lockfile = __toESM(require_proper_lockfile(), 1);
@@ -25776,7 +25783,207 @@ function sleepSync(ms) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
+// src/goto.ts
+var GotoRefused = class extends Error {
+  constructor(reason, message) {
+    super(message);
+    this.reason = reason;
+  }
+  reason;
+  name = "GotoRefused";
+};
+var T3_CLASS = "com.t3tools.T3Code";
+function lineage(processes2, pid) {
+  const byPid = new Map(processes2.map((p) => [p.pid, p]));
+  const chain = [];
+  for (let p = byPid.get(pid); p && p.pid > 1 && chain.length < 64; p = byPid.get(p.ppid)) chain.push(p);
+  return chain;
+}
+var appName = (p) => basename2(p.args.split(/\s+/)[0] ?? "") || `process ${p.pid}`;
+function windowOf(chain, hypr) {
+  if (!hypr) return null;
+  const owner = chain.find((p) => hypr.includes(p.pid));
+  return owner ? { app: appName(owner), focus: ["hyprctl", "dispatch", "focuswindow", `pid:${owner.pid}`] } : null;
+}
+function viaTmux(piece, facts) {
+  const w = facts.windows.find((x) => x.name === piece.id);
+  if (!w) return null;
+  const client = [...facts.clients].sort((a, b) => Number(b.session === w.session) - Number(a.session === w.session) || b.activity - a.activity)[0];
+  if (!client) return { attach: ["tmux", "attach", "-t", w.target] };
+  const run2 = [["tmux", "select-window", "-t", w.target]];
+  if (client.session !== w.session) run2.push(["tmux", "switch-client", "-c", client.tty, "-t", `=${w.session}`]);
+  const shown = `Showing ${piece.title} in tmux on ${client.tty}.`;
+  const win = windowOf(lineage(facts.processes, client.pid), facts.hypr);
+  if (!win) return { run: run2, outcome: { result: "found", note: shown } };
+  return { run: [...run2, win.focus], outcome: { result: "focused", window: "terminal", note: `Focused ${win.app}. ${shown}` } };
+}
+var InteractiveAgent = external_exports.object({ kind: external_exports.literal("interactive"), pid: external_exports.number().int(), sessionId: external_exports.string() });
+function viaInteractive(piece, facts) {
+  if (piece.session_id === null) return null;
+  const agent = facts.agents.map((a) => InteractiveAgent.safeParse(a)).find((a) => a.success && a.data.sessionId === piece.session_id);
+  if (!agent?.success) return null;
+  const chain = lineage(facts.processes, agent.data.pid);
+  const tty = chain[0] && chain[0].tty !== "?" ? chain[0].tty : null;
+  if (chain.some((p) => /t3code/i.test(p.args))) {
+    const open4 = `Open the ${piece.title} thread there.`;
+    if (!facts.hypr) return { run: [], outcome: { result: "found", note: `It runs in T3 Code. ${open4}` } };
+    return { run: [["hyprctl", "dispatch", "focuswindow", `class:${T3_CLASS}`]], outcome: { result: "focused", window: "t3code", note: `Focused T3 Code. ${open4}` } };
+  }
+  const where = tty ? `on ${tty}` : `as process ${agent.data.pid}`;
+  const win = windowOf(chain, facts.hypr);
+  if (win) return { run: [win.focus], outcome: { result: "focused", window: "terminal", note: `Focused ${win.app}. The session runs ${where}.` } };
+  const under = chain.slice(1).map(appName);
+  const note = `It runs ${where}${under.length > 0 ? ` under ${under.join(" \u2190 ")}` : ""}. atree can't bring that window up.`;
+  return { run: [], outcome: { result: "found", note } };
+}
+var BackgroundAgent = external_exports.object({
+  kind: external_exports.literal("background"),
+  id: external_exports.string().regex(/^[0-9a-f]+$/),
+  name: external_exports.string(),
+  state: external_exports.string().optional(),
+  startedAt: external_exports.number()
+});
+var LIVE_STATES = /* @__PURE__ */ new Set(["working", "blocked"]);
+var isLive = (a) => a.state !== void 0 && LIVE_STATES.has(a.state) ? 1 : 0;
+function viaBackground(piece, facts) {
+  const mine = facts.agents.flatMap((a) => {
+    const parsed = BackgroundAgent.safeParse(a);
+    return parsed.success && parsed.data.name === piece.id ? [parsed.data] : [];
+  });
+  const best = mine.sort((a, b) => isLive(b) - isLive(a) || b.startedAt - a.startedAt)[0];
+  return best ? { attach: ["claude", "attach", best.id] } : null;
+}
+function planGoto(piece, facts) {
+  return viaTmux(piece, facts) ?? viaInteractive(piece, facts) ?? viaBackground(piece, facts);
+}
+function onPath(file2, path4) {
+  return (path4 ?? "").split(delimiter).some((dir2) => {
+    if (dir2 === "") return false;
+    try {
+      accessSync(join3(dir2, file2), constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+function terminalFor(env, platform3 = process.platform) {
+  const custom2 = env.ATREE_TERMINAL?.trim();
+  if (custom2) return custom2.split(/\s+/);
+  if (platform3 === "linux" && onPath("xdg-terminal-exec", env.PATH)) return ["xdg-terminal-exec"];
+  return null;
+}
+function shellCommand(argv) {
+  return argv.map((a) => /^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`).join(" ");
+}
+function capture(argv, env, cwd) {
+  return new Promise((resolve7) => {
+    execFile7(argv[0], argv.slice(1), { env, cwd, timeout: 1e4, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (!err) return resolve7({ ok: true, stdout });
+      const missing = err.code === "ENOENT";
+      resolve7({ ok: false, missing, message: stderr.trim() || err.message });
+    });
+  });
+}
+async function rows(argv, env, cwd, fields) {
+  const r = await capture(argv, env, cwd);
+  if (!r.ok) return [];
+  return r.stdout.split("\n").map((l) => l.split("	")).filter((f) => f.length === fields);
+}
+async function tmuxWindows(env, cwd) {
+  const found = await rows(["tmux", "list-windows", "-a", "-F", "=#{session_name}:#{window_index}	#{session_name}	#{window_name}"], env, cwd, 3);
+  return found.map(([target, session, name]) => ({ target, session, name }));
+}
+async function tmuxClients(env, cwd) {
+  const found = await rows(["tmux", "list-clients", "-F", "#{client_pid}	#{client_tty}	#{session_name}	#{client_activity}"], env, cwd, 4);
+  return found.map(([pid, tty, session, activity2]) => ({ pid: Number(pid), tty, session, activity: Number(activity2) }));
+}
+async function claudeAgents(env, cwd) {
+  const r = await capture(["claude", "agents", "--json", "--all"], env, cwd);
+  if (!r.ok) {
+    if (r.missing) return [];
+    throw new Error(`claude agents --json --all failed: ${r.message}`);
+  }
+  const list = JSON.parse(r.stdout);
+  if (!Array.isArray(list)) throw new Error("claude agents --json --all did not print a list");
+  return list;
+}
+async function processes(env, cwd) {
+  const r = await capture(["ps", "-e", "-o", "pid=", "-o", "ppid=", "-o", "tty=", "-o", "args="], env, cwd);
+  if (!r.ok) return [];
+  return r.stdout.split("\n").flatMap((line) => {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
+    return m ? [{ pid: Number(m[1]), ppid: Number(m[2]), tty: m[3], args: m[4] }] : [];
+  });
+}
+var HyprWindows = external_exports.array(external_exports.object({ pid: external_exports.number().int() }));
+async function hyprWindows(env, cwd) {
+  if (!env.HYPRLAND_INSTANCE_SIGNATURE || !onPath("hyprctl", env.PATH)) return null;
+  const r = await capture(["hyprctl", "clients", "-j"], env, cwd);
+  if (!r.ok) return null;
+  try {
+    return HyprWindows.parse(JSON.parse(r.stdout)).map((w) => w.pid);
+  } catch {
+    return null;
+  }
+}
+async function gather(env, cwd) {
+  const [windows, clients, agents, procs, hypr] = await Promise.all([
+    tmuxWindows(env, cwd),
+    tmuxClients(env, cwd),
+    claudeAgents(env, cwd),
+    processes(env, cwd),
+    hyprWindows(env, cwd)
+  ]);
+  return { windows, clients, agents, processes: procs, hypr };
+}
+async function findSession(root, id, env) {
+  const node2 = load(root).nodes.find((n) => n.id === id);
+  if (!node2) throw new GotoRefused("unknown", `unknown id "${id}"`);
+  if (node2.kind === "head") throw new GotoRefused("head", `"${id}" is a head; a head has no session`);
+  const plan = planGoto(node2, await gather(env, root));
+  if (!plan) throw new GotoRefused("no-session", `No live session for ${id}`);
+  return plan;
+}
+var TERMINAL_GRACE_MS = 500;
+function openTerminal(argv, env, cwd) {
+  return new Promise((resolve7) => {
+    const child = spawn(argv[0], argv.slice(1), { cwd, env, detached: true, stdio: "ignore" });
+    const timer = setTimeout(() => {
+      child.unref();
+      resolve7(true);
+    }, TERMINAL_GRACE_MS);
+    child.once("error", () => {
+      clearTimeout(timer);
+      resolve7(false);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      resolve7(code === 0);
+    });
+  });
+}
+async function goto(root, id, env) {
+  const plan = await findSession(root, id, env);
+  if ("run" in plan) {
+    for (const argv of plan.run) {
+      const r = await capture(argv, env, root);
+      if (!r.ok) throw new Error(`${shellCommand(argv)} failed: ${r.message}`);
+    }
+    return plan.outcome;
+  }
+  const command2 = shellCommand(plan.attach);
+  const terminal = terminalFor(env);
+  if (terminal && await openTerminal([...terminal, ...plan.attach], env, root)) return { result: "opened", command: command2 };
+  return { result: "copy", command: command2 };
+}
+function planCommands(plan) {
+  return "run" in plan ? plan.run.map(shellCommand) : [shellCommand(plan.attach)];
+}
+
 // src/launch.ts
+import { randomUUID } from "crypto";
+import { spawnSync } from "child_process";
 var TMUX_SESSION = "atree";
 function planLaunch(graph, id, brief, sessionId, now2) {
   const n = graph.nodes.find((x) => x.id === id);
@@ -25850,7 +26057,7 @@ function run(file2, args, cwd) {
 // src/server.ts
 import { createReadStream, statSync } from "fs";
 import { createServer } from "http";
-import { extname as extname2, join as join9, resolve as resolve6, sep as sep4 } from "path";
+import { extname as extname2, join as join10, resolve as resolve6, sep as sep4 } from "path";
 
 // node_modules/chokidar/index.js
 import { EventEmitter as EventEmitter2 } from "events";
@@ -26050,9 +26257,9 @@ var ReaddirpStream = class extends Readable {
   }
   // Synchronous in dirent mode; returns a promise only when stats are needed.
   _formatEntry(dirent, path4) {
-    const basename6 = this._isDirent ? dirent.name : dirent;
-    const fullPath = pjoin(path4, basename6);
-    const entry = { path: fullPath.slice(this._relStart), fullPath, basename: basename6 };
+    const basename7 = this._isDirent ? dirent.name : dirent;
+    const fullPath = pjoin(path4, basename7);
+    const entry = { path: fullPath.slice(this._relStart), fullPath, basename: basename7 };
     if (this._isDirent) {
       entry.dirent = dirent;
       return entry;
@@ -27473,7 +27680,7 @@ var ObservationEngine = class {
    */
   subscribePath(path4, listener, initialStats, mapRelative = false, queueScope = path4) {
     const opts = this.fsw.options;
-    const basename6 = sp5.basename(path4);
+    const basename7 = sp5.basename(path4);
     const absolutePath = sp5.resolve(path4);
     const options = {
       persistent: opts.persistent
@@ -27506,7 +27713,7 @@ var ObservationEngine = class {
     }, this.fsw.lifecycle.abortController.signal);
     if (opts.backendCapabilities.polling) {
       const enableBin = opts.pollingInterval !== opts.pollingBinaryInterval;
-      const pollingInterval = enableBin && isBinaryPath(basename6) ? opts.pollingBinaryInterval : opts.pollingInterval;
+      const pollingInterval = enableBin && isBinaryPath(basename7) ? opts.pollingBinaryInterval : opts.pollingInterval;
       subscription = setPollingListener(path4, absolutePath, { interval: pollingInterval, persistent: opts.persistent }, this.fsw.scheduler, {
         publish,
         errHandler: this.reportError,
@@ -27645,7 +27852,7 @@ var ObservationEngine = class {
     const fsw = this.fsw;
     const generation = fsw.lifecycle.generation;
     const directory = sp5.dirname(path4);
-    const basename6 = sp5.basename(path4);
+    const basename7 = sp5.basename(path4);
     let active = true;
     let timer;
     const schedule = () => {
@@ -27659,7 +27866,7 @@ var ObservationEngine = class {
               return;
             if (isMissingError(error62)) {
               active = false;
-              fsw.removePath(directory, basename6);
+              fsw.removePath(directory, basename7);
               return;
             }
             this.reportError(error62);
@@ -27713,10 +27920,10 @@ var ObservationEngine = class {
       return;
     }
     const dirname5 = sp5.dirname(file2);
-    const basename6 = sp5.basename(file2);
+    const basename7 = sp5.basename(file2);
     const parent = this.fsw.tree.getDirectory(dirname5);
     let prevStats = stats;
-    if (parent.has(basename6))
+    if (parent.has(basename7))
       return;
     const pathGeneration = this.fsw.capturePathGeneration();
     const isActive = () => this.fsw.isPathGenerationActive(file2, pathGeneration);
@@ -27737,12 +27944,12 @@ var ObservationEngine = class {
           if (!isActive())
             return;
           if (isMissingError(error62)) {
-            this.fsw.removePath(dirname5, basename6);
+            this.fsw.removePath(dirname5, basename7);
           } else {
             this.reportError(error62);
           }
         }
-      } else if (parent.has(basename6)) {
+      } else if (parent.has(basename7)) {
         const at = newStats.atimeMs;
         const mt = newStats.mtimeMs;
         if (!at || at <= mt || mt !== prevStats.mtimeMs) {
@@ -27754,7 +27961,7 @@ var ObservationEngine = class {
     };
     const watchesFile = watchResource && this.fsw.options.backendCapabilities.polling;
     const closer = watchesFile ? this.subscribePath(file2, listener, stats) : void 0;
-    parent.add(basename6);
+    parent.add(basename7);
     this.fsw.tree.recordObserved(file2, stats, "add", trigger, initialRecursive, retainObservation);
     if (!(initialAdd && this.fsw.options.ignoreInitial) && !this.fsw.isIgnored(file2, stats)) {
       this.fsw.emitEvent(EV2.ADD, file2, stats);
@@ -29441,11 +29648,17 @@ var TYPES = {
 };
 function keepLastGraphOnScreen() {
 }
+var REFUSAL_STATUS = { unknown: 404, head: 400, "no-session": 404 };
+function sameServer(req, port) {
+  const host2 = req.headers.host;
+  if (host2 !== `127.0.0.1:${port}` && host2 !== `localhost:${port}`) return false;
+  return req.headers.origin === `http://${host2}` && req.headers["x-atree"] === "goto";
+}
 function servedFile(webDir, target) {
   if (target !== webDir && !target.startsWith(webDir + sep4)) return null;
   if (statSync(target, { throwIfNoEntry: false })?.isFile()) return target;
   const isPagePath = extname2(target) === "";
-  return isPagePath ? join9(webDir, "index.html") : null;
+  return isPagePath ? join10(webDir, "index.html") : null;
 }
 async function startServer(opts) {
   const { root, port } = opts;
@@ -29461,8 +29674,8 @@ data: ${json3}
 
 `);
   const activityJson = (id, activity2) => JSON.stringify({ id, ...activity2 });
-  const graphFile2 = join9(root, ".atree", "graph.json");
-  const watcher = watch(join9(root, ".atree"), { ignoreInitial: true, depth: 1 });
+  const graphFile2 = join10(root, ".atree", "graph.json");
+  const watcher = watch(join10(root, ".atree"), { ignoreInitial: true, depth: 1 });
   watcher.on("all", (event, path4) => {
     const id = activityId(root, resolve6(path4));
     if (id !== null) return activityChanged(id, event === "unlink");
@@ -29520,9 +29733,22 @@ data: ${json3}
     res.writeHead(200, { "content-type": TYPES[extname2(path4)] ?? "application/octet-stream", "cache-control": "no-cache" });
     createReadStream(path4).pipe(res);
   };
+  const gotoRoute = async (req, res, rawId) => {
+    if (!sameServer(req, port)) return json2(res, 403, { error: "goto needs the X-Atree header from the viewer's own page" });
+    const id = NodeId.safeParse(rawId);
+    if (!id.success) return json2(res, 400, { error: `invalid id "${rawId}"` });
+    try {
+      return json2(res, 200, await goto(root, id.data, process.env));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (err instanceof GotoRefused) return json2(res, REFUSAL_STATUS[err.reason], { error: message });
+      return json2(res, err instanceof NoGraph ? 404 : 500, { error: message });
+    }
+  };
   const server = createServer((req, res) => {
     const { pathname } = new URL(req.url ?? "/", "http://localhost");
-    if (req.method !== "GET" && req.method !== "HEAD") return json2(res, 405, { error: "read-only server" });
+    if (req.method === "POST" && pathname.startsWith("/goto/")) return void gotoRoute(req, res, pathname.slice("/goto/".length));
+    if (req.method !== "GET" && req.method !== "HEAD") return json2(res, 405, { error: "the only write is POST /goto/<id>" });
     if (pathname === "/health") return json2(res, 200, { ok: true, root, pid: process.pid });
     if (pathname === "/graph") {
       const now2 = snapshot(root);
@@ -29594,6 +29820,24 @@ program2.command("depends").argument("<id>").argument("<on-id>").description("ma
   })
 );
 program2.command("launch").argument("<id>", "a ready thread").description("start the Claude Code session for a ready thread: discuss in a tmux window, build with claude --bg").action(command((id) => console.log(launch(repo(), parseNodeId(id), process.env))));
+program2.command("goto").argument("<id>", "a thread whose session is running").option("--print", "print the commands that bring the session up instead of running them").description("bring up a thread's live session: focus the window it runs in, or open it in a new terminal").action(
+  command(async (id, opts) => {
+    const root = repo();
+    const nodeId = parseNodeId(id);
+    if (opts.print) {
+      const plan = await findSession(root, nodeId, process.env);
+      for (const line of planCommands(plan)) console.log(line);
+      if ("outcome" in plan) console.error(`atree: ${plan.outcome.note}`);
+      return;
+    }
+    const r = await goto(root, nodeId, process.env);
+    if (r.result === "focused" || r.result === "found") return console.log(`atree: ${r.note}`);
+    if (r.result === "opened") return console.log(`atree: opened a terminal on ${id}: ${r.command}`);
+    console.log(r.command);
+    console.error('atree: no terminal to open it in. Run the command above, or set ATREE_TERMINAL to a prefix such as "ghostty -e"');
+    process.exitCode = 2;
+  })
+);
 program2.command("done").argument("<id>").description("mark a thread done").action(
   command((id) => {
     const nodeId = parseNodeId(id);
@@ -29627,7 +29871,7 @@ async function openViewer() {
   const url2 = serverUrl(port);
   let found = await probe(url2);
   if (found.state === "down") {
-    spawn(process.execPath, [fileURLToPath2(import.meta.url), "serve"], { cwd: root, detached: true, stdio: "ignore" }).unref();
+    spawn2(process.execPath, [fileURLToPath2(import.meta.url), "serve"], { cwd: root, detached: true, stdio: "ignore" }).unref();
     const deadline = Date.now() + 5e3;
     while (found.state === "down" && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 100));

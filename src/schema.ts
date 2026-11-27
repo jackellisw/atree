@@ -51,6 +51,15 @@ export type Activity = z.infer<typeof Activity>;
 export const ActivityMessage = z.union([Activity.extend({ id: NodeId }), z.object({ id: NodeId, gone: z.literal(true) })]);
 export type ActivityMessage = z.infer<typeof ActivityMessage>;
 
+/** What POST /goto/<id> answers: a window now focused, a session found but not brought up, a new terminal, or a command to copy. */
+export const GotoOutcome = z.discriminatedUnion("result", [
+  z.object({ result: z.literal("focused"), window: z.enum(["t3code", "terminal"]), note: z.string() }),
+  z.object({ result: z.literal("found"), note: z.string() }),
+  z.object({ result: z.literal("opened"), command: z.string() }),
+  z.object({ result: z.literal("copy"), command: z.string() }),
+]);
+export type GotoOutcome = z.infer<typeof GotoOutcome>;
+
 export const Graph = z
   .object({
     version: z.literal(1),

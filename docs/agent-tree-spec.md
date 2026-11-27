@@ -46,10 +46,11 @@ atree/
   src/
     schema.ts        zod schema, types, derived values (unblocks, head status)
     store.ts         load, lock, validate, write-then-rename
-    cli.ts           commander entry: init, add, depends, launch, mark, done, status, serve, open
+    cli.ts           commander entry: init, add, depends, launch, goto, mark, done, status, serve, open
     launch.ts        builds and runs the claude command per node
+    goto.ts          finds a thread's live session and brings it up
     hooks.ts         maps hook events to statuses
-    server.ts        static viewer, /graph, /events (SSE), /health
+    server.ts        static viewer, /graph, /events (SSE), /health, POST /goto/<id>
   web/               Vite + React Flow viewer
   plugin/
     .claude-plugin/plugin.json
@@ -126,6 +127,7 @@ The CLI is the only thing that writes `graph.json`. Its commands are effectively
 | `atree launch <id>` | Planning skill or you | Refuses if dependencies aren't done. Discuss: generates a UUID, saves it, then runs `claude -w <id> -n <id> --session-id <uuid> "<prompt>"` in a new tmux window. Build: runs `claude --bg -w <id> -n <id> "<prompt>"`, because `--bg` ignores `--session-id` (DECISIONS.md, change 1) |
 | `atree mark <status>` | Hooks | Reads the hook payload from stdin and updates the matching node: by `session_id`, or else by the worktree name in `cwd`, saving that `session_id` on the node |
 | `atree done <id>` | The session itself | Marks the node done |
+| `atree goto <id>` | The viewer or you | Brings up the thread's live session: its tmux window, the window it runs in, or `claude attach` in a new terminal (DECISIONS.md, change 5) |
 | `atree status` | You | Prints the graph in the terminal |
 | `atree serve` | `open` | Serves the viewer on a fixed port (4317) and pushes changes over server-sent events |
 | `atree open` | `/atree` skill | Starts `serve` detached if `/health` doesn't answer, then opens the browser |

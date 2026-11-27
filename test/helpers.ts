@@ -1,5 +1,5 @@
-import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -157,10 +157,10 @@ export async function waitForHealth(port: number, timeoutMs = 10_000): Promise<H
   }
 }
 
-export async function startServe(cwd: string, port: number): Promise<ChildProcess> {
+export async function startServe(cwd: string, port: number, env: Record<string, string> = {}): Promise<ChildProcess> {
   const child = spawn(process.execPath, [CLI, "serve"], {
     cwd,
-    env: { ...ENV, ATREE_PORT: String(port) },
+    env: { ...ENV, ...env, ATREE_PORT: String(port) },
     stdio: "ignore",
   });
   try {
@@ -179,3 +179,95 @@ export function stopServe(child: ChildProcess): Promise<void> {
     child.kill();
   });
 }
+
+/** What a stub prints and how it exits, keyed by its first argument; `*` covers any other. */
+export type StubReplies = Record<string, { stdout?: string; exit?: number }>;
+export type StubCall = { argv: string[]; cwd: string };
+
+/** The tools `goto` may run. Under a goto stub env each one is a stub or missing, never the real program. */
+const SESSION_TOOLS = ["tmux", "claude", "ps", "hyprctl", "xdg-terminal-exec", "term"] as const;
+export type SessionTool = (typeof SESSION_TOOLS)[number];
+
+/**
+ * Stub programs that log their argv and answer from `replies`, on a PATH that holds only the stubs and git,
+ * so the real tmux, claude, ps, Hyprland and terminal cannot run. Throws when any tool resolves outside the stub folder.
+ */
+export function sessionStubs(
+  tools: Partial<Record<SessionTool, StubReplies>>,
+  env: { TMUX?: string; ATREE_TERMINAL?: string; HYPRLAND_INSTANCE_SIGNATURE?: string } = {},
+): { env: Record<string, string>; calls: (tool: SessionTool) => StubCall[] } {
+  const dir = tempDir();
+  const log = (tool: string) => join(dir, `${tool}.log`);
+  for (const [tool, replies] of Object.entries(tools)) {
+    const file = join(dir, tool);
+    writeFileSync(
+      file,
+      `#!${process.execPath}
+const fs = require("node:fs");
+const argv = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(log(tool))}, JSON.stringify({ argv, cwd: process.cwd() }) + "\\n");
+const replies = ${JSON.stringify(replies)};
+const reply = replies[argv[0]] ?? replies["*"] ?? {};
+if (reply.stdout) process.stdout.write(reply.stdout);
+process.exit(reply.exit ?? 0);
+`,
+    );
+    chmodSync(file, 0o755);
+  }
+  symlinkSync(execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim(), join(dir, "git"));
+
+  const full = {
+    PATH: dir,
+    TMUX: env.TMUX ?? "",
+    ATREE_TERMINAL: env.ATREE_TERMINAL ?? "",
+    HYPRLAND_INSTANCE_SIGNATURE: env.HYPRLAND_INSTANCE_SIGNATURE ?? "",
+  };
+  for (const tool of SESSION_TOOLS) {
+    const r = spawnSync("/bin/sh", ["-c", `command -v ${tool}`], { env: { ...ENV, ...full }, encoding: "utf8" });
+    const found = r.status === 0 ? r.stdout.trim() : null;
+    const expected = tool in tools ? join(dir, tool) : null;
+    if (found !== expected) throw new Error(`${tool} resolves to ${found ?? "nothing"}, expected ${expected ?? "nothing"}`);
+  }
+  const calls = (tool: SessionTool): StubCall[] =>
+    existsSync(log(tool))
+      ? readFileSync(log(tool), "utf8")
+          .trim()
+          .split("\n")
+          .map((l) => JSON.parse(l) as StubCall)
+      : [];
+  return { env: full, calls };
+}
+
+/** One `claude agents --json --all` background entry, in the shape Claude Code 2.1.332 prints. */
+export function backgroundAgent(name: string, id: string, state = "working", startedAt = 1795790000000): Record<string, unknown> {
+  return { pid: 4242, id, cwd: "/repo", kind: "background", startedAt, sessionId: "11111111-1111-4111-8111-111111111111", name, status: "idle", state };
+}
+
+/** One interactive entry, as a session started in a terminal or in T3 Code shows up. */
+export function interactiveAgent(sessionId: string, pid: number): Record<string, unknown> {
+  return { pid, cwd: "/repo", kind: "interactive", startedAt: 1795790000000, sessionId, name: "some chat", status: "idle" };
+}
+
+export const agentsReply = (agents: unknown[]): StubReplies => ({ agents: { stdout: JSON.stringify(agents, null, 2) + "\n" } });
+
+const lines = (rows: (string | number)[][]) => rows.map((r) => r.join("\t") + "\n").join("");
+
+/** tmux answers list-windows and list-clients in goto's formats. No windows and no clients is tmux with no server. */
+export function tmuxReply(windows: [target: string, session: string, name: string][], clients: [pid: number, tty: string, session: string, activity: number][] = []): StubReplies {
+  const noServer = { stdout: "", exit: 1 };
+  return {
+    "list-windows": windows.length === 0 ? noServer : { stdout: lines(windows) },
+    "list-clients": windows.length === 0 && clients.length === 0 ? noServer : { stdout: lines(clients) },
+  };
+}
+
+/** `ps -e -o pid= -o ppid= -o tty= -o args=` output. */
+export const psReply = (procs: [pid: number, ppid: number, tty: string, args: string][]): StubReplies => ({
+  "-e": { stdout: procs.map(([pid, ppid, tty, args]) => `${String(pid).padStart(7)} ${String(ppid).padStart(7)} ${tty.padEnd(8)} ${args}\n`).join("") },
+});
+
+/** `hyprctl clients -j` output, trimmed to the fields goto reads plus one it ignores. */
+export const hyprReply = (windows: [pid: number, cls: string][]): StubReplies => ({
+  clients: { stdout: JSON.stringify(windows.map(([pid, cls]) => ({ address: `0x${pid}`, pid, class: cls, title: "t" }))) },
+  dispatch: { stdout: "ok\n" },
+});

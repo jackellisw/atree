@@ -2,7 +2,8 @@ import { createReadStream, statSync } from "node:fs";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { watch } from "chokidar";
-import type { Activity, ActivityMessage, NodeId } from "./schema.js";
+import { GotoRefused, type Refusal, goto } from "./goto.js";
+import { type Activity, type ActivityMessage, NodeId } from "./schema.js";
 import * as store from "./store.js";
 
 export const DEFAULT_PORT = 4317;
@@ -41,6 +42,19 @@ const TYPES: Record<string, string> = {
 };
 
 function keepLastGraphOnScreen(): void {}
+
+const REFUSAL_STATUS: Record<Refusal, 400 | 404> = { unknown: 404, head: 400, "no-session": 404 };
+
+/**
+ * The one request that acts. A page on another site cannot send it: it has no way to set X-Atree without a CORS
+ * preflight, which this server never answers, and its Origin differs. Checking Host also stops DNS rebinding,
+ * where another site's name is pointed at 127.0.0.1.
+ */
+function sameServer(req: IncomingMessage, port: number): boolean {
+  const host = req.headers.host;
+  if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return false;
+  return req.headers.origin === `http://${host}` && req.headers["x-atree"] === "goto";
+}
 
 function servedFile(webDir: string, target: string): string | null {
   if (target !== webDir && !target.startsWith(webDir + sep)) return null;
@@ -127,9 +141,23 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     createReadStream(path).pipe(res);
   };
 
+  const gotoRoute = async (req: IncomingMessage, res: ServerResponse, rawId: string) => {
+    if (!sameServer(req, port)) return json(res, 403, { error: "goto needs the X-Atree header from the viewer's own page" });
+    const id = NodeId.safeParse(rawId);
+    if (!id.success) return json(res, 400, { error: `invalid id "${rawId}"` });
+    try {
+      return json(res, 200, await goto(root, id.data, process.env));
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (err instanceof GotoRefused) return json(res, REFUSAL_STATUS[err.reason], { error: message });
+      return json(res, err instanceof store.NoGraph ? 404 : 500, { error: message });
+    }
+  };
+
   const server = createServer((req, res) => {
     const { pathname } = new URL(req.url ?? "/", "http://localhost");
-    if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "read-only server" });
+    if (req.method === "POST" && pathname.startsWith("/goto/")) return void gotoRoute(req, res, pathname.slice("/goto/".length));
+    if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "the only write is POST /goto/<id>" });
     if (pathname === "/health") return json(res, 200, { ok: true, root, pid: process.pid });
     if (pathname === "/graph") {
       const now = snapshot(root);

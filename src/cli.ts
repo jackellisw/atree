@@ -5,6 +5,7 @@ import { Command } from "commander";
 import openBrowser from "open";
 import { z } from "zod";
 import { ActivityPayload, HookPayload, activityFor, applyMark, findThread } from "./hooks.js";
+import { findSession, goto, planCommands } from "./goto.js";
 import { launch } from "./launch.js";
 import {
   type Graph,
@@ -92,6 +93,30 @@ program
   .argument("<id>", "a ready thread")
   .description("start the Claude Code session for a ready thread: discuss in a tmux window, build with claude --bg")
   .action(command((id: string) => console.log(launch(repo(), parseNodeId(id), process.env))));
+
+program
+  .command("goto")
+  .argument("<id>", "a thread whose session is running")
+  .option("--print", "print the commands that bring the session up instead of running them")
+  .description("bring up a thread's live session: focus the window it runs in, or open it in a new terminal")
+  .action(
+    command(async (id: string, opts: { print?: boolean }) => {
+      const root = repo();
+      const nodeId = parseNodeId(id);
+      if (opts.print) {
+        const plan = await findSession(root, nodeId, process.env);
+        for (const line of planCommands(plan)) console.log(line);
+        if ("outcome" in plan) console.error(`atree: ${plan.outcome.note}`);
+        return;
+      }
+      const r = await goto(root, nodeId, process.env);
+      if (r.result === "focused" || r.result === "found") return console.log(`atree: ${r.note}`);
+      if (r.result === "opened") return console.log(`atree: opened a terminal on ${id}: ${r.command}`);
+      console.log(r.command);
+      console.error('atree: no terminal to open it in. Run the command above, or set ATREE_TERMINAL to a prefix such as "ghostty -e"');
+      process.exitCode = 2;
+    }),
+  );
 
 program
   .command("done")

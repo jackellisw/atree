@@ -1,7 +1,24 @@
 import type { ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
-import { freePort, hookArgs, ok, readActivity, startServe, stopServe, tempRepo, worktreeDir } from "../helpers.js";
+import {
+  agentsReply,
+  backgroundAgent,
+  freePort,
+  hookArgs,
+  hyprReply,
+  interactiveAgent,
+  ok,
+  payload,
+  psReply,
+  readActivity,
+  sessionStubs,
+  startServe,
+  stopServe,
+  tempRepo,
+  tmuxReply,
+  worktreeDir,
+} from "../helpers.js";
 
 /** Runs every command hooks.json wires to a recorded hook payload, as Claude Code would, from the piece's worktree. */
 async function hook(root: string, file: string, id: string): Promise<void> {
@@ -76,7 +93,7 @@ test("statuses and activity update live, drafts become threads, and the Needs-yo
   const lastWords = readActivity(root, "schema")!.text;
   expect(lastWords).toMatch(/^I couldn't create `spike.txt`/);
   await expect(page.getByTestId("activity-schema")).toHaveText(lastWords);
-  await expect(page.getByTestId("needs-you-schema").getByRole("button")).toHaveAttribute("title", lastWords);
+  await expect(page.getByTestId("needs-you-schema").locator("button.chip")).toHaveAttribute("title", lastWords);
   const schemaTitle = (await page.getByTestId("node-schema").locator(".card__title").boundingBox())!;
   const schemaDoing = (await page.getByTestId("activity-schema").boundingBox())!;
   expect(schemaDoing.height, "a one-line title leaves the last words two lines").toBeGreaterThan(1.5 * schemaTitle.height);
@@ -99,4 +116,90 @@ test("statuses and activity update live, drafts become threads, and the Needs-yo
   await expect(page.getByTestId("activity-api")).toHaveCount(0);
 
   expect(await page.evaluate(() => (window as unknown as { marker?: string }).marker)).toBe("same page");
+});
+
+const JOB = "1a2b3c4d";
+const S_API = "44444444-4444-4444-8444-444444444444";
+const S_SCHEMA = "77777777-7777-4777-8777-777777777777";
+
+/** api needs you and runs as `claude --bg`; schema is building in a session that no longer runs; worker is a draft. */
+async function goPlan(): Promise<string> {
+  const root = tempRepo();
+  await ok(root, ["init", "Webhook delivery"]);
+  await ok(root, ["add", "api", "--title", "Delivery API", "--mode", "build"]);
+  await ok(root, ["add", "schema", "--title", "Event schema", "--mode", "discuss"]);
+  await ok(root, ["add", "worker", "--title", "Retry worker", "--mode", "build"]);
+  await ok(root, ["mark", "needs_you"], payload("Stop", S_API, worktreeDir(root, "api")));
+  await ok(root, ["mark", "building"], payload("UserPromptSubmit", S_SCHEMA, worktreeDir(root, "schema")));
+  return root;
+}
+
+async function serveWith(root: string, env: Record<string, string>): Promise<number> {
+  const port = await freePort();
+  server = await startServe(root, port, env);
+  return port;
+}
+
+test("with no terminal, a click on a card copies the command that opens its session", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const root = await goPlan();
+  const s = sessionStubs({ tmux: tmuxReply([]), claude: agentsReply([backgroundAgent("api", JOB)]) });
+  await page.goto(`http://127.0.0.1:${await serveWith(root, s.env)}/`);
+
+  const card = page.getByTestId("rf__node-api");
+  await expect(card).toHaveAttribute("role", "button");
+  await expect(page.getByTestId("node-api")).toHaveAttribute("title", "Open this session");
+  await expect(page.getByTestId("rf__node-worker")).not.toHaveAttribute("role", "button");
+  expect(await card.evaluate((el) => getComputedStyle(el).cursor)).toBe("pointer");
+
+  await card.click();
+  await expect(page.getByRole("status").filter({ hasText: "Copied" })).toHaveText(`Copied: claude attach ${JOB}. Paste it in a terminal.`);
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`claude attach ${JOB}`);
+  expect(s.calls("claude").map((c) => c.argv)).toEqual([["agents", "--json", "--all"]]);
+});
+
+test("Enter on a focused card and a click on its Needs-you chip open the session; the chip's other button centres it", async ({ page }) => {
+  const root = await goPlan();
+  const s = sessionStubs({ tmux: tmuxReply([]), claude: agentsReply([backgroundAgent("api", JOB)]), term: {} }, { ATREE_TERMINAL: "term -e" });
+  await page.goto(`http://127.0.0.1:${await serveWith(root, s.env)}/`);
+
+  await page.getByTestId("rf__node-api").focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status").filter({ hasText: "Opened" })).toHaveText("Opened Delivery API in a new terminal.");
+  await expect.poll(() => s.calls("term").map((c) => c.argv)).toEqual([["-e", "claude", "attach", JOB]]);
+
+  await page.getByTestId("needs-you-api").getByRole("button", { name: "Show Delivery API on the map" }).click();
+  await page.waitForTimeout(300);
+  expect(s.calls("term")).toHaveLength(1);
+
+  await page.getByTestId("needs-you-api").locator("button.chip").click();
+  await expect.poll(() => s.calls("term").length).toBe(2);
+});
+
+test("a click says where a focused session is, and says so when a piece has no live session", async ({ page }) => {
+  const root = await goPlan();
+  const s = sessionStubs(
+    {
+      tmux: tmuxReply([]),
+      claude: agentsReply([interactiveAgent(S_API, 500)]),
+      ps: psReply([
+        [6909, 1, "?", "/usr/lib/t3code-nightly/t3code --ozone-platform=wayland"],
+        [500, 6909, "?", "claude --output-format stream-json"],
+      ]),
+      hyprctl: hyprReply([[6909, "com.t3tools.T3Code"]]),
+    },
+    { HYPRLAND_INSTANCE_SIGNATURE: "test-signature" },
+  );
+  await page.goto(`http://127.0.0.1:${await serveWith(root, s.env)}/`);
+
+  await page.getByTestId("rf__node-api").click();
+  await expect(page.getByRole("status").filter({ hasText: "T3 Code" })).toHaveText("Focused T3 Code. Open the Delivery API thread there.");
+  expect(s.calls("hyprctl").map((c) => c.argv).at(-1)).toEqual(["dispatch", "focuswindow", "class:com.t3tools.T3Code"]);
+
+  await page.getByTestId("rf__node-schema").click();
+  await expect(page.getByRole("status").filter({ hasText: "live session" })).toHaveText("No live session for this piece yet.");
+
+  await page.getByTestId("rf__node-worker").click();
+  await page.waitForTimeout(300);
+  expect(s.calls("claude")).toHaveLength(2);
 });

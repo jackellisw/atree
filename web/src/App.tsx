@@ -14,11 +14,13 @@ import {
   useReactFlow,
   useViewportStore,
 } from "@xyflow/react";
-import { type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { z } from "zod";
 import {
   type Activity,
   ActivityMessage,
   type Graph,
+  GotoOutcome,
   type Node,
   type NodeId,
   type Status,
@@ -56,6 +58,62 @@ function toPiece(graph: Graph, node: Node, activity: Activity | undefined): Piec
   if (blockers.length === 0) return { node, kind: "draft", tone: "ready", label: "Ready to launch", unblocks, doing };
   const on = blockers.length === 1 ? graph.nodes.find((n) => n.id === blockers[0])!.title : String(blockers.length);
   return { node, kind: "draft", tone: "blocked", label: `Waiting on ${on}`, unblocks, doing };
+}
+
+/** A thread a session has started can be opened. A done piece's session may have ended; the server says so. */
+const canOpen = (p: Piece) => p.kind === "thread";
+
+const ServerError = z.object({ error: z.string() });
+
+/** Asks the server to bring up the piece's session, and returns what to tell the user. */
+async function openSession(piece: Piece): Promise<string> {
+  let res: Response;
+  try {
+    res = await fetch(`/goto/${piece.node.id}`, { method: "POST", headers: { "X-Atree": "goto" } });
+  } catch {
+    return "Couldn't reach atree serve.";
+  }
+  const body: unknown = await res.json().catch(() => null);
+  if (res.status === 404) return "No live session for this piece yet.";
+  if (!res.ok) return `Couldn't open the session: ${ServerError.safeParse(body).data?.error ?? `HTTP ${res.status}`}`;
+  const outcome = GotoOutcome.parse(body);
+  switch (outcome.result) {
+    case "focused":
+    case "found":
+      return outcome.note;
+    case "opened":
+      return `Opened ${piece.node.title} in a new terminal.`;
+    case "copy":
+      try {
+        await navigator.clipboard.writeText(outcome.command);
+        return `Copied: ${outcome.command}. Paste it in a terminal.`;
+      } catch {
+        return `Run ${outcome.command} in a terminal.`;
+      }
+  }
+}
+
+const TOAST_MS = 6000;
+
+type Toast = { key: number; text: string };
+
+/** One open at a time; each answer replaces the last toast. */
+function useOpenSession(): { toast: Toast | null; open: (piece: Piece) => void } {
+  const [toast, setToast] = useState<Toast | null>(null);
+  const busy = useRef(false);
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(null), TOAST_MS);
+    return () => clearTimeout(timer);
+  }, [toast]);
+  const open = (piece: Piece) => {
+    if (busy.current) return;
+    busy.current = true;
+    void openSession(piece)
+      .then((text) => setToast({ key: Date.now(), text }))
+      .finally(() => (busy.current = false));
+  };
+  return { toast, open };
 }
 
 const byUnblocks = (a: Piece, b: Piece) => b.unblocks - a.unblocks || a.node.id.localeCompare(b.node.id);
@@ -197,7 +255,7 @@ function CardView({ data }: NodeProps<CardNode>) {
     <div
       className={cls("card", `card--${kind}`, `tone--${tone}`, onRoute && "on-route", pointed && "is-pointed")}
       data-testid={`node-${node.id}`}
-      title={node.id}
+      title={canOpen(piece) ? "Open this session" : node.id}
       style={CARD}
     >
       <Handle type="target" position={Position.Top} isConnectable={false} />
@@ -219,6 +277,11 @@ function CardView({ data }: NodeProps<CardNode>) {
         {kind === "head" && (
           <span className="meter" aria-hidden="true">
             <span style={{ width: `${progress * 100}%` }} />
+          </span>
+        )}
+        {canOpen(piece) && (
+          <span className="card__open" aria-hidden="true">
+            Open session
           </span>
         )}
       </div>
@@ -287,8 +350,8 @@ function useFitTop(boxes: { x: number; y: number }[]): () => void {
 
 type View = { graph: Graph; pieces: Piece[]; plan: Plan; visible: Set<NodeId>; focus: Focus; pointed: NodeId | null };
 
-function Canvas(props: View & { changes: Map<NodeId, number>; onPoint: (id: NodeId | null) => void }) {
-  const { graph, pieces, plan, visible, focus, pointed, changes, onPoint } = props;
+function Canvas(props: View & { changes: Map<NodeId, number>; onPoint: (id: NodeId | null) => void; onOpen: (piece: Piece) => void }) {
+  const { graph, pieces, plan, visible, focus, pointed, changes, onPoint, onOpen } = props;
   const nodes = useMemo<CardNode[]>(
     () =>
       pieces
@@ -300,6 +363,11 @@ function Canvas(props: View & { changes: Map<NodeId, number>; onPoint: (id: Node
             id,
             type: "card",
             position: plan.positions.get(id)!,
+            // Every card is CARD-sized. Without a size React Flow hides a node it is given anew until it measures it again,
+            // so a click during that frame (as when the hover that starts the click re-renders the cards) would miss it.
+            initialWidth: CARD.width,
+            initialHeight: CARD.height,
+            ...(canOpen(piece) && { className: "is-openable", ariaRole: "button" as const }),
             data: {
               piece,
               progress: total === 0 ? 0 : done / total,
@@ -340,6 +408,7 @@ function Canvas(props: View & { changes: Map<NodeId, number>; onPoint: (id: Node
       nodesDraggable={false}
       nodesConnectable={false}
       elementsSelectable={false}
+      onNodeClick={(_, n) => canOpen(n.data.piece) && onOpen(n.data.piece)}
       onNodeMouseEnter={(_, n) => onPoint(n.data.piece.node.id)}
       onNodeMouseLeave={() => onPoint(null)}
       minZoom={MIN_ZOOM}
@@ -369,25 +438,30 @@ function Filters(props: {
   visible: Set<NodeId>;
   changes: Map<NodeId, number>;
   onPoint: (id: NodeId | null) => void;
+  onOpen: (piece: Piece) => void;
 }) {
-  const { graph, root, onRoot, needsYou, ready, plan, visible, changes, onPoint } = props;
+  const { graph, root, onRoot, needsYou, ready, plan, visible, changes, onPoint, onOpen } = props;
   const flow = useReactFlow();
   const focus = (id: NodeId) => {
     if (!visible.has(id)) return onRoot(ALL);
     const p = plan.positions.get(id);
     if (p) void flow.setCenter(p.x + CARD.width / 2, p.y + CARD.height / 2, { zoom: 1.25, duration: reducedMotion() ? 0 : 400 });
   };
+  const pointAt = (id: NodeId) => ({
+    onMouseEnter: () => onPoint(id),
+    onMouseLeave: () => onPoint(null),
+    onFocus: () => onPoint(id),
+    onBlur: () => onPoint(null),
+  });
+  /** A Needs-you chip opens its session and has a second button that centres it; a Ready chip centres its draft. */
   const chip = (p: Piece, prefix: string) => (
     <li key={p.node.id} data-testid={`${prefix}-${p.node.id}`}>
       <button
         type="button"
         className={`chip tone--${p.tone}`}
-        title={p.doing?.text}
-        onClick={() => focus(p.node.id)}
-        onMouseEnter={() => onPoint(p.node.id)}
-        onMouseLeave={() => onPoint(null)}
-        onFocus={() => onPoint(p.node.id)}
-        onBlur={() => onPoint(null)}
+        title={p.doing?.text ?? (canOpen(p) ? "Open this session" : undefined)}
+        onClick={() => (canOpen(p) ? onOpen(p) : focus(p.node.id))}
+        {...pointAt(p.node.id)}
       >
         {(changes.get(p.node.id) ?? 0) > 0 && <span key={changes.get(p.node.id)} className="flash" aria-hidden="true" />}
         <Glyph tone={p.tone} />
@@ -397,6 +471,21 @@ function Filters(props: {
           unblocks <b>{p.unblocks}</b>
         </span>
       </button>
+      {canOpen(p) && (
+        <button
+          type="button"
+          className="chip__locate"
+          title="Show on the map"
+          aria-label={`Show ${p.node.title} on the map`}
+          onClick={() => focus(p.node.id)}
+          {...pointAt(p.node.id)}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <circle cx="8" cy="8" r="4" />
+            <path d="M8 1v3M8 12v3M1 8h3M12 8h3" />
+          </svg>
+        </button>
+      )}
     </li>
   );
   const all = roots(graph);
@@ -464,6 +553,16 @@ function onCardFocus(target: EventTarget, point: (id: NodeId | null) => void): v
   if (id) point(id as NodeId);
 }
 
+/** Enter or Space on a focused card opens its session, as a click does. */
+function onCardKey(event: KeyboardEvent, open: (id: NodeId) => void): void {
+  if (event.key !== "Enter" && event.key !== " ") return;
+  const card = event.target instanceof Element && event.target.matches(".react-flow__node.is-openable") ? event.target : null;
+  const id = card?.getAttribute("data-id");
+  if (!id) return;
+  event.preventDefault();
+  open(id as NodeId);
+}
+
 const CONNECTION_LABEL: Record<Connection, string> = { connecting: "Connecting", live: "Live", lost: "Reconnecting" };
 
 export function App() {
@@ -482,6 +581,11 @@ export function App() {
   );
 
   const [pointed, setPointed] = useState<NodeId | null>(null);
+  const { toast, open } = useOpenSession();
+  const openById = (id: NodeId) => {
+    const piece = pieces.find((p) => p.node.id === id);
+    if (piece && canOpen(piece)) open(piece);
+  };
   const focus = useMemo(() => {
     const from = pointed !== null ? [pointed] : pieces.filter((p) => p.tone === "needs_you").map((p) => p.node.id);
     return graph ? focusOn(graph, plan, from, pointed) : { cards: new Set<NodeId>(), links: new Set<string>() };
@@ -516,6 +620,7 @@ export function App() {
             visible={visible}
             changes={changes}
             onPoint={setPointed}
+            onOpen={open}
           />
         )}
         {connection === "lost" && graph && (
@@ -524,7 +629,12 @@ export function App() {
             page reconnects on its own.
           </p>
         )}
-        <main className="map" onFocus={(e) => onCardFocus(e.target, setPointed)} onBlur={() => setPointed(null)}>
+        <main
+          className="map"
+          onFocus={(e) => onCardFocus(e.target, setPointed)}
+          onBlur={() => setPointed(null)}
+          onKeyDown={(e) => onCardKey(e, openById)}
+        >
           {graph && graph.nodes.length > 0 ? (
             <Canvas
               key={shownRoot}
@@ -536,6 +646,7 @@ export function App() {
               pointed={pointed}
               changes={changes}
               onPoint={setPointed}
+              onOpen={open}
             />
           ) : graph ? (
             <Placeholder title="This plan has no pieces yet">
@@ -553,6 +664,13 @@ export function App() {
             <Placeholder title="Connecting to atree serve" />
           )}
         </main>
+        <div className="toast-region" role="status" aria-live="polite">
+          {toast && (
+            <p key={toast.key} className="toast">
+              {toast.text}
+            </p>
+          )}
+        </div>
       </div>
     </ReactFlowProvider>
   );

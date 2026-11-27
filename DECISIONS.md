@@ -51,6 +51,14 @@ Change: the plugin carries a self-contained build of the CLI at `plugin/bin/atre
 
 Status: approved 2026-11-27 in the phase 4 sketch.
 
+### 5. `atree goto` and the server's one action endpoint
+
+The spec's server only reads. The operator asked to click a piece and land in its session: "I would love to be able to click on each one and it bring me to the session."
+
+Change: `atree goto <id>` brings up a thread's live session, and `serve` gains one write, `POST /goto/<id>`, which runs the same code in the server process. It runs nothing but goto, for an id that parses as a `NodeId` and names a thread. It answers 403 unless the request carries `X-Atree: goto`, its `Host` is `127.0.0.1:<port>` or `localhost:<port>`, and its `Origin` is `http://` plus that `Host`. A page on another site cannot set `X-Atree` without a CORS preflight, which the server never answers, and the `Host` check stops DNS rebinding. Every other non-GET request stays 405.
+
+Status: approved 2026-11-27 (the operator's request).
+
 ## Implementation notes
 
 These follow from the spec and the approved changes. None of them changes the spec.
@@ -98,6 +106,14 @@ These follow from the spec and the approved changes. None of them changes the sp
 - The viewer shows activity only on a thread that is building or needs you. Draft, head and done cards show none, even when an old activity file remains. The activity line sits under the title. A permission ask or a session's last words take a second line when the title fits on one line. Tool lines stay on one line, because they change on every tool call. Each Needs-you chip shows its reason under its title, with the full text in the chip's tooltip. The card grew from 92 to 112 px tall to make room. On every connect and reconnect, the viewer clears its activity map, because the server resends every current activity on connect.
 - The viewer is dark only, whatever the system theme, as the operator's style reference is. The light palette was removed.
 - The viewer draws every colour from the operator's five-colour palette: black `#0a0908`, night bordeaux `#49111c`, white smoke `#f2f4f3`, dusty taupe `#a9927d` and stone brown `#5e503f`. Steps such as the card surface, dots and faded links are `color-mix()` blends of two palette colours. A card that needs you has a bordeaux fill and a white-smoke outline, and the routes into what it blocks are taupe. Queued and done marks use a 50/50 taupe and stone blend, because stone alone is 2.55:1 on black, under the 3:1 a status mark needs. `test/palette.test.ts` fails on any other colour literal in `web/src`, `web/index.html` or `assets/`.
+
+- `atree goto <id>` gathers its facts at once and decides in `planGoto`, a pure function over them: tmux windows and clients, `claude agents --json --all`, `ps -e` and, when Hyprland runs, `hyprctl clients -j`. It takes the first match in this order. A tmux window named `<id>` with a tmux client: `tmux select-window`, `switch-client` when that client shows another session, then focus the window that hosts the client. The same window with no client: `tmux attach` in a new terminal. An interactive session whose `sessionId` is the piece's `session_id` (a session started outside atree that the hooks adopted): focus the window above it. A background session named `<id>`: `claude attach <job id>` in a new terminal. Otherwise it exits 1 with "No live session for `<id>`".
+- To find a window, goto walks a process's parents in the `ps` table to the first pid that owns a Hyprland window, then runs `hyprctl dispatch focuswindow pid:<pid>`. Hyprland is asked only when `hyprctl` is on `PATH` and `HYPRLAND_INSTANCE_SIGNATURE` is set; otherwise goto focuses nothing and says where the session runs. Ghostty runs all its windows as one process, so focusing by pid can raise another Ghostty window. The note names the tty so the user can find the right one. A session under herdr has no window of its own (herdr's parent is Hyprland), so goto reports its tty and the processes above it.
+- T3 Code has no link that opens a given thread: its `t3code://` handler does pairing and OAuth only. A session under T3 Code (an ancestor's command line contains `t3code`) brings up the T3 Code window with `focuswindow class:com.t3tools.T3Code` and names the thread to open. atree cannot pick the thread.
+- goto attaches a background session by its job id, not its name. `claude attach` (Claude Code 2.1.332) matches names by parts and reads a name that looks like hex, such as `cafe`, as the start of an id, so `claude attach api` could pick `delivery-api`. It attaches finished sessions too, so a done build piece still opens. A live session (`working` or `blocked`) wins over a finished one, then the newest.
+- A new terminal is `$ATREE_TERMINAL`, a command prefix such as `ghostty -e`, else `xdg-terminal-exec` on Linux when it is on `PATH`. A terminal that exits non-zero within 500 ms counts as none. With none, `goto` prints the command and exits 2, and the viewer copies it to the clipboard. `--print` prints the commands and runs nothing.
+- The viewer's thread cards (Starting, Building, Needs you, Done) are buttons: a click, Enter or Space runs goto, and a toast says what happened. Drafts and heads have no session and stay as they were. A Needs-you chip opens its session, and the square button beside it centres the card on the map. The tests run goto against stub programs on a `PATH` that holds only the stubs and git, so no real tmux, claude, ps, Hyprland or terminal can run.
+- Each node carries the fixed card size as `initialWidth` and `initialHeight`. Without it React Flow hides a node it is given anew until it measures it again, so the click that follows the hover re-render landed on the pane.
 
 ## Open items
 

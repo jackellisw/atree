@@ -45,6 +45,19 @@ In a Claude Code session in your repo:
 | `atree serve` | Runs the viewer's server on port 4317, or on `ATREE_PORT` |
 | `atree mark building\|needs_you` | Updates a piece from a hook payload on stdin. The plugin's hooks call it |
 
+## Try it without a project
+
+From a clone of this repo, run:
+
+```sh
+npm install
+npm run demo
+```
+
+The demo creates a throwaway git repo with a sample plan, serves the viewer and opens it in your browser. Pretend sessions then move one piece every 2.5 seconds: pieces start building, ask for permission, wait for you and finish. Each change goes through `atree mark` and `atree done`, the same as real hooks. No Claude Code session runs. Press Ctrl-C to stop the demo and delete the repo.
+
+Options go after `--`: `npm run demo -- --static` keeps the plan still, `--every 1000` sets the pace in milliseconds, `--port 4400` picks the port and `--no-open` skips the browser.
+
 ## Graph format
 
 [SCHEMA.md](SCHEMA.md) documents `graph.json`, including its JSON Schema, so other tools can read and write it.

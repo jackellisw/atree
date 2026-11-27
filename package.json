@@ -34,6 +34,7 @@
     "build": "npm run build:dist && npm run build:plugin",
     "build:dist": "tsup && vite build web",
     "build:plugin": "node scripts/build-plugin.mjs plugin/bin",
+    "demo": "npm run build:dist && node scripts/demo.ts",
     "schema": "node scripts/schema.ts",
     "prepack": "npm run build:dist",
     "typecheck": "tsc --noEmit && tsc --noEmit -p web",

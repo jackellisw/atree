@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { basename } from "node:path";
 import { type HookPayload, findThread } from "./hooks.js";
 import { type NodeId, isDone, upstream } from "./schema.js";
 import * as store from "./store.js";
@@ -30,11 +32,12 @@ type Look = { kind: "wake"; text: string } | { kind: "stop" } | { kind: "wait" }
 /**
  * Waits until something the payload's thread waits on finishes, then returns `rollUp`'s text for it. Null when there is
  * nothing to wait for: no thread, the thread is done or gone, nothing upstream is open, a newer waiter replaced this one,
- * a signal ended it, or time ran out.
+ * the session that started it has exited, a signal ended it, or time ran out.
  */
 export async function awaitRollUp(root: string, payload: HookPayload): Promise<string | null> {
   const thread = findThread(store.load(root), root, payload);
   if (!thread) return null;
+  const session = sessionPid();
   const release = () => store.releaseWaiter(root, thread.id, process.pid);
   const quit = () => {
     release();
@@ -46,7 +49,7 @@ export async function awaitRollUp(root: string, payload: HookPayload): Promise<s
   const giveUpAt = Date.now() + GIVE_UP_MS;
   try {
     for (;;) {
-      const look = lookOnce(root, payload, thread.id);
+      const look = lookOnce(root, payload, thread.id, session);
       if (look.kind === "wake") return look.text;
       if (look.kind === "stop" || Date.now() > giveUpAt) return null;
       await new Promise((r) => setTimeout(r, POLL_MS));
@@ -59,9 +62,11 @@ export async function awaitRollUp(root: string, payload: HookPayload): Promise<s
 }
 
 /** A graph that cannot be read right now, or a lock that times out, is worth another look; a graph that is gone is not. */
-function lookOnce(root: string, payload: HookPayload, id: NodeId): Look {
+function lookOnce(root: string, payload: HookPayload, id: NodeId, session: number | null): Look {
   try {
     if (store.waiterPid(root, id) !== process.pid) return { kind: "stop" };
+    // rollUp records what it reports as told, so a waiter whose session has gone must not call it.
+    if (session !== null && !alive(session)) return { kind: "stop" };
     const graph = store.load(root);
     if (!graph.nodes.some((n) => n.id === id) || isDone(graph, id)) return { kind: "stop" };
     const text = rollUp(root, payload);
@@ -73,5 +78,37 @@ function lookOnce(root: string, payload: HookPayload, id: NodeId): Look {
     return upstream(graph, id).every((t) => t.status === "done") ? { kind: "stop" } : { kind: "wait" };
   } catch (err) {
     return err instanceof store.NoGraph ? { kind: "stop" } : { kind: "wait" };
+  }
+}
+
+/**
+ * The pid of the Claude Code session that ran this hook: the nearest ancestor whose program, or the script node runs,
+ * is named claude. Hooks run through sh -c, so it is usually two hops up. Null when there is none within a few hops.
+ */
+function sessionPid(): number | null {
+  let pid = process.ppid;
+  for (let hop = 0; hop < 6 && pid > 1; hop++) {
+    let line: string;
+    try {
+      line = execFileSync("ps", ["-o", "ppid=", "-o", "args=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    } catch {
+      return null;
+    }
+    const match = /^(\d+)\s+(.*)$/.exec(line);
+    if (!match?.[1] || match[2] === undefined) return null;
+    const [program, script] = match[2].split(/\s+/);
+    if ([program, script].some((arg) => arg !== undefined && basename(arg) === "claude")) return pid;
+    pid = Number(match[1]);
+  }
+  return null;
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    // EPERM: the process exists but belongs to someone else.
+    return err instanceof Error && "code" in err && err.code === "EPERM";
   }
 }

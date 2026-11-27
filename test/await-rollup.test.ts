@@ -1,16 +1,28 @@
-import type { ChildProcess } from "node:child_process";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { type ChildProcess, spawn } from "node:child_process";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
-import { type Result, cli, graphPath, graphText, hookArgs, ok, payload, pluginHooks, startCli, tempDir, tempRepo, worktreeDir } from "./helpers.js";
+import { CLI, ENV, type Result, cli, graphPath, graphText, hookArgs, ok, payload, pluginHooks, startCli, tempDir, tempRepo, worktreeDir } from "./helpers.js";
 
 const S1 = "11111111-1111-4111-8111-111111111111";
 const S2 = "22222222-2222-4222-8222-222222222222";
 
 const running: ChildProcess[] = [];
+/** Waiters a test left running under a stand-in session it killed, so they are not this process's children. */
+const orphans: number[] = [];
 afterEach(() => {
   for (const child of running.splice(0)) if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+  for (const pid of orphans.splice(0)) if (alive(pid)) process.kill(pid, "SIGKILL");
 });
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const stop = (cwd: string, session = S1) => payload("Stop", session, cwd, { stop_hook_active: false });
 
@@ -155,6 +167,40 @@ describe("await-rollup copes with what happens while it waits", () => {
     process.kill(waiter.pid, signal);
     expectQuietSuccess(await within(waiter.result, 8_000, "the waiter's exit"));
     expect(existsSync(join(root, ".atree", "waiters", "policy.json"))).toBe(false);
+  });
+
+  test("a waiter whose session has exited stops without reporting, so the next session still hears it", async () => {
+    const root = await splitPiece();
+    const dir = tempDir();
+    const code = join(dir, "code");
+    const stderr = join(dir, "stderr");
+    // A stand-in for Claude Code: a program named claude that runs the hook through sh -c, as hooks.json's shell form does.
+    const claude = join(dir, "claude");
+    const hook = `${JSON.stringify(process.execPath)} ${JSON.stringify(CLI)} await-rollup 2>${JSON.stringify(stderr)}; echo $? >${JSON.stringify(code)}`;
+    writeFileSync(
+      claude,
+      `#!${process.execPath}
+const child = require("node:child_process").spawn("/bin/sh", ["-c", ${JSON.stringify(hook)}], { cwd: ${JSON.stringify(root)}, stdio: ["pipe", "ignore", "ignore"] });
+child.stdin.end(${JSON.stringify(stop(root))});
+setInterval(() => {}, 60_000);
+`,
+    );
+    chmodSync(claude, 0o755);
+    const session = spawn(claude, [], { env: ENV, stdio: "ignore" });
+    running.push(session);
+    await until("the waiter to claim policy", () => waiterPid(root, "policy") !== null);
+    const pid = waiterPid(root, "policy")!;
+    orphans.push(pid);
+
+    session.kill("SIGKILL");
+    await until("the stand-in session to exit", () => session.exitCode !== null || session.signalCode !== null);
+    await ok(root, ["done", "backoff", "--summary", "Decided after the session left."]);
+    await until("the waiter to exit", () => existsSync(code) && readFileSync(code, "utf8").trim() !== "");
+    expect(readFileSync(code, "utf8").trim()).toBe("0");
+    expect(readFileSync(stderr, "utf8")).toBe("");
+    expect(alive(pid)).toBe(false);
+    expect(waiterPid(root, "policy")).toBeNull();
+    expect((await prompt(root)).stdout).toContain("Decided after the session left.");
   });
 });
 

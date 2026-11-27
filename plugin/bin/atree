@@ -26297,6 +26297,8 @@ function queueSummary(graph) {
 }
 
 // src/rollup.ts
+import { execFileSync as execFileSync3 } from "child_process";
+import { basename as basename3 } from "path";
 function rollUp(root, payload) {
   const graph = load(root);
   const thread = findThread(graph, root, payload);
@@ -26316,6 +26318,7 @@ var GIVE_UP_MS = (86400 - 60) * 1e3;
 async function awaitRollUp(root, payload) {
   const thread = findThread(load(root), root, payload);
   if (!thread) return null;
+  const session = sessionPid();
   const release2 = () => releaseWaiter(root, thread.id, process.pid);
   const quit = () => {
     release2();
@@ -26327,7 +26330,7 @@ async function awaitRollUp(root, payload) {
   const giveUpAt = Date.now() + GIVE_UP_MS;
   try {
     for (; ; ) {
-      const look = lookOnce(root, payload, thread.id);
+      const look = lookOnce(root, payload, thread.id, session);
       if (look.kind === "wake") return look.text;
       if (look.kind === "stop" || Date.now() > giveUpAt) return null;
       await new Promise((r) => setTimeout(r, POLL_MS));
@@ -26338,9 +26341,10 @@ async function awaitRollUp(root, payload) {
     release2();
   }
 }
-function lookOnce(root, payload, id) {
+function lookOnce(root, payload, id, session) {
   try {
     if (waiterPid(root, id) !== process.pid) return { kind: "stop" };
+    if (session !== null && !alive(session)) return { kind: "stop" };
     const graph = load(root);
     if (!graph.nodes.some((n) => n.id === id) || isDone(graph, id)) return { kind: "stop" };
     const text = rollUp(root, payload);
@@ -26352,6 +26356,31 @@ A piece ${id} waits on has finished. Carry on with ${id} using it: fold it into 
     return upstream(graph, id).every((t) => t.status === "done") ? { kind: "stop" } : { kind: "wait" };
   } catch (err) {
     return err instanceof NoGraph ? { kind: "stop" } : { kind: "wait" };
+  }
+}
+function sessionPid() {
+  let pid = process.ppid;
+  for (let hop = 0; hop < 6 && pid > 1; hop++) {
+    let line;
+    try {
+      line = execFileSync3("ps", ["-o", "ppid=", "-o", "args=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    } catch {
+      return null;
+    }
+    const match = /^(\d+)\s+(.*)$/.exec(line);
+    if (!match?.[1] || match[2] === void 0) return null;
+    const [program3, script] = match[2].split(/\s+/);
+    if ([program3, script].some((arg) => arg !== void 0 && basename3(arg) === "claude")) return pid;
+    pid = Number(match[1]);
+  }
+  return null;
+}
+function alive(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return err instanceof Error && "code" in err && err.code === "EPERM";
   }
 }
 
@@ -26558,9 +26587,9 @@ var ReaddirpStream = class extends Readable {
   }
   // Synchronous in dirent mode; returns a promise only when stats are needed.
   _formatEntry(dirent, path4) {
-    const basename7 = this._isDirent ? dirent.name : dirent;
-    const fullPath = pjoin(path4, basename7);
-    const entry = { path: fullPath.slice(this._relStart), fullPath, basename: basename7 };
+    const basename8 = this._isDirent ? dirent.name : dirent;
+    const fullPath = pjoin(path4, basename8);
+    const entry = { path: fullPath.slice(this._relStart), fullPath, basename: basename8 };
     if (this._isDirent) {
       entry.dirent = dirent;
       return entry;
@@ -27981,7 +28010,7 @@ var ObservationEngine = class {
    */
   subscribePath(path4, listener, initialStats, mapRelative = false, queueScope = path4) {
     const opts = this.fsw.options;
-    const basename7 = sp5.basename(path4);
+    const basename8 = sp5.basename(path4);
     const absolutePath = sp5.resolve(path4);
     const options = {
       persistent: opts.persistent
@@ -28014,7 +28043,7 @@ var ObservationEngine = class {
     }, this.fsw.lifecycle.abortController.signal);
     if (opts.backendCapabilities.polling) {
       const enableBin = opts.pollingInterval !== opts.pollingBinaryInterval;
-      const pollingInterval = enableBin && isBinaryPath(basename7) ? opts.pollingBinaryInterval : opts.pollingInterval;
+      const pollingInterval = enableBin && isBinaryPath(basename8) ? opts.pollingBinaryInterval : opts.pollingInterval;
       subscription = setPollingListener(path4, absolutePath, { interval: pollingInterval, persistent: opts.persistent }, this.fsw.scheduler, {
         publish,
         errHandler: this.reportError,
@@ -28153,7 +28182,7 @@ var ObservationEngine = class {
     const fsw = this.fsw;
     const generation = fsw.lifecycle.generation;
     const directory = sp5.dirname(path4);
-    const basename7 = sp5.basename(path4);
+    const basename8 = sp5.basename(path4);
     let active = true;
     let timer;
     const schedule = () => {
@@ -28167,7 +28196,7 @@ var ObservationEngine = class {
               return;
             if (isMissingError(error62)) {
               active = false;
-              fsw.removePath(directory, basename7);
+              fsw.removePath(directory, basename8);
               return;
             }
             this.reportError(error62);
@@ -28221,10 +28250,10 @@ var ObservationEngine = class {
       return;
     }
     const dirname5 = sp5.dirname(file2);
-    const basename7 = sp5.basename(file2);
+    const basename8 = sp5.basename(file2);
     const parent = this.fsw.tree.getDirectory(dirname5);
     let prevStats = stats;
-    if (parent.has(basename7))
+    if (parent.has(basename8))
       return;
     const pathGeneration = this.fsw.capturePathGeneration();
     const isActive = () => this.fsw.isPathGenerationActive(file2, pathGeneration);
@@ -28245,12 +28274,12 @@ var ObservationEngine = class {
           if (!isActive())
             return;
           if (isMissingError(error62)) {
-            this.fsw.removePath(dirname5, basename7);
+            this.fsw.removePath(dirname5, basename8);
           } else {
             this.reportError(error62);
           }
         }
-      } else if (parent.has(basename7)) {
+      } else if (parent.has(basename8)) {
         const at = newStats.atimeMs;
         const mt = newStats.mtimeMs;
         if (!at || at <= mt || mt !== prevStats.mtimeMs) {
@@ -28262,7 +28291,7 @@ var ObservationEngine = class {
     };
     const watchesFile = watchResource && this.fsw.options.backendCapabilities.polling;
     const closer = watchesFile ? this.subscribePath(file2, listener, stats) : void 0;
-    parent.add(basename7);
+    parent.add(basename8);
     this.fsw.tree.recordObserved(file2, stats, "add", trigger, initialRecursive, retainObservation);
     if (!(initialAdd && this.fsw.options.ignoreInitial) && !this.fsw.isIgnored(file2, stats)) {
       this.fsw.emitEvent(EV2.ADD, file2, stats);

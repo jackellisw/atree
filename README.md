@@ -28,7 +28,7 @@ npx atree-cli open
 
 In a Claude Code session in your repo:
 
-- Ask Claude to plan a feature, or say "atree plan". The plan-feature skill splits the feature into pieces, writes the graph and starts one session for each piece that is ready.
+- Ask Claude to plan a feature, or say "atree plan". The plan-feature skill splits the feature into pieces, writes the graph and queues the pieces. Each piece starts its own session as soon as the pieces it waits on are done, one build at a time.
 - Run `/atree` to open the viewer.
 
 ## Commands
@@ -39,8 +39,11 @@ In a Claude Code session in your repo:
 | `atree add <id> --title <title> --mode discuss\|build [--parent <id>] [--brief <text>]` | Adds a piece. `--kind head` adds a grouping instead. `--parent` names a head or a thread; a thread with children waits on them |
 | `atree depends <id> <on-id>` | Makes `<id>` wait on `<on-id>` |
 | `atree launch <id>` | Starts the session for a ready piece. Discuss pieces open in a tmux window. Build pieces run with `claude --bg` |
+| `atree build <id>... \| --all [--max <n>]` | Queues pieces. Each starts as soon as the pieces it waits on are done and a build slot is free. `--max` sets how many build pieces run at once (default 1). Discuss pieces never wait for a slot |
+| `atree unbuild <id>` | Takes a piece out of the build queue |
+| `atree pump` | Starts what the build queue can start now. `build`, `unbuild` and `done` already do this |
 | `atree goto <id> [--print]` | Brings up a piece's live session: focuses the window it runs in, or opens it in a new terminal (`$ATREE_TERMINAL`, else `xdg-terminal-exec`). Clicking a card in the viewer does the same |
-| `atree done <id> [--summary <text>]` | Marks a piece done. The summary reaches the pieces that wait on it |
+| `atree done <id> [--summary <text>]` | Marks a piece done. The summary reaches the pieces that wait on it, and the next queued pieces start |
 | `atree status` | Prints the graph |
 | `atree open` | Opens the viewer, and starts its server if it is not running |
 | `atree serve` | Runs the viewer's server on port 4317, or on `ATREE_PORT` |

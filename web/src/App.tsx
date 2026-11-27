@@ -59,9 +59,12 @@ function toPiece(graph: Graph, node: Node, activity: Activity | undefined): Piec
     return { node, kind: "thread", tone, label: THREAD_LABEL[node.status] + split, unblocks, doing: live ? (activity ?? null) : null };
   }
   const waiting = blockers(graph, node.id);
-  if (waiting.length === 0) return { node, kind: "draft", tone: "ready", label: "Ready to launch", unblocks, doing };
+  const place = (graph.build_queue ?? []).indexOf(node.id);
+  if (waiting.length === 0) {
+    return { node, kind: "draft", tone: "ready", label: place === -1 ? "Ready to launch" : `In build queue · #${place + 1}`, unblocks, doing };
+  }
   const on = waiting.length === 1 ? graph.nodes.find((n) => n.id === waiting[0])!.title : String(waiting.length);
-  return { node, kind: "draft", tone: "blocked", label: `Waiting on ${on}`, unblocks, doing };
+  return { node, kind: "draft", tone: "blocked", label: `Waiting on ${on}${place === -1 ? "" : " · in queue"}`, unblocks, doing };
 }
 
 /** A thread a session has started can be opened. A done piece's session may have ended; the server says so. */

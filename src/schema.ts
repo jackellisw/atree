@@ -65,6 +65,10 @@ export const Graph = z
     version: z.literal(1),
     feature: z.string().min(1),
     nodes: z.array(Node),
+    /** Threads waiting to start, in order. Absent means empty. */
+    build_queue: z.array(NodeId).optional(),
+    /** How many build pieces may run at once. Absent means 1. */
+    max_builds: z.number().int().min(1).optional(),
   })
   .superRefine((graph, ctx) => {
     for (const message of graphProblems(graph)) ctx.addIssue({ code: "custom", message });
@@ -93,7 +97,7 @@ function describeIssues(error: z.ZodError): string {
     .join("; ");
 }
 
-function graphProblems(graph: { nodes: Node[] }): string[] {
+function graphProblems(graph: { nodes: Node[]; build_queue?: NodeId[] | undefined }): string[] {
   const problems: string[] = [];
   const byId = new Map<NodeId, Node>();
   for (const n of graph.nodes) {
@@ -114,6 +118,14 @@ function graphProblems(graph: { nodes: Node[] }): string[] {
       if (other) problems.push(`session ${n.session_id} is on both "${other}" and "${n.id}"`);
       sessions.set(n.session_id, n.id);
     }
+  }
+  const queued = new Set<NodeId>();
+  for (const id of graph.build_queue ?? []) {
+    if (queued.has(id)) problems.push(`"${id}" is in build_queue twice`);
+    queued.add(id);
+    const n = byId.get(id);
+    if (!n) problems.push(`unknown id "${id}" in build_queue`);
+    else if (n.kind === "head") problems.push(`"${id}" is a head; only threads go in build_queue`);
   }
   if (problems.length > 0) return problems;
   const cycle = findCycle(graph);

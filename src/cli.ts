@@ -7,6 +7,7 @@ import { z } from "zod";
 import { ActivityPayload, HookPayload, activityFor, applyMark, findThread } from "./hooks.js";
 import { findSession, goto, planCommands } from "./goto.js";
 import { launch } from "./launch.js";
+import { pump, queueBuilds, queueSummary, unqueueBuild } from "./queue.js";
 import { rollUp } from "./rollup.js";
 import {
   type Graph,
@@ -139,8 +140,62 @@ program
         store.writeSummary(root, nodeId, summary);
         return next;
       });
+      // The piece is done whatever happens next, so a queued piece that fails to start does not fail done.
+      printPump(root);
     }),
   );
+
+program
+  .command("build")
+  .argument("[ids...]", "queued threads, in the order they should start")
+  .option("--all", "every queued thread, in graph order")
+  .option("--max <n>", "how many build pieces may run at once (default 1); discuss pieces never wait for a slot")
+  .description("queue threads to start as soon as their blockers are done and a build slot is free")
+  .action(
+    command((ids: string[], opts: { all?: boolean; max?: string }) => {
+      if (ids.length > 0 && opts.all) throw new GraphError("give ids or --all, not both");
+      if (ids.length === 0 && !opts.all && opts.max === undefined) throw new GraphError("name the threads to build, or pass --all");
+      const max = opts.max === undefined ? undefined : Number(opts.max);
+      if (max !== undefined && !(Number.isInteger(max) && max >= 1)) throw new GraphError(`--max needs a whole number of 1 or more, not "${opts.max}"`);
+      const nodeIds = ids.map(parseNodeId);
+      const root = repo();
+      store.update(root, (g) => {
+        const next = queueBuilds(g, opts.all ? "all" : nodeIds);
+        return max === undefined ? next : { ...next, max_builds: max };
+      });
+      if (!printPump(root)) process.exitCode = 1;
+    }),
+  );
+
+program
+  .command("unbuild")
+  .argument("<id>")
+  .description("take a thread out of the build queue")
+  .action(
+    command((id: string) => {
+      const nodeId = parseNodeId(id);
+      const root = repo();
+      store.update(root, (g) => unqueueBuild(g, nodeId));
+      if (!printPump(root)) process.exitCode = 1;
+    }),
+  );
+
+program
+  .command("pump")
+  .description("start what the build queue can start now; build, unbuild and done already do this")
+  .action(
+    command(() => {
+      if (!printPump(repo())) process.exitCode = 1;
+    }),
+  );
+
+/** Runs the build queue's pump and prints what it did. False when a piece failed to start. */
+function printPump(root: string): boolean {
+  const { lines, errors } = pump(root, process.env);
+  for (const line of lines) console.log(line);
+  for (const error of errors) console.error(error);
+  return errors.length === 0;
+}
 
 program
   .command("status")
@@ -261,7 +316,8 @@ async function readStdin(): Promise<string> {
 }
 
 function render(graph: Graph): string {
-  const lines = [graph.feature];
+  const queue = queueSummary(graph);
+  const lines = [graph.feature, ...(queue === null ? [] : [queue])];
   const walk = (parent: string | null, depth: number) => {
     for (const n of graph.nodes.filter((x) => x.parent === parent)) {
       lines.push("  ".repeat(depth) + describe(graph, n));
@@ -282,6 +338,8 @@ function describe(graph: Graph, n: Node): string {
     const children = graph.nodes.filter((c) => c.parent === n.id);
     if (children.length > 0) parts.push(`${children.filter((c) => isDone(graph, c.id)).length}/${children.length} pieces done`);
     if (isReady(graph, n.id)) parts.push("ready");
+    const place = (graph.build_queue ?? []).indexOf(n.id);
+    if (n.status === "queued" && place !== -1) parts.push(`in build queue #${place + 1}`);
   }
   parts.push(`unblocks ${unblocks(graph, n.id)}`);
   if (n.depends_on.length > 0) parts.push(`after ${n.depends_on.join(", ")}`);

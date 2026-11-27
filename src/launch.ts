@@ -48,7 +48,7 @@ export function planLaunch(
 }
 
 /** planLaunch with the brief and summaries from .atree/ and a new session id. Call it inside store.update. */
-function claim(root: string, graph: Graph, id: NodeId): { graph: Graph; launch: Launch } {
+export function claim(root: string, graph: Graph, id: NodeId): { graph: Graph; launch: Launch } {
   const sessionId = SessionId.parse(randomUUID());
   return planLaunch(graph, id, store.readBrief(root, id), (t) => store.readSummary(root, t), sessionId, new Date().toISOString());
 }
@@ -94,38 +94,46 @@ export function launch(root: string, id: NodeId, env: NodeJS.ProcessEnv): string
   try {
     return start(root, plan, env);
   } catch (err) {
-    release(root, plan);
+    release(root, [plan], false);
     throw err;
   }
 }
 
 /** Starts the session for a piece that `claim` has marked building. */
-function start(root: string, plan: Launch, env: NodeJS.ProcessEnv): string {
+export function start(root: string, plan: Launch, env: NodeJS.ProcessEnv, note = ""): string {
   const { id } = plan;
   // Every piece upstream of a ready thread finished before its session starts, so context reports only what finishes later.
   store.writeTold(root, id, plan.told);
   if (plan.mode === "build") {
     run("claude", plan.claudeArgs, root, terminalEnv(env));
-    return `atree: started ${id} with claude --bg`;
+    return `atree: started ${id}${note} with claude --bg`;
   }
   // tmux finds the user's server and session through $TMUX, and sets its own for the window it opens.
   const tmuxEnv = { ...terminalEnv(env), TMUX: env.TMUX, TMUX_PANE: env.TMUX_PANE };
   if (env.TMUX) {
     run("tmux", tmuxArgs("current", id, root, plan.claudeArgs), root, tmuxEnv);
-    return `atree: started ${id} in tmux window ${id} (session ${plan.sessionId})`;
+    return `atree: started ${id}${note} in tmux window ${id} (session ${plan.sessionId})`;
   }
   const exists = spawnSync("tmux", ["has-session", "-t", `=${TMUX_SESSION}`], { cwd: root, env: tmuxEnv, stdio: "ignore" }).status === 0;
   run("tmux", tmuxArgs(exists ? "existing" : "new", id, root, plan.claudeArgs), root, tmuxEnv);
-  return `atree: started ${id} in tmux window ${TMUX_SESSION}:${id} (session ${plan.sessionId}); attach with: tmux attach -t ${TMUX_SESSION}`;
+  return `atree: started ${id}${note} in tmux window ${TMUX_SESSION}:${id} (session ${plan.sessionId}); attach with: tmux attach -t ${TMUX_SESSION}`;
 }
 
-/** Returns a claimed piece whose session did not start to queued. */
-function release(root: string, plan: Launch): void {
-  store.update(root, (g) => {
-    const n = g.nodes.find((x) => x.id === plan.id);
-    if (n?.kind !== "thread" || n.status !== "building") return g;
-    const ours = plan.mode === "discuss" && n.session_id === plan.sessionId;
-    return replaceNode(g, { ...n, status: "queued", session_id: ours ? null : n.session_id, updated_at: new Date().toISOString() });
+/** Returns claimed pieces whose session did not start to queued; with `requeue`, also to the front of the build queue. */
+export function release(root: string, plans: Launch[], requeue: boolean): Graph {
+  const now = new Date().toISOString();
+  return store.update(root, (g) => {
+    let next = g;
+    const back: NodeId[] = [];
+    for (const plan of plans) {
+      const n = next.nodes.find((x) => x.id === plan.id);
+      if (n?.kind !== "thread" || n.status !== "building") continue;
+      const ours = plan.mode === "discuss" && n.session_id === plan.sessionId;
+      next = replaceNode(next, { ...n, status: "queued", session_id: ours ? null : n.session_id, updated_at: now });
+      back.push(n.id);
+    }
+    if (!requeue || back.length === 0) return next;
+    return { ...next, build_queue: [...back, ...(next.build_queue ?? []).filter((id) => !back.includes(id))] };
   });
 }
 

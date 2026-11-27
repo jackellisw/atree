@@ -25404,7 +25404,11 @@ var GotoOutcome = external_exports.discriminatedUnion("result", [
 var Graph = external_exports.object({
   version: external_exports.literal(1),
   feature: external_exports.string().min(1),
-  nodes: external_exports.array(Node)
+  nodes: external_exports.array(Node),
+  /** Threads waiting to start, in order. Absent means empty. */
+  build_queue: external_exports.array(NodeId).optional(),
+  /** How many build pieces may run at once. Absent means 1. */
+  max_builds: external_exports.number().int().min(1).optional()
 }).superRefine((graph, ctx) => {
   for (const message of graphProblems(graph)) ctx.addIssue({ code: "custom", message });
 });
@@ -25445,6 +25449,14 @@ function graphProblems(graph) {
       if (other) problems.push(`session ${n.session_id} is on both "${other}" and "${n.id}"`);
       sessions.set(n.session_id, n.id);
     }
+  }
+  const queued = /* @__PURE__ */ new Set();
+  for (const id of graph.build_queue ?? []) {
+    if (queued.has(id)) problems.push(`"${id}" is in build_queue twice`);
+    queued.add(id);
+    const n = byId.get(id);
+    if (!n) problems.push(`unknown id "${id}" in build_queue`);
+    else if (n.kind === "head") problems.push(`"${id}" is a head; only threads go in build_queue`);
   }
   if (problems.length > 0) return problems;
   const cycle = findCycle(graph);
@@ -26105,38 +26117,118 @@ function launch(root, id, env) {
   try {
     return start(root, plan, env);
   } catch (err) {
-    release(root, plan);
+    release(root, [plan], false);
     throw err;
   }
 }
-function start(root, plan, env) {
+function start(root, plan, env, note = "") {
   const { id } = plan;
   writeTold(root, id, plan.told);
   if (plan.mode === "build") {
     run("claude", plan.claudeArgs, root, terminalEnv(env));
-    return `atree: started ${id} with claude --bg`;
+    return `atree: started ${id}${note} with claude --bg`;
   }
   const tmuxEnv = { ...terminalEnv(env), TMUX: env.TMUX, TMUX_PANE: env.TMUX_PANE };
   if (env.TMUX) {
     run("tmux", tmuxArgs("current", id, root, plan.claudeArgs), root, tmuxEnv);
-    return `atree: started ${id} in tmux window ${id} (session ${plan.sessionId})`;
+    return `atree: started ${id}${note} in tmux window ${id} (session ${plan.sessionId})`;
   }
   const exists = spawnSync("tmux", ["has-session", "-t", `=${TMUX_SESSION}`], { cwd: root, env: tmuxEnv, stdio: "ignore" }).status === 0;
   run("tmux", tmuxArgs(exists ? "existing" : "new", id, root, plan.claudeArgs), root, tmuxEnv);
-  return `atree: started ${id} in tmux window ${TMUX_SESSION}:${id} (session ${plan.sessionId}); attach with: tmux attach -t ${TMUX_SESSION}`;
+  return `atree: started ${id}${note} in tmux window ${TMUX_SESSION}:${id} (session ${plan.sessionId}); attach with: tmux attach -t ${TMUX_SESSION}`;
 }
-function release(root, plan) {
-  update(root, (g) => {
-    const n = g.nodes.find((x) => x.id === plan.id);
-    if (n?.kind !== "thread" || n.status !== "building") return g;
-    const ours = plan.mode === "discuss" && n.session_id === plan.sessionId;
-    return replaceNode(g, { ...n, status: "queued", session_id: ours ? null : n.session_id, updated_at: (/* @__PURE__ */ new Date()).toISOString() });
+function release(root, plans, requeue) {
+  const now2 = (/* @__PURE__ */ new Date()).toISOString();
+  return update(root, (g) => {
+    let next = g;
+    const back = [];
+    for (const plan of plans) {
+      const n = next.nodes.find((x) => x.id === plan.id);
+      if (n?.kind !== "thread" || n.status !== "building") continue;
+      const ours = plan.mode === "discuss" && n.session_id === plan.sessionId;
+      next = replaceNode(next, { ...n, status: "queued", session_id: ours ? null : n.session_id, updated_at: now2 });
+      back.push(n.id);
+    }
+    if (!requeue || back.length === 0) return next;
+    return { ...next, build_queue: [...back, ...(next.build_queue ?? []).filter((id) => !back.includes(id))] };
   });
 }
 function run(file2, args, cwd, env) {
   const r = spawnSync(file2, args, { cwd, env, stdio: "inherit" });
   if (r.error) throw new Error(`could not run ${file2}: ${r.error.message}`);
   if (r.status !== 0) throw new Error(`${file2} exited ${r.status ?? r.signal}`);
+}
+
+// src/queue.ts
+var queueOf = (graph) => graph.build_queue ?? [];
+var maxBuilds = (graph) => graph.max_builds ?? 1;
+var runningBuilds = (graph) => graph.nodes.filter((n) => n.kind === "thread" && n.mode === "build" && (n.status === "building" || n.status === "needs_you")).length;
+function queueBuilds(graph, ids) {
+  const queue = queueOf(graph);
+  if (ids !== "all") {
+    for (const id of ids) {
+      const n = graph.nodes.find((x) => x.id === id);
+      if (!n) throw new GraphError(`unknown id "${id}"`);
+      if (n.kind === "head") throw new GraphError(`"${id}" is a head; build its threads instead`);
+      if (n.status !== "queued") throw new GraphError(`"${id}" is ${n.status}; only a queued thread can wait in the build queue`);
+    }
+  }
+  const wanted = ids === "all" ? graph.nodes.flatMap((n) => n.kind === "thread" && n.status === "queued" ? [n.id] : []) : ids;
+  const added = [...new Set(wanted)].filter((id) => !queue.includes(id));
+  return added.length === 0 ? graph : { ...graph, build_queue: [...queue, ...added] };
+}
+function unqueueBuild(graph, id) {
+  if (!graph.nodes.some((n) => n.id === id)) throw new GraphError(`unknown id "${id}"`);
+  const queue = queueOf(graph);
+  return queue.includes(id) ? { ...graph, build_queue: queue.filter((x) => x !== id) } : graph;
+}
+function takeFromQueue(root, graph) {
+  if (queueOf(graph).length === 0) return { graph, launches: [] };
+  let free = maxBuilds(graph) - runningBuilds(graph);
+  let next = graph;
+  const launches = [];
+  const waiting = [];
+  for (const id of queueOf(graph)) {
+    const n = next.nodes.find((x) => x.id === id);
+    if (n?.kind !== "thread" || n.status !== "queued") continue;
+    if (!isReady(next, id) || n.mode === "build" && free <= 0) {
+      waiting.push(id);
+      continue;
+    }
+    const claimed = claim2(root, next, id);
+    next = claimed.graph;
+    launches.push(claimed.launch);
+    if (n.mode === "build") free--;
+  }
+  return { graph: { ...next, build_queue: waiting }, launches };
+}
+function pump(root, env) {
+  let launches = [];
+  let graph = update(root, (g) => {
+    const taken = takeFromQueue(root, g);
+    launches = taken.launches;
+    return taken.graph;
+  });
+  const lines = [];
+  const errors = [];
+  const failed = [];
+  for (const plan of launches) {
+    try {
+      lines.push(start(root, plan, env, " (build queue)"));
+    } catch (err) {
+      failed.push(plan);
+      errors.push(`atree: could not start ${plan.id}: ${err instanceof Error ? err.message : String(err)}; it is back at the front of the build queue`);
+    }
+  }
+  if (failed.length > 0) graph = release(root, failed, true);
+  const summary = queueSummary(graph);
+  if (summary !== null) lines.push(`atree: ${summary}`);
+  return { lines, errors };
+}
+function queueSummary(graph) {
+  const queue = queueOf(graph);
+  if (queue.length === 0) return null;
+  return `build queue: ${queue.join(", ")}; ${runningBuilds(graph)} of ${maxBuilds(graph)} builds running`;
 }
 
 // src/rollup.ts
@@ -29953,8 +30045,43 @@ program2.command("done").argument("<id>").option("--summary <text>", "what the p
       writeSummary(root, nodeId, summary);
       return next;
     });
+    printPump(root);
   })
 );
+program2.command("build").argument("[ids...]", "queued threads, in the order they should start").option("--all", "every queued thread, in graph order").option("--max <n>", "how many build pieces may run at once (default 1); discuss pieces never wait for a slot").description("queue threads to start as soon as their blockers are done and a build slot is free").action(
+  command((ids, opts) => {
+    if (ids.length > 0 && opts.all) throw new GraphError("give ids or --all, not both");
+    if (ids.length === 0 && !opts.all && opts.max === void 0) throw new GraphError("name the threads to build, or pass --all");
+    const max = opts.max === void 0 ? void 0 : Number(opts.max);
+    if (max !== void 0 && !(Number.isInteger(max) && max >= 1)) throw new GraphError(`--max needs a whole number of 1 or more, not "${opts.max}"`);
+    const nodeIds = ids.map(parseNodeId);
+    const root = repo();
+    update(root, (g) => {
+      const next = queueBuilds(g, opts.all ? "all" : nodeIds);
+      return max === void 0 ? next : { ...next, max_builds: max };
+    });
+    if (!printPump(root)) process.exitCode = 1;
+  })
+);
+program2.command("unbuild").argument("<id>").description("take a thread out of the build queue").action(
+  command((id) => {
+    const nodeId = parseNodeId(id);
+    const root = repo();
+    update(root, (g) => unqueueBuild(g, nodeId));
+    if (!printPump(root)) process.exitCode = 1;
+  })
+);
+program2.command("pump").description("start what the build queue can start now; build, unbuild and done already do this").action(
+  command(() => {
+    if (!printPump(repo())) process.exitCode = 1;
+  })
+);
+function printPump(root) {
+  const { lines, errors } = pump(root, process.env);
+  for (const line of lines) console.log(line);
+  for (const error62 of errors) console.error(error62);
+  return errors.length === 0;
+}
 program2.command("status").description("print the graph").action(command(() => void process.stdout.write(render(load(repo())))));
 program2.command("serve").description("serve the viewer for this repo's graph and push changes as they happen").action(
   command(async () => {
@@ -30033,7 +30160,8 @@ async function readStdin() {
   return input2;
 }
 function render(graph) {
-  const lines = [graph.feature];
+  const queue = queueSummary(graph);
+  const lines = [graph.feature, ...queue === null ? [] : [queue]];
   const walk = (parent, depth) => {
     for (const n of graph.nodes.filter((x) => x.parent === parent)) {
       lines.push("  ".repeat(depth) + describe3(graph, n));
@@ -30053,6 +30181,8 @@ function describe3(graph, n) {
     const children = graph.nodes.filter((c) => c.parent === n.id);
     if (children.length > 0) parts.push(`${children.filter((c) => isDone(graph, c.id)).length}/${children.length} pieces done`);
     if (isReady(graph, n.id)) parts.push("ready");
+    const place = (graph.build_queue ?? []).indexOf(n.id);
+    if (n.status === "queued" && place !== -1) parts.push(`in build queue #${place + 1}`);
   }
   parts.push(`unblocks ${unblocks(graph, n.id)}`);
   if (n.depends_on.length > 0) parts.push(`after ${n.depends_on.join(", ")}`);

@@ -90,6 +90,22 @@ describe("phase 3: the planning skill's worked example", () => {
     expect(node(root, build)).toMatchObject({ status: "building", session_id: null });
   });
 
+  test("the skill builds the confirmed plan with atree build --all: the ready pieces start and the others wait in the queue", async () => {
+    const text = readFileSync(SKILL, "utf8");
+    expect(text).toContain("atree build --all");
+    expect(text).toContain("--max");
+    const s = launchStubs();
+    const { root, status } = runExample(s);
+    const r = await cli(root, ["build", "--all"], undefined, s.env);
+    expect(r.code, r.stderr).toBe(0);
+    const ready = readyIds(status);
+    for (const id of ready) expect(r.stdout).toContain(`atree: started ${id}`);
+    expect(s.calls("claude")).toHaveLength(1);
+    expect(s.calls("tmux")).toHaveLength(1);
+    const waiting = readGraph(root).nodes.filter((n) => n.kind === "thread" && !ready.includes(n.id)).map((n) => n.id);
+    expect(readGraph(root).build_queue).toEqual(waiting);
+  });
+
   test("launching a piece that is not ready exits 1 and runs nothing", async () => {
     const s = launchStubs();
     const { root, status } = runExample(s);

@@ -1,6 +1,6 @@
 ---
 name: plan-feature
-description: Split a feature into pieces of work, write them to the atree graph, and start one Claude Code session for each piece that is ready. Use when the user wants to plan a feature for parallel sessions, or says "plan this feature" or "atree plan".
+description: Split a feature into pieces of work, write them to the atree graph, and queue them so each piece starts its own Claude Code session as soon as it is ready. Use when the user wants to plan a feature for parallel sessions, or says "plan this feature" or "atree plan".
 ---
 
 # Plan a feature
@@ -27,20 +27,20 @@ Ids are lowercase slugs. An id is also the name of the piece's worktree and sess
 
 The brief says what the piece does and names the files or folders it owns. `launch` puts the brief in the session's prompt and tells the session to keep to those files.
 
-## 3. Confirm, then launch
+## 3. Confirm, then build
 
 Show the user the output of `atree status`. Pieces marked `ready` can start now. Ask the user to confirm the plan. Change it if they ask.
 
-When the user confirms, run `atree launch <id>` for each ready piece:
+When the user confirms, run `atree build --all`, or `atree build <id>...` for the pieces they pick, in the order they should start. atree starts each piece as soon as the pieces it waits on are done and a build slot is free, and starts the next one each time a piece finishes, so the user can walk away:
 
-- A discuss piece opens in a new tmux window, because it needs the user.
-- A build piece runs in the background with `claude --bg`.
+- A discuss piece opens in a new tmux window, because it needs the user. It never waits for a build slot.
+- A build piece runs in the background with `claude --bg`. One build piece runs at a time. Add `--max <n>` to let `n` run at once, for example when the user asks for more parallel builds.
 
-Each session runs `atree done <id> --summary "<text>"` when its piece is finished, and the summary reaches the pieces that wait on it. After that, run `atree status` again and launch the pieces that became ready. The user can watch the graph with `/atree`.
+Each session runs `atree done <id> --summary "<text>"` when its piece is finished. The summary reaches the pieces that wait on it, and `done` starts the next pieces in the build queue. `atree status` shows what is still in the queue. `atree unbuild <id>` takes a piece out of it. `atree launch <id>` starts one ready piece now, whatever the queue holds. The user can watch the graph with `/atree`.
 
 A session whose piece is too big splits it with `atree add <child-id> --parent <id>`, then launches the children that are ready. The piece waits on its children, and each child's summary reaches that session with its next message after the child finishes.
 
-If `launch` fails with `Workspace not trusted`, ask the user to run `claude` once in the repo and accept the trust prompt. Then launch again.
+If a piece fails to start with `Workspace not trusted`, ask the user to run `claude` once in the repo and accept the trust prompt. The piece goes back to the front of the build queue. Run `atree pump` to start it.
 
 ## Example
 
@@ -63,4 +63,4 @@ atree depends delivery-log delivery-store
 atree status
 ```
 
-`status` marks `retry-policy` and `delivery-store` ready. After the user confirms, run `atree launch retry-policy` and `atree launch delivery-store`.
+`status` marks `retry-policy` and `delivery-store` ready. After the user confirms, run `atree build --all`. It starts `retry-policy` and `delivery-store` now, and `delivery-log` and `delivery-worker` when their pieces are done.

@@ -67,7 +67,7 @@ export type RawNode = {
   [k: string]: unknown;
 };
 
-export function readGraph(root: string): { version: number; feature: string; nodes: RawNode[] } {
+export function readGraph(root: string): { version: number; feature: string; nodes: RawNode[]; build_queue?: string[]; max_builds?: number } {
   return JSON.parse(graphText(root));
 }
 

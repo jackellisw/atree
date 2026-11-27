@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import {
   agentsReply,
+  cli,
   backgroundAgent,
   freePort,
   hookArgs,
@@ -225,4 +226,30 @@ test("a thread split into children shows what it waits on, then how many of its 
   await expect(page.getByTestId("status-policy")).toHaveText("Building · 0/2 pieces done");
   await ok(root, ["done", "backoff"]);
   await expect(page.getByTestId("status-policy")).toHaveText("Building · 1/2 pieces done");
+});
+
+test("a draft in the build queue shows its place, or what it waits on and that it is queued", async ({ page }) => {
+  const root = tempRepo();
+  await ok(root, ["init", "Webhook delivery"]);
+  await ok(root, ["add", "store", "--title", "Delivery store", "--mode", "build"]);
+  await ok(root, ["add", "api", "--title", "Delivery API", "--mode", "build"]);
+  await ok(root, ["add", "policy", "--title", "Retry policy", "--mode", "discuss"]);
+  await ok(root, ["add", "worker", "--title", "Retry worker", "--mode", "build"]);
+  await ok(root, ["depends", "worker", "policy"]);
+  await hook(root, "tmux.UserPromptSubmit.2026-11-27T16-08-24-037Z.json", "store");
+
+  const port = await freePort();
+  server = await startServe(root, port);
+  await page.goto(`http://127.0.0.1:${port}/`);
+  await expect(page.getByTestId("status-api")).toHaveText("Ready to launch");
+
+  // store holds the one build slot and policy waits on nothing the queue holds, so this build starts nothing.
+  const s = sessionStubs({ claude: {}, tmux: {} });
+  const r = await cli(root, ["build", "worker", "api"], undefined, s.env);
+  expect(r.code, r.stderr).toBe(0);
+  expect(s.calls("claude")).toEqual([]);
+  expect(s.calls("tmux")).toEqual([]);
+  await expect(page.getByTestId("status-worker")).toHaveText("Waiting on Retry policy · in queue");
+  await expect(page.getByTestId("status-api")).toHaveText("In build queue · #2");
+  await expect(page.getByTestId("status-policy")).toHaveText("Ready to launch");
 });

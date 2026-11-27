@@ -14,8 +14,13 @@ The `atree` CLI is the only writer that atree ships. A harness that calls these 
 | `atree add <id> --title <title> [--kind head\|thread] [--mode discuss\|build] [--parent <id>] [--brief <text>]` | Adds a node. Threads start `queued` |
 | `atree depends <id> <on-id>` | Makes `<id>` wait on `<on-id>`. Refuses cycles |
 | `atree mark building\|needs_you` | Reads a hook payload (`session_id`, `cwd`) on stdin and updates the matching thread |
-| `atree done <id> [--summary <text>]` | Marks a thread done. The summary is kept in `.atree/summaries/<id>.md`, not in the graph |
+| `atree done <id> [--summary <text>]` | Marks a thread done. The summary is kept in `.atree/summaries/<id>.md`, not in the graph. Then runs the pump |
 | `atree launch <id>` | Marks a ready thread `building` and starts its session |
+| `atree build <id>... \| --all [--max <n>]` | Appends queued threads to `build_queue`, sets `max_builds` when `--max` is given, then runs the pump |
+| `atree unbuild <id>` | Takes a thread out of `build_queue`, then runs the pump |
+| `atree pump` | Runs the pump |
+
+The pump walks `build_queue` in order. It drops each entry that is no longer a `queued` thread, and launches each ready one, except that a `build` thread waits while `max_builds` build threads are `building` or `needs_you`. A `discuss` thread never waits for a slot. A thread whose session fails to start goes back to `queued` and to the front of the queue.
 
 A harness that writes the file itself must follow the same rules as the CLI:
 
@@ -25,6 +30,18 @@ A harness that writes the file itself must follow the same rules as the CLI:
 4. Remove `.atree/graph.lock`.
 
 ## Fields
+
+The graph:
+
+| Field | Values | Meaning |
+| --- | --- | --- |
+| `version` | `1` | The file format |
+| `feature` | text | The feature this graph plans |
+| `nodes` | nodes | Every head and thread |
+| `build_queue` | thread ids | Optional, default empty. Threads waiting to start, in order |
+| `max_builds` | integer, 1 or more | Optional, default 1. How many `build` threads may run at once |
+
+Each node:
 
 | Field | Values | Meaning |
 | --- | --- | --- |
@@ -44,6 +61,7 @@ A harness that writes the file itself must follow the same rules as the CLI:
 - A `parent` names an existing node: a head, or a thread that was split into smaller pieces.
 - Each id in `depends_on` names an existing node other than the node itself.
 - No two threads share a `session_id`.
+- Each id in `build_queue` names an existing thread, at most once.
 - No cycles. A node waits on each id in its `depends_on`, and a parent waits on each of its children.
 
 ## Derived values
@@ -58,7 +76,7 @@ These are never stored:
 
 | Event | New status |
 | --- | --- |
-| `atree launch <id>` | `building` |
+| `atree launch <id>`, or the pump starting it | `building` |
 | Its session fails to start | `queued` |
 | `UserPromptSubmit` hook | `building` |
 | `Notification` hook (`permission_prompt`, `idle_prompt`, `elicitation_dialog`) | `needs_you` |
@@ -217,6 +235,18 @@ No hook event changes a `done` thread. Only an explicit `done` finishes a thread
           }
         ]
       }
+    },
+    "build_queue": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9-]*$"
+      }
+    },
+    "max_builds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 9007199254740991
     }
   },
   "required": [

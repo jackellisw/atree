@@ -29,7 +29,7 @@ const JUMP_ZOOM = 1.25;
  * the filter hides first needs every root shown, which remounts the map and fits it to the window, so the centring
  * waits for the card to be on the map.
  */
-function useJump(shown: ReadonlySet<NodeId>, onShowAll: () => void): (id: NodeId) => void {
+export function useJump(shown: ReadonlySet<NodeId>, onShowAll: () => void): (id: NodeId) => void {
   const flow = useReactFlow();
   const [pending, setPending] = useState<NodeId | null>(null);
   useEffect(() => {

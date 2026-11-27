@@ -223,6 +223,22 @@ test("Enter in the finder while the panel is open puts the card clear of the pan
   await expect(panel(page).getByRole("heading", { level: 2 })).toHaveText("Delivery API");
 });
 
+test("a chip's Show on the map button puts the card clear of the open panel and focuses it", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
+  const { root } = await plan();
+  await ok(root, ["mark", "needs_you"], payload("Stop", S_API, worktreeDir(root, "api")));
+  const { url } = await serve(root);
+  await page.goto(url);
+  await page.getByRole("button", { name: "Details of Retry worker", exact: true }).click();
+  await expect(panel(page)).toBeVisible();
+
+  await page.getByTestId("needs-you-api").getByRole("button", { name: "Show Delivery API on the map" }).click();
+  await expect(page.getByTestId("rf__node-api")).toBeFocused();
+  await page.waitForTimeout(500);
+  await clearOfPanel(page, "api");
+  await expect(panel(page).getByRole("heading", { level: 2 })).toHaveText("Retry worker");
+});
+
 test("Shift-Enter in the finder on a piece under another root shows every root, then its details", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 720 });
   const { root } = await plan();

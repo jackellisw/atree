@@ -34,7 +34,7 @@ import {
 } from "../../src/schema.js";
 import { clearArea } from "./clear.js";
 import { Details } from "./Details.js";
-import { Finder, type FinderItem } from "./Finder.js";
+import { Finder, type FinderItem, useJump } from "./Finder.js";
 import { Doing, Glyph, KIND_LABEL, type Kind, type Tone, cls } from "./marks.js";
 import { CARD, type Link, type Plan, layout, rootOf, roots } from "./layout.js";
 
@@ -458,12 +458,7 @@ function Filters(props: {
   onOpen: (piece: Piece) => void;
 }) {
   const { graph, root, onRoot, needsYou, ready, plan, visible, changes, onPoint, onOpen } = props;
-  const flow = useReactFlow();
-  const focus = (id: NodeId) => {
-    if (!visible.has(id)) return onRoot(ALL);
-    const p = plan.positions.get(id);
-    if (p) void flow.setCenter(p.x + CARD.width / 2, p.y + CARD.height / 2, { zoom: 1.25, duration: reducedMotion() ? 0 : 400 });
-  };
+  const focus = useJump(visible, () => onRoot(ALL));
   const pointAt = (id: NodeId) => ({
     onMouseEnter: () => onPoint(id),
     onMouseLeave: () => onPoint(null),

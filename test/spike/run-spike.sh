@@ -15,7 +15,10 @@ cat >"$settings" <<JSON
   "hooks": {
     "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "node $here/log-hook.mjs" }] }],
     "Notification": [{ "hooks": [{ "type": "command", "command": "node $here/log-hook.mjs" }] }],
-    "Stop": [{ "hooks": [{ "type": "command", "command": "node $here/log-hook.mjs" }] }]
+    "Stop": [{ "hooks": [{ "type": "command", "command": "node $here/log-hook.mjs" }] }],
+    "PreToolUse": [{ "hooks": [{ "type": "command", "command": "node $here/log-hook.mjs" }] }],
+    "PostToolUse": [{ "hooks": [{ "type": "command", "command": "node $here/log-hook.mjs" }] }],
+    "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "node $here/log-hook.mjs" }] }]
   }
 }
 JSON
@@ -96,6 +99,12 @@ tmux_interactive() {
   note "idling ${SPIKE_IDLE:-75}s for idle_prompt"
   sleep "${SPIKE_IDLE:-75}"
   tmux kill-session -t "$tsess" 2>/dev/null || true
+}
+
+# Tool calls, headless: PreToolUse and PostToolUse around a read, a search and an allowed command.
+p_tools() {
+  SPIKE_LABEL=p-tools claude -p "${common[@]}" --allowedTools="Bash(ls:*)" \
+    "Create nothing. Use the Glob tool to find *.md files, then run the Bash command: ls -la. Then reply with one word." </dev/null
 }
 
 scenarios=("$@")

@@ -1,6 +1,6 @@
 // npm run demo: a throwaway repo with a sample plan, served and opened in the browser, with pretend
 // sessions moving through it and reporting what they do. Every write goes through the real CLI, as hooks would. No claude runs.
-import { spawn, spawnSync } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
@@ -159,22 +159,25 @@ function freePort(): Promise<number> {
 }
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "atree-demo-")));
-spawnSync("git", ["init", "-q", "-b", "main"], { cwd: root, env: ENV });
-seed(root, plan);
-
-const port = opts.port ?? String(await freePort());
-const serveEnv = { ...ENV, ATREE_PORT: port };
-const server = spawn(process.execPath, [CLI, "serve"], { cwd: root, env: serveEnv, stdio: "inherit" });
+let server: ChildProcess | undefined;
 let timer: NodeJS.Timeout | undefined;
 
 function quit(): void {
   clearInterval(timer);
-  server.kill();
+  server?.kill();
   rmSync(root, { recursive: true, force: true });
   process.exit(0);
 }
 process.on("SIGINT", quit);
 process.on("SIGTERM", quit);
+
+spawnSync("git", ["init", "-q", "-b", "main"], { cwd: root, env: ENV });
+console.log("atree demo: writing the sample plan...");
+seed(root, plan);
+
+const port = opts.port ?? String(await freePort());
+const serveEnv = { ...ENV, ATREE_PORT: port };
+server = spawn(process.execPath, [CLI, "serve"], { cwd: root, env: serveEnv, stdio: "inherit" });
 
 for (let tries = 0; tries < 50; tries++) {
   const up = await fetch(`http://127.0.0.1:${port}/health`).then((r) => r.ok, () => false);

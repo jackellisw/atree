@@ -1,7 +1,7 @@
 import { useReactFlow } from "@xyflow/react";
 import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { NodeId } from "../../src/schema.js";
-import type { Kind, Tone } from "./App.js";
+import type { Kind, Tone } from "./marks.js";
 import { CARD } from "./layout.js";
 import { type Candidate, type Match, find } from "./match.js";
 import "./finder.css";

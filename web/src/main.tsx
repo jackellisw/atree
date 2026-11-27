@@ -1,5 +1,6 @@
-import "@fontsource/b612/latin-400.css";
-import "@fontsource/b612/latin-700.css";
+import "@fontsource/ibm-plex-sans/latin-400.css";
+import "@fontsource/ibm-plex-sans/latin-500.css";
+import "@fontsource/ibm-plex-sans/latin-600.css";
 import "@xyflow/react/dist/style.css";
 import "./styles.css";
 import { StrictMode } from "react";

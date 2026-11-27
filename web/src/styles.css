@@ -23,7 +23,7 @@
   --alarm: var(--night-bordeaux);
   --focus: var(--white-smoke);
 
-  font-family: "B612", ui-sans-serif, system-ui, sans-serif;
+  font-family: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
   font-size: 13px;
   line-height: 1.35;
   font-variant-numeric: tabular-nums;
@@ -59,7 +59,7 @@ p {
 
 code {
   font: inherit;
-  font-weight: 700;
+  font-weight: 600;
   color: var(--title);
 }
 
@@ -119,7 +119,7 @@ code {
 h1 {
   color: var(--title);
   font-size: 15px;
-  font-weight: 700;
+  font-weight: 600;
   min-width: 0;
 }
 
@@ -148,7 +148,7 @@ h1 {
 
 .connection--lost {
   color: var(--title);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .banner {
@@ -181,7 +181,7 @@ h1 {
   background: var(--card);
   color: var(--title);
   font: inherit;
-  font-weight: 700;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -267,7 +267,7 @@ h1 {
 
 .chip__title {
   color: var(--title);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .chip__count {
@@ -276,6 +276,7 @@ h1 {
 
 .chip__count b {
   color: var(--title);
+  font-weight: 600;
 }
 
 .glyph {
@@ -432,6 +433,7 @@ h1 {
 
 .card__status {
   margin-left: auto;
+  font-weight: 500;
 }
 
 .card__foot {
@@ -446,7 +448,7 @@ h1 {
 .card__title {
   color: var(--title);
   font-size: 13px;
-  font-weight: 700;
+  font-weight: 600;
   line-height: 1.25;
   overflow: hidden;
   display: -webkit-box;
@@ -470,7 +472,7 @@ h1 {
 
 .tone--needs_you .card__status {
   color: var(--title);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .tone--building .card__status {

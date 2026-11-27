@@ -32,6 +32,7 @@ import {
   waitingInQueue,
   waitsOnMap,
 } from "../../src/schema.js";
+import { clearArea } from "./clear.js";
 import { Details } from "./Details.js";
 import { Finder, type FinderItem } from "./Finder.js";
 import { Doing, Glyph, KIND_LABEL, type Kind, type Tone, cls } from "./marks.js";
@@ -341,14 +342,10 @@ function KeepClear({ id }: { id: NodeId | null }) {
     if (id === null) return;
     const frame = requestAnimationFrame(() => {
       const card = document.querySelector(`.react-flow__node[data-id="${id}"]`)?.getBoundingClientRect();
-      const panel = document.querySelector(".details")?.getBoundingClientRect();
-      const map = document.querySelector(".react-flow")?.getBoundingClientRect();
-      if (!card || !panel || !map) return;
-      const drawer = panel.left <= map.left;
-      const right = (drawer ? map.right : panel.left) - MARGIN;
-      const bottom = (drawer ? Math.min(panel.top, map.bottom) : map.bottom) - MARGIN;
-      const dx = shiftInto(card.left, card.right, map.left + MARGIN, right);
-      const dy = shiftInto(card.top, card.bottom, map.top + MARGIN, bottom);
+      const area = clearArea();
+      if (!card || !area) return;
+      const dx = shiftInto(card.left, card.right, area.left + MARGIN, area.right - MARGIN);
+      const dy = shiftInto(card.top, card.bottom, area.top + MARGIN, area.bottom - MARGIN);
       if (dx === 0 && dy === 0) return;
       const { x, y, zoom } = flow.getViewport();
       void flow.setViewport({ x: x + dx, y: y + dy, zoom }, { duration: reducedMotion() ? 0 : 300 });

@@ -195,3 +195,48 @@ test("in a narrow window the panel is a drawer along the bottom", async ({ page 
   expect(box.height / 844).toBeGreaterThan(0.6);
   expect(box.height / 844).toBeLessThan(0.8);
 });
+
+/** The card's right edge is left of the panel, so the panel does not cover it. */
+async function clearOfPanel(page: Page, id: string) {
+  await expect
+    .poll(async () => {
+      const [card, side] = [(await page.getByTestId(`node-${id}`).boundingBox())!, (await panel(page).boundingBox())!];
+      return card.x + card.width <= side.x;
+    }, `${id} is not under the panel`)
+    .toBe(true);
+}
+
+test("Enter in the finder while the panel is open puts the card clear of the panel", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
+  const { root } = await plan();
+  const { url } = await serve(root);
+  await page.goto(url);
+  await page.getByRole("button", { name: "Details of Delivery API", exact: true }).click();
+  await expect(panel(page)).toBeVisible();
+
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("worker");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("rf__node-worker")).toBeFocused();
+  await page.waitForTimeout(500);
+  await clearOfPanel(page, "worker");
+  await expect(panel(page).getByRole("heading", { level: 2 })).toHaveText("Delivery API");
+});
+
+test("Shift-Enter in the finder on a piece under another root shows every root, then its details", async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 720 });
+  const { root } = await plan();
+  const { url } = await serve(root);
+  await page.goto(url);
+  const show = page.getByLabel("Show");
+  await show.selectOption("webhooks");
+  await expect(page.getByTestId("node-worker")).toHaveCount(0);
+
+  await page.keyboard.press("Control+k");
+  await page.keyboard.type("worker");
+  await page.keyboard.press("Shift+Enter");
+  await expect(panel(page).getByRole("heading", { level: 2 })).toHaveText("Retry worker");
+  await expect(show).toHaveValue("all");
+  await expect(page.getByTestId("node-worker")).toBeVisible();
+  await clearOfPanel(page, "worker");
+});

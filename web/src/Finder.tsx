@@ -2,6 +2,7 @@ import { useReactFlow } from "@xyflow/react";
 import { Fragment, type KeyboardEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { NodeId } from "../../src/schema.js";
 import type { Kind, Tone } from "./marks.js";
+import { clearArea } from "./clear.js";
 import { CARD } from "./layout.js";
 import { type Candidate, type Match, find } from "./match.js";
 import "./finder.css";
@@ -21,9 +22,12 @@ const MOD = /Mac|iPhone|iPad/.test(navigator.userAgent) ? "⌘" : "Ctrl";
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
+const JUMP_ZOOM = 1.25;
+
 /**
- * Centres the map on a piece and focuses its card. A piece under a root the filter hides first needs every root shown,
- * which remounts the map and fits it to the window, so the centring waits for the card to be on the map.
+ * Centres a piece's card in the part of the map the details panel leaves clear, and focuses it. A piece under a root
+ * the filter hides first needs every root shown, which remounts the map and fits it to the window, so the centring
+ * waits for the card to be on the map.
  */
 function useJump(shown: ReadonlySet<NodeId>, onShowAll: () => void): (id: NodeId) => void {
   const flow = useReactFlow();
@@ -33,9 +37,13 @@ function useJump(shown: ReadonlySet<NodeId>, onShowAll: () => void): (id: NodeId
     const frame = requestAnimationFrame(() => {
       setPending(null);
       const node = flow.getNode(pending);
-      if (!node) return;
+      const map = document.querySelector(".react-flow")?.getBoundingClientRect();
+      const area = clearArea();
+      if (!node || !map || !area) return;
       const centre = { x: node.position.x + CARD.width / 2, y: node.position.y + CARD.height / 2 };
-      void flow.setCenter(centre.x, centre.y, { zoom: 1.25, duration: reducedMotion() ? 0 : 400 }).then(() => {
+      const x = (area.left + area.right) / 2 - map.left - centre.x * JUMP_ZOOM;
+      const y = (area.top + area.bottom) / 2 - map.top - centre.y * JUMP_ZOOM;
+      void flow.setViewport({ x, y, zoom: JUMP_ZOOM }, { duration: reducedMotion() ? 0 : 400 }).then(() => {
         document.querySelector<HTMLElement>(`.react-flow__node[data-id="${pending}"]`)?.focus({ preventScroll: true });
       });
     });
@@ -243,6 +251,7 @@ export function Finder({ items, shown, onShowAll, onOpen, onDetails }: FinderPro
       }}
       onDetails={(id) => {
         close();
+        if (!shown.has(id)) onShowAll();
         onDetails(id);
       }}
     />

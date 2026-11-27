@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { type Graph, GraphError, type NodeId, SessionId, type Thread, isDone, isReady, replaceNode } from "./schema.js";
+import { type Graph, GraphError, type NodeId, SessionId, type Thread, blockers, isReady, replaceNode } from "./schema.js";
 import * as store from "./store.js";
 
 /** Discuss sessions get a session id we choose; `--bg` picks its own. */
@@ -22,8 +22,7 @@ export function planLaunch(
   if (n.kind === "head") throw new GraphError(`"${id}" is a head; launch its threads instead`);
   if (!isReady(graph, id)) {
     if (n.status !== "queued") throw new GraphError(`"${id}" is ${n.status}; only a queued thread can be launched`);
-    const waiting = n.depends_on.filter((d) => !isDone(graph, d));
-    throw new GraphError(`"${id}" waits on ${waiting.join(", ")}, not done yet`);
+    throw new GraphError(`"${id}" waits on ${blockers(graph, id).join(", ")}, not done yet`);
   }
   const prompt = launchPrompt(graph.feature, n, brief);
   const named = ["-w", id, "-n", id];

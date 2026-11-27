@@ -55,6 +55,17 @@ describe("layout", () => {
     expect(links.filter((l) => l.target === "c").map((l) => [l.kind, l.source])).toEqual([["step", "b"]]);
   });
 
+  test("a thread split into children lays out like any parent, clear of a sibling stacked under it", () => {
+    const pieces = [head("h"), piece("t", "h"), piece("c1", "t"), piece("c2", "t"), piece("next", "h")];
+    const depends: SamplePlan["depends"] = [["next", "t"], ["c2", "c1"]];
+    const { at, links } = centres(pieces, depends);
+    expect(at("c1").y).toBe(at("t").y + PITCH);
+    expect(links.filter((l) => l.target === "c1").map((l) => [l.kind, l.source])).toEqual([["parent", "t"]]);
+    const m = measure(drawing(plan(pieces, depends)));
+    expect(m.treeCrossings).toBe(0);
+    expect(m.cardOverlaps).toBe(0);
+  });
+
   test("roots are separate trees, side by side in graph order, all starting on the top row", () => {
     const { positions, at } = centres([piece("solo"), head("h"), piece("a", "h"), piece("b", "h"), head("k"), piece("c", "k")], [
       ["k", "solo"],

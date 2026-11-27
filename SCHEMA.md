@@ -31,7 +31,7 @@ A harness that writes the file itself must follow the same rules as the CLI:
 | `kind` | `head`, `thread` | A head is a goal with children. A thread is one piece that one session does |
 | `title` | text | Shown on the node |
 | `mode` | `discuss`, `build` | Threads only. Sets the launch prompt and how the node is shown |
-| `parent` | id or null | The head this node belongs to. A parent waits on all its children |
+| `parent` | id or null | The head or thread this node belongs to. A parent waits on all its children |
 | `depends_on` | ids | Extra "this waits on that" links across branches |
 | `session_id` | UUID or null | Threads only. The Claude Code session that owns the thread |
 | `status` | `queued`, `building`, `needs_you`, `done` | Threads only. Heads have no stored status |
@@ -40,7 +40,7 @@ A harness that writes the file itself must follow the same rules as the CLI:
 ## Rules the JSON Schema cannot express
 
 - Ids are unique.
-- A `parent` names an existing head, never a thread.
+- A `parent` names an existing node: a head, or a thread that was split into smaller pieces.
 - Each id in `depends_on` names an existing node other than the node itself.
 - No two threads share a `session_id`.
 - No cycles. A node waits on each id in its `depends_on`, and a parent waits on each of its children.
@@ -51,7 +51,7 @@ These are never stored:
 
 - **Head status:** "Waiting x/y" over the head's children and dependencies, or "Done" when it waits on something and all of it is done.
 - **Unblocks:** how many distinct nodes wait on this one, directly or through others.
-- **Ready:** a queued thread whose dependencies are all done, so it can be launched.
+- **Ready:** a queued thread whose dependencies and children are all done, so it can be launched.
 
 ## Status rules
 

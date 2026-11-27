@@ -203,3 +203,26 @@ test("a click says where a focused session is, and says so when a piece has no l
   await page.waitForTimeout(300);
   expect(s.calls("claude")).toHaveLength(2);
 });
+
+test("a thread split into children shows what it waits on, then how many of its pieces are done", async ({ page }) => {
+  const root = tempRepo();
+  await ok(root, ["init", "Webhook delivery"]);
+  await ok(root, ["add", "policy", "--title", "Retry policy", "--mode", "discuss"]);
+  await ok(root, ["add", "backoff", "--title", "Backoff curve", "--mode", "build", "--parent", "policy"]);
+  await ok(root, ["add", "drops", "--title", "When to drop", "--mode", "build", "--parent", "policy"]);
+
+  const port = await freePort();
+  server = await startServe(root, port);
+  await page.goto(`http://127.0.0.1:${port}/`);
+
+  await expect(page.getByTestId("status-policy")).toHaveText("Waiting on 2");
+  await expect(page.getByTestId("status-backoff")).toHaveText("Ready to launch");
+  const parent = (await page.getByTestId("node-policy").boundingBox())!;
+  const child = (await page.getByTestId("node-backoff").boundingBox())!;
+  expect(child.y).toBeGreaterThan(parent.y + parent.height);
+
+  await hook(root, "tmux.UserPromptSubmit.2026-11-27T16-08-24-037Z.json", "policy");
+  await expect(page.getByTestId("status-policy")).toHaveText("Building · 0/2 pieces done");
+  await ok(root, ["done", "backoff"]);
+  await expect(page.getByTestId("status-policy")).toHaveText("Building · 1/2 pieces done");
+});

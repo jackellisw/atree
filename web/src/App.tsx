@@ -24,6 +24,7 @@ import {
   type Node,
   type NodeId,
   type Status,
+  blockers,
   headStatus,
   isDone,
   parseGraph,
@@ -52,11 +53,13 @@ function toPiece(graph: Graph, node: Node, activity: Activity | undefined): Piec
   if (node.status !== "queued" || node.session_id !== null) {
     const tone = node.status === "queued" ? "building" : node.status;
     const live = tone === "building" || tone === "needs_you";
-    return { node, kind: "thread", tone, label: THREAD_LABEL[node.status], unblocks, doing: live ? (activity ?? null) : null };
+    const kids = graph.nodes.filter((n) => n.parent === node.id);
+    const split = kids.length === 0 ? "" : ` · ${kids.filter((k) => isDone(graph, k.id)).length}/${kids.length} pieces done`;
+    return { node, kind: "thread", tone, label: THREAD_LABEL[node.status] + split, unblocks, doing: live ? (activity ?? null) : null };
   }
-  const blockers = node.depends_on.filter((d) => !isDone(graph, d));
-  if (blockers.length === 0) return { node, kind: "draft", tone: "ready", label: "Ready to launch", unblocks, doing };
-  const on = blockers.length === 1 ? graph.nodes.find((n) => n.id === blockers[0])!.title : String(blockers.length);
+  const waiting = blockers(graph, node.id);
+  if (waiting.length === 0) return { node, kind: "draft", tone: "ready", label: "Ready to launch", unblocks, doing };
+  const on = waiting.length === 1 ? graph.nodes.find((n) => n.id === waiting[0])!.title : String(waiting.length);
   return { node, kind: "draft", tone: "blocked", label: `Waiting on ${on}`, unblocks, doing };
 }
 

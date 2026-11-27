@@ -59,13 +59,21 @@ Change: `atree goto <id>` brings up a thread's live session, and `serve` gains o
 
 Status: approved 2026-11-27 (the operator's request).
 
+### 6. A thread can have children
+
+The spec's schema notes, and `SCHEMA.md`, let only a head be a parent. A session that finds its piece too big for one session had no way to split it into smaller pieces.
+
+Change: a thread can be a parent, as a head can. A parent still waits on all its children, as the spec says for every parent, so a queued thread with children is ready only when its dependencies and its children are all done. `atree status` and the viewer show a thread's children under it. A thread that a session has started shows how many of its children are done, as in `Building · 1/2 pieces done`. Cycles through a thread parent are refused like any other cycle. Heads stay groupings with no session of their own.
+
+Status: approved 2026-11-27 with the roll-up sketch, which asks that a session can split its own piece.
+
 ## Implementation notes
 
 These follow from the spec and the approved changes. None of them changes the spec.
 
 - `plugin/hooks/hooks.json` is the one table from hook event to status and activity. The fixture tests run every captured payload through every command it wires. Its `Notification` matcher takes `permission_prompt`, `idle_prompt` and `elicitation_dialog`.
 - When a session with a new id fires in a node's worktree, it takes over the node and its `session_id` is replaced. The newest session in a worktree is the one doing the work.
-- Two threads cannot share a `session_id`, and a parent must be a head.
+- Two threads cannot share a `session_id`.
 - A head with nothing under it shows `Waiting 0/0`, not `Done`.
 - The server listens on 127.0.0.1 only. `ATREE_PORT` overrides port 4317, so tests never touch a real server.
 - `/health` returns `{ ok, root, pid }`. `open` uses `root` to refuse a server that belongs to another repo; tests use `pid` to stop the server that `open` started detached.

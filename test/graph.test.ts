@@ -56,13 +56,11 @@ describe("init and add", () => {
     expect(readGraph(root).nodes).toHaveLength(1);
   });
 
-  test("add refuses a thread as parent", async () => {
+  test("add accepts a thread as parent, so a session can split its piece (DECISIONS.md change 5)", async () => {
     const root = await repoWithGraph();
     await ok(root, ["add", "a", "--title", "A", "--mode", "build"]);
-    const r = await cli(root, ["add", "b", "--title", "B", "--mode", "build", "--parent", "a"]);
-    expect(r.code).toBe(1);
-    expect(r.stderr).toMatch(/head/);
-    expect(readGraph(root).nodes).toHaveLength(1);
+    await ok(root, ["add", "b", "--title", "B", "--mode", "build", "--parent", "a"]);
+    expect(node(root, "b").parent).toBe("a");
   });
 
   test("commands other than init refuse when there is no graph", async () => {
@@ -144,6 +142,17 @@ describe("cycles are refused", () => {
     expect(graphText(root)).toBe(before);
   });
 
+  test("a cycle through a thread parent, which waits on its children too", async () => {
+    const root = await repoWithGraph();
+    await ok(root, ["add", "t", "--title", "T", "--mode", "build"]);
+    await ok(root, ["add", "c", "--title", "C", "--mode", "build", "--parent", "t"]);
+    const before = graphText(root);
+    const r = await cli(root, ["depends", "c", "t"]);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toMatch(/cycle/);
+    expect(graphText(root)).toBe(before);
+  });
+
   test("adding the same dependency twice is a no-op", async () => {
     const root = await repoWithGraph();
     for (const id of ["a", "b"]) await ok(root, ["add", id, "--title", id, "--mode", "build"]);
@@ -211,6 +220,21 @@ describe("derived values on a small graph", () => {
     await ok(root, ["done", "routes"]);
     g = load(root);
     expect(["schema", "routes", "ui"].filter((n) => isReady(g, id(n)))).toEqual(["ui"]);
+  });
+
+  test("a queued thread with children is not ready until its children are done", async () => {
+    const root = await repoWithGraph();
+    await ok(root, ["add", "p", "--title", "P", "--mode", "discuss"]);
+    await ok(root, ["add", "c1", "--title", "C1", "--mode", "build", "--parent", "p"]);
+    await ok(root, ["add", "c2", "--title", "C2", "--mode", "build", "--parent", "p"]);
+    expect(isReady(load(root), id("p"))).toBe(false);
+    const status = (await ok(root, ["status"])).stdout;
+    expect(status).toMatch(/^p {2}P {2}queued {2}unblocks 0$/m);
+    expect(status).toMatch(/^ {2}c1 {2}C1 {2}queued {2}ready/m);
+    await ok(root, ["done", "c1"]);
+    expect(isReady(load(root), id("p"))).toBe(false);
+    await ok(root, ["done", "c2"]);
+    expect(isReady(load(root), id("p"))).toBe(true);
   });
 
   test("status prints head progress, thread status, ready and unblocks", async () => {

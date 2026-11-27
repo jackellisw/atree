@@ -103,9 +103,7 @@ function graphProblems(graph: { nodes: Node[] }): string[] {
   const sessions = new Map<SessionId, NodeId>();
   for (const n of graph.nodes) {
     if (n.parent !== null) {
-      const parent = byId.get(n.parent);
-      if (!parent) problems.push(`unknown parent "${n.parent}" of "${n.id}"`);
-      else if (parent.kind !== "head") problems.push(`parent "${n.parent}" of "${n.id}" is a thread; a parent must be a head`);
+      if (!byId.has(n.parent)) problems.push(`unknown parent "${n.parent}" of "${n.id}"`);
     }
     for (const dep of n.depends_on) {
       if (dep === n.id) problems.push(`"${n.id}" cannot depend on itself`);
@@ -193,9 +191,14 @@ export function isDone(graph: Graph, id: NodeId): boolean {
   return total > 0 && done === total;
 }
 
+/** What a node waits on and is not done yet: its dependencies and, for a parent, its children. */
+export function blockers(graph: Graph, id: NodeId): NodeId[] {
+  return (waitsOnMap(graph).get(findNode(graph, id).id) ?? []).filter((w) => !isDone(graph, w));
+}
+
 export function isReady(graph: Graph, id: NodeId): boolean {
   const n = findNode(graph, id);
-  return n.kind === "thread" && n.status === "queued" && n.depends_on.every((d) => isDone(graph, d));
+  return n.kind === "thread" && n.status === "queued" && blockers(graph, id).length === 0;
 }
 
 export type NewNode = { id: string; kind: string; title: string; mode?: string | undefined; parent?: string | undefined };

@@ -62,7 +62,7 @@ program
   .requiredOption("--title <title>", "shown on the node")
   .option("--kind <kind>", "head or thread", "thread")
   .option("--mode <mode>", "discuss or build (threads only)")
-  .option("--parent <id>", "the head this node belongs to")
+  .option("--parent <id>", "the head or thread this node belongs to; a thread waits on its children")
   .option("--brief <text>", "what the piece does and which files it owns; launch puts it in the prompt")
   .description("add a node; threads start queued")
   .action(
@@ -240,7 +240,7 @@ function render(graph: Graph): string {
   const walk = (parent: string | null, depth: number) => {
     for (const n of graph.nodes.filter((x) => x.parent === parent)) {
       lines.push("  ".repeat(depth) + describe(graph, n));
-      if (n.kind === "head") walk(n.id, depth + 1);
+      walk(n.id, depth + 1);
     }
   };
   walk(null, 0);

@@ -36,7 +36,7 @@ In a Claude Code session in your repo:
 | Command | What it does |
 | --- | --- |
 | `atree init "<feature>"` | Creates `.atree/graph.json` |
-| `atree add <id> --title <title> --mode discuss\|build [--parent <id>] [--brief <text>]` | Adds a piece. `--kind head` adds a grouping instead |
+| `atree add <id> --title <title> --mode discuss\|build [--parent <id>] [--brief <text>]` | Adds a piece. `--kind head` adds a grouping instead. `--parent` names a head or a thread; a thread with children waits on them |
 | `atree depends <id> <on-id>` | Makes `<id>` wait on `<on-id>` |
 | `atree launch <id>` | Starts the session for a ready piece. Discuss pieces open in a tmux window. Build pieces run with `claude --bg` |
 | `atree goto <id> [--print]` | Brings up a piece's live session: focuses the window it runs in, or opens it in a new terminal (`$ATREE_TERMINAL`, else `xdg-terminal-exec`). Clicking a card in the viewer does the same |

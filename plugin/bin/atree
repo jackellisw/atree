@@ -25434,9 +25434,7 @@ function graphProblems(graph) {
   const sessions = /* @__PURE__ */ new Map();
   for (const n of graph.nodes) {
     if (n.parent !== null) {
-      const parent = byId.get(n.parent);
-      if (!parent) problems.push(`unknown parent "${n.parent}" of "${n.id}"`);
-      else if (parent.kind !== "head") problems.push(`parent "${n.parent}" of "${n.id}" is a thread; a parent must be a head`);
+      if (!byId.has(n.parent)) problems.push(`unknown parent "${n.parent}" of "${n.id}"`);
     }
     for (const dep of n.depends_on) {
       if (dep === n.id) problems.push(`"${n.id}" cannot depend on itself`);
@@ -25516,9 +25514,12 @@ function isDone(graph, id) {
   const { done, total } = headStatus(graph, id);
   return total > 0 && done === total;
 }
+function blockers(graph, id) {
+  return (waitsOnMap(graph).get(findNode(graph, id).id) ?? []).filter((w) => !isDone(graph, w));
+}
 function isReady(graph, id) {
   const n = findNode(graph, id);
-  return n.kind === "thread" && n.status === "queued" && n.depends_on.every((d) => isDone(graph, d));
+  return n.kind === "thread" && n.status === "queued" && blockers(graph, id).length === 0;
 }
 function newNode(input2, now2) {
   const base = { id: input2.id, title: input2.title, parent: input2.parent ?? null, depends_on: [], updated_at: now2 };
@@ -25999,8 +26000,7 @@ function planLaunch(graph, id, brief, sessionId, now2) {
   if (n.kind === "head") throw new GraphError(`"${id}" is a head; launch its threads instead`);
   if (!isReady(graph, id)) {
     if (n.status !== "queued") throw new GraphError(`"${id}" is ${n.status}; only a queued thread can be launched`);
-    const waiting = n.depends_on.filter((d) => !isDone(graph, d));
-    throw new GraphError(`"${id}" waits on ${waiting.join(", ")}, not done yet`);
+    throw new GraphError(`"${id}" waits on ${blockers(graph, id).join(", ")}, not done yet`);
   }
   const prompt = launchPrompt(graph.feature, n, brief);
   const named = ["-w", id, "-n", id];
@@ -29811,7 +29811,7 @@ function neverFailAHook(fn) {
 }
 var program2 = new Command("atree").description("A live graph of a feature's planned work.");
 program2.command("init").argument("<feature>", "the feature this graph plans").description("create .atree/graph.json").action(command((feature) => void init(repo(), feature)));
-program2.command("add").argument("<id>", "node id, also the session and worktree name").requiredOption("--title <title>", "shown on the node").option("--kind <kind>", "head or thread", "thread").option("--mode <mode>", "discuss or build (threads only)").option("--parent <id>", "the head this node belongs to").option("--brief <text>", "what the piece does and which files it owns; launch puts it in the prompt").description("add a node; threads start queued").action(
+program2.command("add").argument("<id>", "node id, also the session and worktree name").requiredOption("--title <title>", "shown on the node").option("--kind <kind>", "head or thread", "thread").option("--mode <mode>", "discuss or build (threads only)").option("--parent <id>", "the head or thread this node belongs to; a thread waits on its children").option("--brief <text>", "what the piece does and which files it owns; launch puts it in the prompt").description("add a node; threads start queued").action(
   command((id, opts) => {
     const { brief, ...fields } = opts;
     if (brief !== void 0 && brief.trim() === "") throw new GraphError("--brief needs text");
@@ -29928,7 +29928,7 @@ function render(graph) {
   const walk = (parent, depth) => {
     for (const n of graph.nodes.filter((x) => x.parent === parent)) {
       lines.push("  ".repeat(depth) + describe3(graph, n));
-      if (n.kind === "head") walk(n.id, depth + 1);
+      walk(n.id, depth + 1);
     }
   };
   walk(null, 0);

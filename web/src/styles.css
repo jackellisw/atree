@@ -1,50 +1,27 @@
 :root {
-  color-scheme: light;
-  --canvas: #f4f6f8;
-  --dots: #cdd4db;
-  --card: #ffffff;
-  --outline: #d5dce2;
-  --rule: #dde3e8;
-  --title: #1d2731;
-  --ink: #3a4652;
-  --muted: #5b6873;
-  --link: #a3afba;
-  --link-done: #d3dae0;
-  --amber: #c47800;
-  --amber-ink: #8a5300;
-  --amber-line: #c47800;
-  --plan: #b0177f;
-  --green: #19803d;
-  --cyan: #00718c;
-  --focus: #00718c;
+  color-scheme: dark;
+  --canvas: #10161c;
+  --dots: #26303a;
+  --card: #151c23;
+  --outline: #29333d;
+  --rule: #222b34;
+  --title: #d4dce3;
+  --ink: #aab5bf;
+  --muted: #7d8995;
+  --link: #3d4955;
+  --link-done: #262f38;
+  --amber: #ffb547;
+  --amber-ink: #ffb547;
+  --amber-line: #e3a03c;
+  --plan: #d977c9;
+  --green: #57c98a;
+  --cyan: #56c3e3;
+  --focus: #56c3e3;
 
   font-family: "B612", ui-sans-serif, system-ui, sans-serif;
   font-size: 13px;
   line-height: 1.35;
   font-variant-numeric: tabular-nums;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    color-scheme: dark;
-    --canvas: #10161c;
-    --dots: #26303a;
-    --card: #151c23;
-    --outline: #29333d;
-    --rule: #222b34;
-    --title: #d4dce3;
-    --ink: #aab5bf;
-    --muted: #7d8995;
-    --link: #3d4955;
-    --link-done: #262f38;
-    --amber: #ffb547;
-    --amber-ink: #ffb547;
-    --amber-line: #e3a03c;
-    --plan: #d977c9;
-    --green: #57c98a;
-    --cyan: #56c3e3;
-    --focus: #56c3e3;
-  }
 }
 
 * {

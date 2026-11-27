@@ -86,6 +86,8 @@ These follow from the spec and the approved changes. None of them changes the sp
 - The phase 4 check never starts a Claude session. It runs only `claude plugin validate`, `claude plugin marketplace add` and `claude plugin install`, with a temp `HOME` and `CLAUDE_CONFIG_DIR`, no credentials, and every proxy pointed at a closed port, so only 127.0.0.1 is reachable. The marketplace is a copy of this checkout's `.claude-plugin/` and `plugin/`, served over git's smart HTTP protocol on 127.0.0.1. A local-directory marketplace would load the plugin in place, but a git marketplace is copied into `cache/atree/atree/<version>/` as it is from GitHub ([plugin loading reference, In-place and copied plugins](https://code.claude.com/docs/en/plugins/loading#in-place-and-copied-plugins)). The copy keeps `bin/atree` executable.
 - The npx check packs the package with `npm pack`, then runs `npx --package <tarball> atree` with an empty npm cache. It needs the npm registry.
 
+- The viewer is dark only, whatever the system theme, as the operator's style reference is. The light palette was removed.
+
 ## Open items
 
 - `Notification` cannot be captured headlessly. The spike drives an interactive session in tmux to capture it, so the fixtures are real but the capture step is not a pure `claude -p` script.

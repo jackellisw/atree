@@ -25364,7 +25364,7 @@ function date4(params) {
 
 // src/hooks.ts
 import { existsSync, realpathSync } from "fs";
-import { relative, sep } from "path";
+import { isAbsolute, join, relative, sep } from "path";
 
 // src/schema.ts
 var NodeId = external_exports.string().regex(/^[a-z0-9][a-z0-9-]*$/, "ids are lowercase slugs: letters, digits and hyphens").brand();
@@ -25388,6 +25388,12 @@ var ThreadNode = external_exports.object({
   status: Status
 });
 var Node = external_exports.discriminatedUnion("kind", [HeadNode, ThreadNode]);
+var Activity = external_exports.object({
+  session_id: SessionId,
+  at: external_exports.iso.datetime(),
+  kind: external_exports.enum(["tool", "permission", "said", "working"]),
+  text: external_exports.string()
+});
 var Graph = external_exports.object({
   version: external_exports.literal(1),
   feature: external_exports.string().min(1),
@@ -25555,13 +25561,80 @@ function worktreeNodeId(root, cwd) {
   const parsed = NodeId.safeParse(id);
   return parsed.success ? parsed.data : null;
 }
-function applyMark(graph, root, payload, status, now2) {
+function findThread(graph, root, payload) {
   const threads = graph.nodes.filter((n) => n.kind === "thread");
   const wtId = worktreeNodeId(root, payload.cwd);
-  const target = threads.find((n) => n.session_id === payload.session_id) ?? threads.find((n) => n.id === wtId);
+  return threads.find((n) => n.session_id === payload.session_id) ?? threads.find((n) => n.id === wtId);
+}
+function applyMark(graph, root, payload, status, now2) {
+  const target = findThread(graph, root, payload);
   if (!target || target.status === "done") return graph;
   if (target.status === status && target.session_id === payload.session_id) return graph;
   return replaceNode(graph, { ...target, status, session_id: payload.session_id, updated_at: now2 });
+}
+var ToolCall = { tool_name: external_exports.string(), tool_input: external_exports.record(external_exports.string(), external_exports.unknown()) };
+var ActivityPayload = external_exports.discriminatedUnion("hook_event_name", [
+  HookPayload.extend({ hook_event_name: external_exports.literal("PreToolUse"), ...ToolCall }),
+  HookPayload.extend({ hook_event_name: external_exports.literal("PermissionRequest"), ...ToolCall }),
+  HookPayload.extend({ hook_event_name: external_exports.literal("Stop"), last_assistant_message: external_exports.string().optional() }),
+  HookPayload.extend({ hook_event_name: external_exports.literal("UserPromptSubmit") })
+]);
+var MAX_TEXT = 140;
+function oneLine(text) {
+  const line = (text.split("\n").find((l) => l.trim() !== "") ?? "").trim().replace(/\s+/g, " ");
+  if (line.length <= MAX_TEXT) return line;
+  const cut = line.slice(0, MAX_TEXT - 1);
+  const space = cut.lastIndexOf(" ");
+  return `${(space > MAX_TEXT / 2 ? cut.slice(0, space) : cut).trimEnd()}\u2026`;
+}
+function host(url2) {
+  if (url2 === void 0) return void 0;
+  try {
+    return new URL(url2).host || void 0;
+  } catch {
+    return void 0;
+  }
+}
+var say = (prefix, value) => value === void 0 ? void 0 : prefix + value;
+var TOOL_TEXT = {
+  Bash: (f) => f("description") ?? f("command"),
+  Edit: (f, shown) => say("Editing ", shown(f("file_path"))),
+  Write: (f, shown) => say("Editing ", shown(f("file_path"))),
+  MultiEdit: (f, shown) => say("Editing ", shown(f("file_path"))),
+  NotebookEdit: (f, shown) => say("Editing ", shown(f("notebook_path"))),
+  Read: (f, shown) => say("Reading ", shown(f("file_path"))),
+  Grep: (f) => say("Searching for ", f("pattern")),
+  Glob: (f) => say("Searching for ", f("pattern")),
+  Agent: (f) => say("Running a subagent: ", f("description")),
+  Task: (f) => say("Running a subagent: ", f("description")),
+  WebFetch: (f) => say("Reading the web: ", host(f("url"))),
+  WebSearch: (f) => say("Reading the web: ", f("query"))
+};
+function toolText(name, input2, worktree) {
+  const f = (key) => {
+    const v = input2[key];
+    return typeof v === "string" && v.trim() !== "" ? v : void 0;
+  };
+  const shown = (path4) => {
+    if (path4 === void 0) return void 0;
+    const rel = relative(worktree, path4);
+    return isAbsolute(path4) && rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) ? rel : path4;
+  };
+  return TOOL_TEXT[name]?.(f, shown) ?? name;
+}
+function activityFor(payload, root, thread, at) {
+  const worktree = join(root, ".claude", "worktrees", thread.id);
+  const base = { session_id: payload.session_id, at };
+  switch (payload.hook_event_name) {
+    case "PreToolUse":
+      return { ...base, kind: "tool", text: oneLine(toolText(payload.tool_name, payload.tool_input, worktree)) };
+    case "PermissionRequest":
+      return { ...base, kind: "permission", text: oneLine(`Wants permission: ${toolText(payload.tool_name, payload.tool_input, worktree)}`) };
+    case "Stop":
+      return { ...base, kind: "said", text: oneLine(payload.last_assistant_message ?? "") || "Finished its turn" };
+    case "UserPromptSubmit":
+      return { ...base, kind: "working", text: "Working on your message" };
+  }
 }
 
 // src/launch.ts
@@ -25571,8 +25644,8 @@ import { spawnSync } from "child_process";
 // src/store.ts
 var import_proper_lockfile = __toESM(require_proper_lockfile(), 1);
 import { execFileSync as execFileSync2 } from "child_process";
-import { existsSync as existsSync2, mkdirSync, readFileSync, realpathSync as realpathSync2, renameSync, writeFileSync } from "fs";
-import { dirname, join } from "path";
+import { existsSync as existsSync2, mkdirSync, readFileSync, readdirSync, realpathSync as realpathSync2, renameSync, writeFileSync } from "fs";
+import { basename, dirname, join as join2 } from "path";
 var NotARepo = class extends Error {
   name = "NotARepo";
 };
@@ -25592,9 +25665,9 @@ function findRepoRoot(cwd) {
   }
   return realpathSync2(dirname(commonDir));
 }
-var dir = (root) => join(root, ".atree");
-var graphFile = (root) => join(dir(root), "graph.json");
-var briefFile = (root, id) => join(dir(root), "briefs", `${id}.md`);
+var dir = (root) => join2(root, ".atree");
+var graphFile = (root) => join2(dir(root), "graph.json");
+var briefFile = (root, id) => join2(dir(root), "briefs", `${id}.md`);
 function load(root) {
   let text;
   try {
@@ -25612,7 +25685,7 @@ function load(root) {
 }
 function init(root, feature) {
   mkdirSync(dir(root), { recursive: true });
-  return withLock(root, () => {
+  return withLock(graphLock(root), () => {
     if (existsSync2(graphFile(root))) throw new GraphError(`${graphFile(root)} already exists`);
     const graph = parseGraph({ version: 1, feature, nodes: [] });
     write(root, graph);
@@ -25621,7 +25694,7 @@ function init(root, feature) {
 }
 function update(root, fn) {
   if (!existsSync2(graphFile(root))) throw new NoGraph(`no graph at ${graphFile(root)}; run atree init first`);
-  return withLock(root, () => {
+  return withLock(graphLock(root), () => {
     const before = load(root);
     const after = parseGraph(fn(before));
     if (JSON.stringify(after) === JSON.stringify(before)) return before;
@@ -25639,25 +25712,59 @@ function writeBrief(root, id, text) {
 function readBrief(root, id) {
   return existsSync2(briefFile(root, id)) ? readFileSync(briefFile(root, id), "utf8").trim() : null;
 }
+var activityDir = (root) => join2(dir(root), "activity");
+var activityFile = (root, id) => join2(activityDir(root), `${id}.json`);
+function writeActivity(root, id, activity2) {
+  mkdirSync(activityDir(root), { recursive: true });
+  withLock(join2(activityDir(root), `${id}.lock`), () => {
+    const stored = loadActivity(root, id);
+    if (stored !== null && Date.parse(stored.at) > Date.parse(activity2.at)) return;
+    writeThenRename(activityFile(root, id), JSON.stringify(activity2) + "\n");
+  });
+}
+function activityId(root, path4) {
+  if (dirname(path4) !== activityDir(root) || !path4.endsWith(".json")) return null;
+  const id = NodeId.safeParse(basename(path4, ".json"));
+  return id.success ? id.data : null;
+}
+function loadActivity(root, id) {
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(activityFile(root, id), "utf8"));
+  } catch {
+    return null;
+  }
+  const parsed = Activity.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+function listActivity(root) {
+  const files = existsSync2(activityDir(root)) ? readdirSync(activityDir(root)) : [];
+  return files.flatMap((f) => {
+    const id = activityId(root, join2(activityDir(root), f));
+    const activity2 = id && loadActivity(root, id);
+    return id && activity2 ? [{ id, activity: activity2 }] : [];
+  });
+}
 function writeThenRename(file2, text) {
   const tmp = `${file2}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, text);
   renameSync(tmp, file2);
 }
-function withLock(root, fn) {
-  const release = lockSync(root);
+var graphLock = (root) => join2(dir(root), "graph.lock");
+function withLock(lockfilePath, fn) {
+  const release = lockSync(lockfilePath);
   try {
     return fn();
   } finally {
     release();
   }
 }
-function lockSync(root) {
-  const opts = { lockfilePath: join(dir(root), "graph.lock"), realpath: false, stale: 1e4 };
+function lockSync(lockfilePath) {
+  const opts = { lockfilePath, realpath: false, stale: 1e4 };
   const deadline = Date.now() + 15e3;
   for (; ; ) {
     try {
-      return import_proper_lockfile.default.lockSync(graphFile(root), opts);
+      return import_proper_lockfile.default.lockSync(lockfilePath, opts);
     } catch (err) {
       if (err.code !== "ELOCKED" || Date.now() > deadline) throw err;
       sleepSync(5 + Math.random() * 20);
@@ -25742,7 +25849,7 @@ function run(file2, args, cwd) {
 // src/server.ts
 import { createReadStream, statSync } from "fs";
 import { createServer } from "http";
-import { extname as extname2, join as join8, resolve as resolve6, sep as sep4 } from "path";
+import { extname as extname2, join as join9, resolve as resolve6, sep as sep4 } from "path";
 
 // node_modules/chokidar/index.js
 import { EventEmitter as EventEmitter2 } from "events";
@@ -25942,9 +26049,9 @@ var ReaddirpStream = class extends Readable {
   }
   // Synchronous in dirent mode; returns a promise only when stats are needed.
   _formatEntry(dirent, path4) {
-    const basename5 = this._isDirent ? dirent.name : dirent;
-    const fullPath = pjoin(path4, basename5);
-    const entry = { path: fullPath.slice(this._relStart), fullPath, basename: basename5 };
+    const basename6 = this._isDirent ? dirent.name : dirent;
+    const fullPath = pjoin(path4, basename6);
+    const entry = { path: fullPath.slice(this._relStart), fullPath, basename: basename6 };
     if (this._isDirent) {
       entry.dirent = dirent;
       return entry;
@@ -27365,7 +27472,7 @@ var ObservationEngine = class {
    */
   subscribePath(path4, listener, initialStats, mapRelative = false, queueScope = path4) {
     const opts = this.fsw.options;
-    const basename5 = sp5.basename(path4);
+    const basename6 = sp5.basename(path4);
     const absolutePath = sp5.resolve(path4);
     const options = {
       persistent: opts.persistent
@@ -27398,7 +27505,7 @@ var ObservationEngine = class {
     }, this.fsw.lifecycle.abortController.signal);
     if (opts.backendCapabilities.polling) {
       const enableBin = opts.pollingInterval !== opts.pollingBinaryInterval;
-      const pollingInterval = enableBin && isBinaryPath(basename5) ? opts.pollingBinaryInterval : opts.pollingInterval;
+      const pollingInterval = enableBin && isBinaryPath(basename6) ? opts.pollingBinaryInterval : opts.pollingInterval;
       subscription = setPollingListener(path4, absolutePath, { interval: pollingInterval, persistent: opts.persistent }, this.fsw.scheduler, {
         publish,
         errHandler: this.reportError,
@@ -27537,7 +27644,7 @@ var ObservationEngine = class {
     const fsw = this.fsw;
     const generation = fsw.lifecycle.generation;
     const directory = sp5.dirname(path4);
-    const basename5 = sp5.basename(path4);
+    const basename6 = sp5.basename(path4);
     let active = true;
     let timer;
     const schedule = () => {
@@ -27551,7 +27658,7 @@ var ObservationEngine = class {
               return;
             if (isMissingError(error62)) {
               active = false;
-              fsw.removePath(directory, basename5);
+              fsw.removePath(directory, basename6);
               return;
             }
             this.reportError(error62);
@@ -27605,10 +27712,10 @@ var ObservationEngine = class {
       return;
     }
     const dirname5 = sp5.dirname(file2);
-    const basename5 = sp5.basename(file2);
+    const basename6 = sp5.basename(file2);
     const parent = this.fsw.tree.getDirectory(dirname5);
     let prevStats = stats;
-    if (parent.has(basename5))
+    if (parent.has(basename6))
       return;
     const pathGeneration = this.fsw.capturePathGeneration();
     const isActive = () => this.fsw.isPathGenerationActive(file2, pathGeneration);
@@ -27629,12 +27736,12 @@ var ObservationEngine = class {
           if (!isActive())
             return;
           if (isMissingError(error62)) {
-            this.fsw.removePath(dirname5, basename5);
+            this.fsw.removePath(dirname5, basename6);
           } else {
             this.reportError(error62);
           }
         }
-      } else if (parent.has(basename5)) {
+      } else if (parent.has(basename6)) {
         const at = newStats.atimeMs;
         const mt = newStats.mtimeMs;
         if (!at || at <= mt || mt !== prevStats.mtimeMs) {
@@ -27646,7 +27753,7 @@ var ObservationEngine = class {
     };
     const watchesFile = watchResource && this.fsw.options.backendCapabilities.polling;
     const closer = watchesFile ? this.subscribePath(file2, listener, stats) : void 0;
-    parent.add(basename5);
+    parent.add(basename6);
     this.fsw.tree.recordObserved(file2, stats, "add", trigger, initialRecursive, retainObservation);
     if (!(initialAdd && this.fsw.options.ignoreInitial) && !this.fsw.isIgnored(file2, stats)) {
       this.fsw.emitEvent(EV2.ADD, file2, stats);
@@ -29337,19 +29444,27 @@ function servedFile(webDir, target) {
   if (target !== webDir && !target.startsWith(webDir + sep4)) return null;
   if (statSync(target, { throwIfNoEntry: false })?.isFile()) return target;
   const isPagePath = extname2(target) === "";
-  return isPagePath ? join8(webDir, "index.html") : null;
+  return isPagePath ? join9(webDir, "index.html") : null;
 }
 async function startServer(opts) {
   const { root, port } = opts;
   const webDir = resolve6(opts.webDir);
   const clients = /* @__PURE__ */ new Set();
   let lastSent = null;
+  const lastActivity = /* @__PURE__ */ new Map();
   const send = (res, json3) => res.write(`data: ${json3}
 
 `);
-  const graphFile2 = join8(root, ".atree", "graph.json");
-  const watcher = watch(join8(root, ".atree"), { ignoreInitial: true, depth: 1 });
-  watcher.on("all", (_event, path4) => {
+  const sendActivity = (res, json3) => res.write(`event: activity
+data: ${json3}
+
+`);
+  const activityJson = (id, activity2) => JSON.stringify({ id, ...activity2 });
+  const graphFile2 = join9(root, ".atree", "graph.json");
+  const watcher = watch(join9(root, ".atree"), { ignoreInitial: true, depth: 1 });
+  watcher.on("all", (event, path4) => {
+    const id = activityId(root, resolve6(path4));
+    if (id !== null) return activityChanged(id, event === "unlink");
     if (resolve6(path4) !== graphFile2) return;
     const next = snapshot(root);
     if (!next.ok || next.json === lastSent) return;
@@ -29357,6 +29472,17 @@ async function startServer(opts) {
     for (const res of clients) send(res, next.json);
   });
   watcher.on("error", keepLastGraphOnScreen);
+  function activityChanged(id, unlinked) {
+    let json3 = JSON.stringify({ id, gone: true });
+    if (!unlinked) {
+      const activity2 = loadActivity(root, id);
+      if (activity2 === null) return;
+      json3 = activityJson(id, activity2);
+    }
+    if (lastActivity.get(id) === json3) return;
+    lastActivity.set(id, json3);
+    for (const res of clients) sendActivity(res, json3);
+  }
   const heartbeat = setInterval(() => {
     for (const res of clients) res.write(": ping\n\n");
   }, 15e3);
@@ -29374,6 +29500,7 @@ async function startServer(opts) {
     res.write(": connected\n\n");
     const now2 = snapshot(root);
     if (now2.ok) send(res, now2.json);
+    for (const { id, activity: activity2 } of listActivity(root)) sendActivity(res, activityJson(id, activity2));
     clients.add(res);
     req.on("close", () => clients.delete(res));
   };
@@ -29404,6 +29531,7 @@ async function startServer(opts) {
       }
       return json2(res, now2.status, { error: now2.message });
     }
+    if (pathname === "/activity") return json2(res, 200, listActivity(root).map(({ id, activity: activity2 }) => ({ id, ...activity2 })));
     if (pathname === "/events") return events(req, res);
     return file2(pathname, res);
   });
@@ -29520,13 +29648,26 @@ async function mark(statusArg) {
     console.error(`atree mark: expected building or needs_you, got ${statusArg ?? "nothing"}`);
     return;
   }
-  if (process.stdin.isTTY) return;
-  let input2 = "";
-  for await (const chunk of process.stdin) input2 += chunk;
-  const payload = HookPayload.safeParse(JSON.parse(input2));
+  const payload = HookPayload.safeParse(JSON.parse(await readStdin()));
   if (!payload.success) return;
   const root = repo();
   update(root, (g) => applyMark(g, root, payload.data, status.data, now()));
+}
+program2.command("activity").description("hook entry point: read a hook payload on stdin and record what the matching thread's session is doing").allowExcessArguments().allowUnknownOption().action(neverFailAHook(activity));
+async function activity() {
+  const payload = ActivityPayload.safeParse(JSON.parse(await readStdin()));
+  if (!payload.success) return;
+  const root = repo();
+  const thread = findThread(load(root), root, payload.data);
+  if (!thread) return;
+  const startedAt = new Date(performance.timeOrigin).toISOString();
+  writeActivity(root, thread.id, activityFor(payload.data, root, thread, startedAt));
+}
+async function readStdin() {
+  if (process.stdin.isTTY) return "";
+  let input2 = "";
+  for await (const chunk of process.stdin) input2 += chunk;
+  return input2;
 }
 function render(graph) {
   const lines = [graph.feature];

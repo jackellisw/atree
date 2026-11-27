@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { Command } from "commander";
 import openBrowser from "open";
 import { z } from "zod";
-import { HookPayload, applyMark } from "./hooks.js";
+import { ActivityPayload, HookPayload, activityFor, applyMark, findThread } from "./hooks.js";
 import { launch } from "./launch.js";
 import {
   type Graph,
@@ -177,13 +177,37 @@ async function mark(statusArg: string | undefined): Promise<void> {
     console.error(`atree mark: expected building or needs_you, got ${statusArg ?? "nothing"}`);
     return;
   }
-  if (process.stdin.isTTY) return;
-  let input = "";
-  for await (const chunk of process.stdin) input += chunk;
-  const payload = HookPayload.safeParse(JSON.parse(input));
+  const payload = HookPayload.safeParse(JSON.parse(await readStdin()));
   if (!payload.success) return;
   const root = repo();
   store.update(root, (g) => applyMark(g, root, payload.data, status.data, now()));
+}
+
+program
+  .command("activity")
+  .description("hook entry point: read a hook payload on stdin and record what the matching thread's session is doing")
+  .allowExcessArguments()
+  .allowUnknownOption()
+  .action(neverFailAHook(activity));
+
+/** Reads the graph but never writes it: activity lives in its own file per thread, and mark owns session_id. */
+async function activity(): Promise<void> {
+  const payload = ActivityPayload.safeParse(JSON.parse(await readStdin()));
+  if (!payload.success) return;
+  const root = repo();
+  const thread = findThread(store.load(root), root, payload.data);
+  if (!thread) return;
+  // Claude Code starts a hook process as its event fires, so the process's start time orders the events.
+  const startedAt = new Date(performance.timeOrigin).toISOString();
+  store.writeActivity(root, thread.id, activityFor(payload.data, root, thread, startedAt));
+}
+
+/** A hook pipes its payload in. On a terminal there is none, so this returns "" rather than wait. */
+async function readStdin(): Promise<string> {
+  if (process.stdin.isTTY) return "";
+  let input = "";
+  for await (const chunk of process.stdin) input += chunk;
+  return input;
 }
 
 function render(graph: Graph): string {

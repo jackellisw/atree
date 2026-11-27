@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, describe, expect, test } from "vitest";
 import { schemaMarkdown } from "../scripts/schema.ts";
-import { ENV, freePort, git, health, tempDir, tempRepo, worktreeDir } from "./helpers.js";
+import { ENV, type HooksFile, freePort, git, health, hookCommands, readActivity, tempDir, tempRepo, worktreeDir } from "./helpers.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { name: string; version: string };
@@ -96,7 +96,7 @@ describe.skipIf(CLAUDE === null)("the plugin as claude plugin install lays it ou
 
     // Each event's hook command from the installed hooks.json, run the way Claude Code runs a
     // shell-form hook: sh -c, CLAUDE_PLUGIN_ROOT exported, the payload on stdin.
-    const hooks = (JSON.parse(readFileSync(join(pluginRoot, "hooks", "hooks.json"), "utf8")) as HooksFile).hooks;
+    const hooks: HooksFile = JSON.parse(readFileSync(join(pluginRoot, "hooks", "hooks.json"), "utf8"));
     const status = () => (JSON.parse(readFileSync(join(repo, ".atree", "graph.json"), "utf8")).nodes[0] as { status: string }).status;
     const steps: [fixture: string, expected: string][] = [
       ["p-basic.UserPromptSubmit", "building"],
@@ -105,14 +105,24 @@ describe.skipIf(CLAUDE === null)("the plugin as claude plugin install lays it ou
       ["p-basic.Stop", "needs_you"],
     ];
     expect(status()).toBe("queued");
-    for (const [name, expected] of steps) {
+    const fire = async (name: string) => {
       const raw = fixture(name);
+      const commands = hookCommands(hooks, raw);
+      expect(commands, name).not.toEqual([]);
+      for (const { command } of commands) {
+        const r = await runHook(command, { cwd: repo, path, pluginRoot }, { ...raw, cwd: worktreeDir(repo, "piece") });
+        expect(r, `${name}: ${command}`).toEqual({ code: 0, stdout: "", stderr: "" });
+      }
+    };
+    for (const [name, expected] of steps) {
       const before = status();
-      const r = await runHook(hookCommand(hooks, raw), { cwd: repo, path, pluginRoot }, { ...raw, cwd: worktreeDir(repo, "piece") });
-      expect(r, name).toEqual({ code: 0, stdout: "", stderr: "" });
+      await fire(name);
       expect(status(), name).toBe(expected);
       expect(status(), name).not.toBe(before);
     }
+    await fire("tmux.PermissionRequest");
+    expect(readActivity(repo, "piece")).toMatchObject({ kind: "permission", text: "Wants permission: Create empty spike.txt file" });
+    expect(status()).toBe("needs_you");
 
     // The skills run bare `atree`: Claude Code puts the plugin's bin/ on the Bash tool's PATH.
     const port = await freePort();
@@ -279,22 +289,12 @@ function pathWithoutAtree(): string {
 }
 
 type HookPayload = { hook_event_name: string; notification_type?: string; [k: string]: unknown };
-type HooksFile = { hooks: Record<string, { matcher?: string; hooks: { type: string; command: string }[] }[]> };
 
 function fixture(prefix: string): HookPayload {
   const dir = fileURLToPath(new URL("./fixtures/hooks/", import.meta.url));
   const file = readdirSync(dir).find((f) => f.startsWith(`${prefix}.`));
   if (!file) throw new Error(`no fixture ${prefix}`);
   return JSON.parse(readFileSync(join(dir, file), "utf8"));
-}
-
-function hookCommand(hooks: HooksFile["hooks"], raw: HookPayload): string {
-  const entry = (hooks[raw.hook_event_name] ?? []).find(
-    (e) => e.matcher === undefined || new RegExp(`^(${e.matcher})$`).test(raw.notification_type ?? ""),
-  );
-  const command = entry?.hooks[0]?.command;
-  if (!command) throw new Error(`hooks.json runs nothing for ${raw.hook_event_name}`);
-  return command;
 }
 
 async function runHook(

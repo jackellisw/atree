@@ -38,6 +38,15 @@ export const Node = z.discriminatedUnion("kind", [HeadNode, ThreadNode]);
 export type Node = z.infer<typeof Node>;
 export type Thread = z.infer<typeof ThreadNode>;
 
+/** What a thread's session is doing right now: the latest hook event only, kept beside the graph in .atree/activity/. */
+export const Activity = z.object({
+  session_id: SessionId,
+  at: z.iso.datetime(),
+  kind: z.enum(["tool", "permission", "said", "working"]),
+  text: z.string(),
+});
+export type Activity = z.infer<typeof Activity>;
+
 export const Graph = z
   .object({
     version: z.literal(1),

@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
-import { type Graph, GraphError, type NodeId, parseGraph } from "./schema.js";
+import { Activity, type Graph, GraphError, NodeId, parseGraph } from "./schema.js";
 
 export class NotARepo extends Error {
   override name = "NotARepo";
@@ -52,7 +52,7 @@ export function load(root: string): Graph {
 
 export function init(root: string, feature: string): Graph {
   mkdirSync(dir(root), { recursive: true });
-  return withLock(root, () => {
+  return withLock(graphLock(root), () => {
     if (existsSync(graphFile(root))) throw new GraphError(`${graphFile(root)} already exists`);
     const graph = parseGraph({ version: 1, feature, nodes: [] });
     write(root, graph);
@@ -62,7 +62,7 @@ export function init(root: string, feature: string): Graph {
 
 export function update(root: string, fn: (graph: Graph) => Graph): Graph {
   if (!existsSync(graphFile(root))) throw new NoGraph(`no graph at ${graphFile(root)}; run atree init first`);
-  return withLock(root, () => {
+  return withLock(graphLock(root), () => {
     const before = load(root);
     const after = parseGraph(fn(before));
     if (JSON.stringify(after) === JSON.stringify(before)) return before;
@@ -84,15 +84,62 @@ export function readBrief(root: string, id: NodeId): string | null {
   return existsSync(briefFile(root, id)) ? readFileSync(briefFile(root, id), "utf8").trim() : null;
 }
 
+const activityDir = (root: string) => join(dir(root), "activity");
+const activityFile = (root: string, id: NodeId) => join(activityDir(root), `${id}.json`);
+
+/**
+ * Async hooks of one session race: PermissionRequest starts about 44 ms after PreToolUse and can finish
+ * first. So the write keeps whichever event started later, checked under the thread's own lock.
+ * graph.json and its lock are never touched.
+ */
+export function writeActivity(root: string, id: NodeId, activity: Activity): void {
+  mkdirSync(activityDir(root), { recursive: true });
+  withLock(join(activityDir(root), `${id}.lock`), () => {
+    const stored = loadActivity(root, id);
+    if (stored !== null && Date.parse(stored.at) > Date.parse(activity.at)) return;
+    writeThenRename(activityFile(root, id), JSON.stringify(activity) + "\n");
+  });
+}
+
+/** The node id an activity file belongs to, or null for any other path, such as a temp file mid-write. */
+export function activityId(root: string, path: string): NodeId | null {
+  if (dirname(path) !== activityDir(root) || !path.endsWith(".json")) return null;
+  const id = NodeId.safeParse(basename(path, ".json"));
+  return id.success ? id.data : null;
+}
+
+/** A thread's latest activity, or null when there is none or the file is not one. */
+export function loadActivity(root: string, id: NodeId): Activity | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(activityFile(root, id), "utf8"));
+  } catch {
+    return null;
+  }
+  const parsed = Activity.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+export function listActivity(root: string): { id: NodeId; activity: Activity }[] {
+  const files = existsSync(activityDir(root)) ? readdirSync(activityDir(root)) : [];
+  return files.flatMap((f) => {
+    const id = activityId(root, join(activityDir(root), f));
+    const activity = id && loadActivity(root, id);
+    return id && activity ? [{ id, activity }] : [];
+  });
+}
+
 function writeThenRename(file: string, text: string): void {
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, text);
   renameSync(tmp, file);
 }
 
+const graphLock = (root: string) => join(dir(root), "graph.lock");
+
 // proper-lockfile's sync API takes no retries, so lockSync retries by hand.
-function withLock<T>(root: string, fn: () => T): T {
-  const release = lockSync(root);
+function withLock<T>(lockfilePath: string, fn: () => T): T {
+  const release = lockSync(lockfilePath);
   try {
     return fn();
   } finally {
@@ -100,12 +147,12 @@ function withLock<T>(root: string, fn: () => T): T {
   }
 }
 
-function lockSync(root: string): () => void {
-  const opts = { lockfilePath: join(dir(root), "graph.lock"), realpath: false, stale: 10_000 };
+function lockSync(lockfilePath: string): () => void {
+  const opts = { lockfilePath, realpath: false, stale: 10_000 };
   const deadline = Date.now() + 15_000;
   for (;;) {
     try {
-      return lockfile.lockSync(graphFile(root), opts);
+      return lockfile.lockSync(lockfilePath, opts);
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== "ELOCKED" || Date.now() > deadline) throw err;
       sleepSync(5 + Math.random() * 20);

@@ -1,5 +1,5 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -85,21 +85,44 @@ export function worktreeDir(root: string, id: string): string {
   return join(root, ".claude", "worktrees", id);
 }
 
-type HookEntry = { matcher?: string; hooks: { command: string }[] };
-const hooksJson: { hooks: Record<string, HookEntry[]> } = JSON.parse(
+export type HooksFile = { hooks: Record<string, { matcher?: string; hooks: { type: string; command: string; async?: boolean }[] }[]> };
+export type HookCommand = { command: string; async: boolean };
+
+export const pluginHooks: HooksFile = JSON.parse(
   readFileSync(fileURLToPath(new URL("../plugin/hooks/hooks.json", import.meta.url)), "utf8"),
 );
 
+/** Every command hooks.json runs for a payload. A matcher tests notification_type on Notification and tool_name on tool events. */
+export function hookCommands(
+  file: HooksFile,
+  raw: { hook_event_name: string; notification_type?: string; tool_name?: string },
+): HookCommand[] {
+  const target = raw.notification_type ?? raw.tool_name ?? "";
+  return (file.hooks[raw.hook_event_name] ?? [])
+    .filter((e) => e.matcher === undefined || new RegExp(`^(${e.matcher})$`).test(target))
+    .flatMap((e) => e.hooks.map((h) => ({ command: h.command, async: h.async === true })));
+}
+
 const PLUGIN_CLI = 'node "${CLAUDE_PLUGIN_ROOT}/bin/atree" ';
 
+/** The CLI arguments of each plugin hook command, so tests can run them through the built CLI. */
+export function hookArgs(raw: { hook_event_name: string; notification_type?: string; tool_name?: string }): string[][] {
+  return hookCommands(pluginHooks, raw).map(({ command }) => {
+    if (!command.startsWith(PLUGIN_CLI)) throw new Error(`hooks.json command does not run the plugin's CLI: ${command}`);
+    return command.slice(PLUGIN_CLI.length).split(" ");
+  });
+}
+
 export function hookMarkArgs(raw: { hook_event_name: string; notification_type?: string }): string[] | null {
-  const entry = (hooksJson.hooks[raw.hook_event_name] ?? []).find(
-    (e) => e.matcher === undefined || new RegExp(`^(${e.matcher})$`).test(raw.notification_type ?? ""),
-  );
-  const command = entry?.hooks[0]?.command;
-  if (command === undefined) return null;
-  if (!command.startsWith(PLUGIN_CLI)) throw new Error(`hooks.json command does not run the plugin's CLI: ${command}`);
-  return command.slice(PLUGIN_CLI.length).split(" ");
+  return hookArgs(raw).find((args) => args[0] === "mark") ?? null;
+}
+
+export function activityPath(root: string, id: string): string {
+  return join(root, ".atree", "activity", `${id}.json`);
+}
+
+export function readActivity(root: string, id: string): { session_id: string; at: string; kind: string; text: string } | null {
+  return existsSync(activityPath(root, id)) ? JSON.parse(readFileSync(activityPath(root, id), "utf8")) : null;
 }
 
 export function freePort(): Promise<number> {

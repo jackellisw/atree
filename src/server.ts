@@ -2,6 +2,7 @@ import { createReadStream, statSync } from "node:fs";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
 import { watch } from "chokidar";
+import type { Activity, NodeId } from "./schema.js";
 import * as store from "./store.js";
 
 export const DEFAULT_PORT = 4317;
@@ -53,13 +54,19 @@ export async function startServer(opts: { root: string; port: number; webDir: st
   const webDir = resolve(opts.webDir);
   const clients = new Set<ServerResponse>();
   let lastSent: string | null = null;
+  const lastActivity = new Map<NodeId, string>();
 
   const send = (res: ServerResponse, json: string) => res.write(`data: ${json}\n\n`);
+  const sendActivity = (res: ServerResponse, json: string) => res.write(`event: activity\ndata: ${json}\n\n`);
+  const activityJson = (id: NodeId, activity: Activity) => JSON.stringify({ id, ...activity });
 
   const graphFile = join(root, ".atree", "graph.json");
   // At depth 0 chokidar 6 never reports graph.json inside a .atree/ created after the watch starts, so watch at depth 1.
+  // Depth 1 also reaches .atree/activity/<id>.json.
   const watcher = watch(join(root, ".atree"), { ignoreInitial: true, depth: 1 });
-  watcher.on("all", (_event, path) => {
+  watcher.on("all", (event, path) => {
+    const id = store.activityId(root, resolve(path));
+    if (id !== null) return activityChanged(id, event === "unlink");
     if (resolve(path) !== graphFile) return;
     const next = snapshot(root);
     if (!next.ok || next.json === lastSent) return;
@@ -67,6 +74,18 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     for (const res of clients) send(res, next.json);
   });
   watcher.on("error", keepLastGraphOnScreen);
+
+  function activityChanged(id: NodeId, unlinked: boolean): void {
+    let json = JSON.stringify({ id, gone: true });
+    if (!unlinked) {
+      const activity = store.loadActivity(root, id);
+      if (activity === null) return;
+      json = activityJson(id, activity);
+    }
+    if (lastActivity.get(id) === json) return;
+    lastActivity.set(id, json);
+    for (const res of clients) sendActivity(res, json);
+  }
 
   const heartbeat = setInterval(() => {
     for (const res of clients) res.write(": ping\n\n");
@@ -87,6 +106,7 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     res.write(": connected\n\n");
     const now = snapshot(root);
     if (now.ok) send(res, now.json);
+    for (const { id, activity } of store.listActivity(root)) sendActivity(res, activityJson(id, activity));
     clients.add(res);
     req.on("close", () => clients.delete(res));
   };
@@ -119,6 +139,7 @@ export async function startServer(opts: { root: string; port: number; webDir: st
       }
       return json(res, now.status, { error: now.message });
     }
+    if (pathname === "/activity") return json(res, 200, store.listActivity(root).map(({ id, activity }) => ({ id, ...activity })));
     if (pathname === "/events") return events(req, res);
     return file(pathname, res);
   });

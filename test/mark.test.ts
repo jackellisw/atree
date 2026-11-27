@@ -2,7 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
-import { cli, graphText, hookMarkArgs, node, ok, payload, readGraph, tempDir, tempRepo, worktreeDir } from "./helpers.js";
+import { cli, graphText, hookArgs, hookMarkArgs, node, ok, payload, readActivity, readGraph, tempDir, tempRepo, worktreeDir } from "./helpers.js";
 
 const S1 = "11111111-1111-4111-8111-111111111111";
 const S2 = "22222222-2222-4222-8222-222222222222";
@@ -144,27 +144,58 @@ describe("concurrency", () => {
   });
 });
 
-describe("every phase 0 fixture maps to the right status", () => {
-  const EXPECTED: Record<string, string> = {
+describe("every captured hook payload maps to the right status and activity", () => {
+  // null: hooks.json runs no mark for the event, so the status stays as it was.
+  const STATUS: Record<string, string | null> = {
     UserPromptSubmit: "building",
     Notification: "needs_you",
     Stop: "needs_you",
+    PreToolUse: null,
+    PermissionRequest: null,
+    PostToolUse: null,
+  };
+  const WORKING = { kind: "working", text: "Working on your message" };
+  // Keyed by scenario and event. A fixture with no entry gets no activity.
+  const ACTIVITY: Record<string, { kind: string; text: string }> = {
+    "bg.UserPromptSubmit": WORKING,
+    "p-basic.UserPromptSubmit": WORKING,
+    "p-permission.UserPromptSubmit": WORKING,
+    "p-resume.UserPromptSubmit": WORKING,
+    "p-tools.UserPromptSubmit": WORKING,
+    "p-worktree.UserPromptSubmit": WORKING,
+    "tmux.UserPromptSubmit": WORKING,
+    "bg.Stop": { kind: "said", text: "done" },
+    "p-basic.Stop": { kind: "said", text: "ok" },
+    "p-permission.Stop": {
+      kind: "said",
+      text: "I couldn't create `spike.txt`. The Bash call `touch spike.txt` needs your approval, because it would create a file inside the working…",
+    },
+    "p-resume.Stop": { kind: "said", text: "again" },
+    "p-tools.Stop": { kind: "said", text: "Done." },
+    "p-worktree.Stop": { kind: "said", text: "ok" },
+    "tmux.Stop": { kind: "said", text: "Done. I created an empty `spike.txt` in the working directory with `touch spike.txt`." },
+    "p-tools.PreToolUse": { kind: "tool", text: "Find markdown files and list directory contents" },
+    "tmux.PreToolUse": { kind: "tool", text: "Create empty spike.txt file" },
+    "tmux.PermissionRequest": { kind: "permission", text: "Wants permission: Create empty spike.txt file" },
   };
   const dir = fileURLToPath(new URL("./fixtures/hooks/", import.meta.url));
   const fixtures = readdirSync(dir).filter((f) => f.endsWith(".json")).sort();
+  const scenarioEvent = (file: string) => file.split(".").slice(0, 2).join(".");
 
-  test("there is at least one fixture of each event", () => {
+  test("every captured event is in the status table, and every activity entry has a fixture", () => {
     const events = new Set(fixtures.map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")).hook_event_name));
-    expect([...events].sort()).toEqual(Object.keys(EXPECTED).sort());
+    expect([...events].sort()).toEqual(Object.keys(STATUS).sort());
+    expect(Object.keys(ACTIVITY).filter((k) => !fixtures.some((f) => scenarioEvent(f) === k))).toEqual([]);
   });
 
   test.each(fixtures)("%s", async (file) => {
     const raw = JSON.parse(readFileSync(join(dir, file), "utf8"));
     const root = await repoWithThreads("piece");
     const input = JSON.stringify({ ...raw, cwd: worktreeDir(root, "piece") });
-    const args = hookMarkArgs(raw);
-    expect(args).not.toBeNull();
-    expectQuietSuccess(await cli(root, args!, input));
-    expect(node(root, "piece")).toMatchObject({ status: EXPECTED[raw.hook_event_name], session_id: raw.session_id });
+    for (const args of hookArgs(raw)) expectQuietSuccess(await cli(root, args, input));
+    const status = STATUS[raw.hook_event_name];
+    expect(node(root, "piece")).toMatchObject(status ? { status, session_id: raw.session_id } : { status: "queued", session_id: null });
+    const activity = ACTIVITY[scenarioEvent(file)];
+    expect(readActivity(root, "piece")).toEqual(activity ? { ...activity, session_id: raw.session_id, at: expect.any(String) } : null);
   });
 });

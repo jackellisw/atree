@@ -1,14 +1,16 @@
 import type { ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import {
+  activityPath,
   cli,
   freePort,
   graphPath,
   health,
   ok,
   payload,
+  readActivity,
   readGraph,
   startServe,
   stopServe,
@@ -19,6 +21,13 @@ import {
 } from "./helpers.js";
 
 const S1 = "44444444-4444-4444-8444-444444444444";
+const S2 = "77777777-7777-4777-8777-777777777777";
+
+function toolCall(event: string, id: string, root: string, tool_name: string, arg: string): string {
+  const cwd = worktreeDir(root, id);
+  const tool_input = tool_name === "Read" ? { file_path: join(cwd, arg) } : { command: arg };
+  return payload(event, S1, cwd, { tool_name, tool_input });
+}
 
 const servers: ChildProcess[] = [];
 const detachedPids: number[] = [];
@@ -45,40 +54,44 @@ async function repoWithGraph(): Promise<string> {
   return root;
 }
 
+type Message = { event: string; data: unknown };
+
 async function subscribe(port: number) {
   const controller = new AbortController();
   const res = await fetch(`http://127.0.0.1:${port}/events`, { signal: controller.signal });
   expect(res.headers.get("content-type")).toMatch(/^text\/event-stream/);
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
-  return {
-    async next(timeoutMs = 5000): Promise<unknown> {
-      const deadline = Date.now() + timeoutMs;
-      for (;;) {
-        const end = buffer.indexOf("\n\n");
-        if (end >= 0) {
-          const message = buffer.slice(0, end);
-          buffer = buffer.slice(end + 2);
-          const data = message
-            .split("\n")
-            .filter((l) => l.startsWith("data: "))
-            .map((l) => l.slice(6))
-            .join("\n");
-          if (data) return JSON.parse(data);
-          continue; // a comment such as a heartbeat
-        }
-        const left = deadline - Date.now();
-        if (left <= 0) throw new Error("no event in time");
-        const chunk = await Promise.race([
-          reader.read(),
-          new Promise<never>((_, reject) => setTimeout(() => reject(new Error("no event in time")), left)),
-        ]);
-        if (chunk.done) throw new Error("event stream ended");
-        buffer += chunk.value;
+  async function read(deadline: number): Promise<Message> {
+    for (;;) {
+      const end = buffer.indexOf("\n\n");
+      if (end >= 0) {
+        const lines = buffer.slice(0, end).split("\n");
+        buffer = buffer.slice(end + 2);
+        const field = (name: string) => lines.filter((l) => l.startsWith(`${name}: `)).map((l) => l.slice(name.length + 2));
+        const data = field("data").join("\n");
+        if (data) return { event: field("event")[0] ?? "message", data: JSON.parse(data) };
+        continue; // a comment such as a heartbeat
       }
-    },
-    close: () => controller.abort(),
-  };
+      const left = deadline - Date.now();
+      if (left <= 0) throw new Error("no event in time");
+      const chunk = await Promise.race([
+        reader.read(),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error("no event in time")), left)),
+      ]);
+      if (chunk.done) throw new Error("event stream ended");
+      buffer += chunk.value;
+    }
+  }
+  /** The data of the next message of this event type, skipping messages of other types. */
+  async function next(event = "message", timeoutMs = 5000): Promise<unknown> {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const m = await read(deadline);
+      if (m.event === event) return m.data;
+    }
+  }
+  return { next, activity: (timeoutMs?: number) => next("activity", timeoutMs), close: () => controller.abort() };
 }
 
 describe("serve", () => {
@@ -137,6 +150,65 @@ describe("serve", () => {
     } finally {
       events.close();
     }
+  });
+
+  test("/events sends every current activity on connect, then each change", async () => {
+    const root = await repoWithGraph();
+    await ok(root, ["add", "b", "--title", "B", "--mode", "build"]);
+    await ok(root, ["activity"], payload("UserPromptSubmit", S1, worktreeDir(root, "a")));
+    await ok(root, ["activity"], payload("Stop", S2, worktreeDir(root, "b"), { last_assistant_message: "Done." }));
+    const port = await serve(root);
+    const events = await subscribe(port);
+    try {
+      const first = [await events.activity(), await events.activity()];
+      expect(first).toEqual(
+        expect.arrayContaining([
+          { id: "a", ...readActivity(root, "a") },
+          { id: "b", ...readActivity(root, "b") },
+        ]),
+      );
+      await ok(root, ["activity"], toolCall("PreToolUse", "a", root, "Read", "README.md"));
+      expect(await events.activity()).toEqual({ id: "a", ...readActivity(root, "a"), kind: "tool", text: "Reading README.md" });
+    } finally {
+      events.close();
+    }
+  });
+
+  test("/events sends the first activity of a repo that had none", async () => {
+    const root = await repoWithGraph();
+    const port = await serve(root);
+    const events = await subscribe(port);
+    try {
+      await events.next();
+      await ok(root, ["activity"], toolCall("PermissionRequest", "a", root, "Bash", "ls"));
+      expect(await events.activity()).toMatchObject({ id: "a", kind: "permission", session_id: S1 });
+    } finally {
+      events.close();
+    }
+  });
+
+  test("/events says an activity is gone when its file is deleted", async () => {
+    const root = await repoWithGraph();
+    await ok(root, ["activity"], payload("UserPromptSubmit", S1, worktreeDir(root, "a")));
+    const port = await serve(root);
+    const events = await subscribe(port);
+    try {
+      await events.activity();
+      rmSync(activityPath(root, "a"));
+      expect(await events.activity()).toEqual({ id: "a", gone: true });
+    } finally {
+      events.close();
+    }
+  });
+
+  test("/activity returns every current activity, and [] when there is none", async () => {
+    const root = await repoWithGraph();
+    const port = await serve(root);
+    expect(await (await fetch(`http://127.0.0.1:${port}/activity`)).json()).toEqual([]);
+    await ok(root, ["activity"], payload("UserPromptSubmit", S1, worktreeDir(root, "a")));
+    const res = await fetch(`http://127.0.0.1:${port}/activity`);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual([{ id: "a", ...readActivity(root, "a") }]);
   });
 
   test("serves the built viewer at / and for unknown page paths", async () => {

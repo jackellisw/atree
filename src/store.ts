@@ -64,11 +64,10 @@ export function update(root: string, fn: (graph: Graph) => Graph): Graph {
   if (!existsSync(graphFile(root))) throw new NoGraph(`no graph at ${graphFile(root)}; run atree init first`);
   return withLock(root, () => {
     const before = load(root);
-    const after = fn(before);
-    if (after === before) return before;
-    const valid = parseGraph(after);
-    write(root, valid);
-    return valid;
+    const after = parseGraph(fn(before));
+    if (JSON.stringify(after) === JSON.stringify(before)) return before;
+    write(root, after);
+    return after;
   });
 }
 

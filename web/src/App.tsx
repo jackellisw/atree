@@ -46,9 +46,7 @@ function useGraph(): { graph: Graph | null; connection: Connection } {
     source.onopen = () => setConnection("live");
     source.onerror = () => setConnection("lost");
     source.onmessage = (event: MessageEvent<string>) => {
-      try {
-        setGraph(parseGraph(JSON.parse(event.data)));
-      } catch {}
+      setGraph(parseGraph(JSON.parse(event.data)));
     };
     return () => source.close();
   }, []);
@@ -109,13 +107,13 @@ function Glyph({ tone, head = false }: { tone: Tone; head?: boolean }) {
   );
 }
 
-type CardData = { piece: Piece; route: boolean; pointed: boolean; changes: number };
+type CardData = { piece: Piece; blockedOnYou: boolean; pointed: boolean; changes: number };
 type CardNode = FlowNode<CardData, "card">;
 
 function CardView({ data }: NodeProps<CardNode>) {
-  const { piece, route, pointed, changes } = data;
+  const { piece, blockedOnYou, pointed, changes } = data;
   const { node, tone, label } = piece;
-  const classes = ["card", `tone--${tone}`, route && "on-route", pointed && "is-pointed"];
+  const classes = ["card", `tone--${tone}`, blockedOnYou && "on-route", pointed && "is-pointed"];
   return (
     <div className={classes.filter(Boolean).join(" ")} data-testid={`node-${node.id}`}>
       <Handle type="target" position={Position.Top} isConnectable={false} />
@@ -148,10 +146,10 @@ function LinkView({ data }: EdgeProps<LinkEdge>) {
 
 const edgeTypes = { link: LinkView };
 
-type View = { graph: Graph; pieces: Piece[]; plan: Plan; visible: Set<NodeId>; route: Set<NodeId>; pointed: NodeId | null };
+type View = { graph: Graph; pieces: Piece[]; plan: Plan; visible: Set<NodeId>; blockedOnYou: Set<NodeId>; pointed: NodeId | null };
 
 function Canvas(props: View & { changes: Map<NodeId, number>; onPoint: (id: NodeId | null) => void }) {
-  const { graph, pieces, plan, visible, route, pointed, changes, onPoint } = props;
+  const { graph, pieces, plan, visible, blockedOnYou, pointed, changes, onPoint } = props;
   const nodes = useMemo<CardNode[]>(
     () =>
       pieces
@@ -162,23 +160,24 @@ function Canvas(props: View & { changes: Map<NodeId, number>; onPoint: (id: Node
             id,
             type: "card",
             position: plan.positions.get(id)!,
-            data: { piece, route: route.has(id), pointed: id === pointed, changes: changes.get(id) ?? 0 },
+            data: { piece, blockedOnYou: blockedOnYou.has(id), pointed: id === pointed, changes: changes.get(id) ?? 0 },
           };
         }),
-    [pieces, plan, visible, route, pointed, changes],
+    [pieces, plan, visible, blockedOnYou, pointed, changes],
   );
   const edges = useMemo<LinkEdge[]>(() => {
     const shown = links(graph).filter((l) => visible.has(l.source) && visible.has(l.target));
-    const lit = (l: (typeof shown)[number]) => route.has(l.source) && route.has(l.target);
-    return [...shown.filter((l) => !lit(l)), ...shown.filter(lit)].map((l) => ({
+    const lit = (l: (typeof shown)[number]) => blockedOnYou.has(l.source) && blockedOnYou.has(l.target);
+    return shown.map((l) => ({
       id: l.id,
       source: l.source,
       target: l.target,
       type: "link",
       data: { points: plan.paths.get(l.id)! },
+      zIndex: lit(l) ? 0 : -1,
       className: [`link link--${l.kind}`, lit(l) ? "link--route" : isDone(graph, l.source) ? "link--done" : ""].join(" "),
     }));
-  }, [graph, plan, visible, route]);
+  }, [graph, plan, visible, blockedOnYou]);
   return (
     <ReactFlow
       nodes={nodes}
@@ -318,7 +317,7 @@ export function App() {
   );
 
   const [pointed, setPointed] = useState<NodeId | null>(null);
-  const route = useMemo(() => {
+  const blockedOnYou = useMemo(() => {
     const from = needsYou.some((p) => p.node.id === pointed) ? [pointed!] : needsYou.map((p) => p.node.id);
     return new Set(graph ? from.flatMap((id) => [id, ...waiters(graph, id)]) : []);
   }, [graph, pointed, needsYou]);
@@ -368,7 +367,7 @@ export function App() {
               pieces={pieces}
               plan={plan}
               visible={visible}
-              route={route}
+              blockedOnYou={blockedOnYou}
               pointed={pointed}
               changes={changes}
               onPoint={setPointed}

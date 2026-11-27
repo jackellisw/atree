@@ -19,6 +19,11 @@ export function roots(graph: Graph): Node[] {
   return graph.nodes.filter((n) => n.parent === null);
 }
 
+function placedBelow(n: Node): NodeId[] {
+  const parent = n.parent === null ? [] : [n.parent];
+  return n.kind === "thread" ? [...parent, ...n.depends_on] : parent;
+}
+
 type Item = { id: string; width: number; above: Set<string>; below: Set<string> };
 
 export function layout(graph: Graph): Plan {
@@ -28,8 +33,7 @@ export function layout(graph: Graph): Plan {
     const known = depth.get(id);
     if (known !== undefined) return known;
     const n = byId.get(id)!;
-    const above = [...(n.parent === null ? [] : [n.parent]), ...(n.kind === "thread" ? n.depends_on : [])];
-    const d = Math.max(0, ...above.map((a) => depthOf(a) + 1));
+    const d = Math.max(0, ...placedBelow(n).map((a) => depthOf(a) + 1));
     depth.set(id, d);
     return d;
   };

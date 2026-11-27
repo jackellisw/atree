@@ -38,6 +38,15 @@ function command<A extends unknown[]>(fn: (...args: A) => void | Promise<void>):
   };
 }
 
+function neverFailAHook<A extends unknown[]>(fn: (...args: A) => Promise<void>): (...args: A) => Promise<void> {
+  return async (...args) => {
+    try {
+      await fn(...args);
+    } catch {}
+    process.exitCode = 0;
+  };
+}
+
 const program = new Command("atree").description("A live graph of a feature's planned work.");
 
 program
@@ -160,12 +169,7 @@ program
   .description("hook entry point: read a hook payload on stdin and update the matching node")
   .allowExcessArguments()
   .allowUnknownOption()
-  .action(async (status?: string) => {
-    try {
-      await mark(status);
-    } catch {}
-    process.exitCode = 0;
-  });
+  .action(neverFailAHook(mark));
 
 async function mark(statusArg: string | undefined): Promise<void> {
   const status = MarkStatus.safeParse(statusArg);

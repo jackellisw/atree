@@ -16,7 +16,7 @@ type Stubs = {
   calls: (tool: "claude" | "tmux") => Call[];
 };
 
-function stubs(opts: { tmux?: string; tmuxHasSession?: boolean; claudeExit?: number } = {}): Stubs {
+function stubs(opts: { TMUX?: string; tmuxHasSession?: boolean; claudeExit?: number } = {}): Stubs {
   const dir = tempDir();
   const log = (tool: string) => join(dir, `${tool}.log`);
   const stub = (tool: string, exit: string) => {
@@ -39,7 +39,7 @@ process.exit(${exit});
 
   const env = {
     PATH: `${dir}${delimiter}${process.env.PATH ?? ""}`,
-    TMUX: opts.tmux ?? "/tmp/tmux-test/default,1,0",
+    TMUX: opts.TMUX ?? "/tmp/tmux-test/default,1,0",
   };
   const resolved = execFileSync("sh", ["-c", "command -v claude; command -v tmux; command -v atree"], {
     env: { ...ENV, ...env },
@@ -213,7 +213,7 @@ describe("launch", () => {
   });
 
   test("outside tmux, a discuss piece starts in a detached atree session", async () => {
-    const s = stubs({ tmux: "" });
+    const s = stubs({ TMUX: "" });
     const root = await onePiece("discuss");
     const r = await launch(root, "piece", s);
     expect(r.code, r.stderr).toBe(0);
@@ -229,7 +229,7 @@ describe("launch", () => {
   });
 
   test("outside tmux, a discuss piece opens a window in the existing atree session", async () => {
-    const s = stubs({ tmux: "", tmuxHasSession: true });
+    const s = stubs({ TMUX: "", tmuxHasSession: true });
     const root = await onePiece("discuss");
     expect((await launch(root, "piece", s)).code).toBe(0);
     const sessionId = node(root, "piece").session_id!;

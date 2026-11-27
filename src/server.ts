@@ -39,6 +39,15 @@ const TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
 };
 
+function keepLastGraphOnScreen(): void {}
+
+function servedFile(webDir: string, target: string): string | null {
+  if (target !== webDir && !target.startsWith(webDir + sep)) return null;
+  if (statSync(target, { throwIfNoEntry: false })?.isFile()) return target;
+  const isPagePath = extname(target) === "";
+  return isPagePath ? join(webDir, "index.html") : null;
+}
+
 export async function startServer(opts: { root: string; port: number; webDir: string }): Promise<string> {
   const { root, port } = opts;
   const webDir = resolve(opts.webDir);
@@ -48,6 +57,7 @@ export async function startServer(opts: { root: string; port: number; webDir: st
   const send = (res: ServerResponse, json: string) => res.write(`data: ${json}\n\n`);
 
   const graphFile = join(root, ".atree", "graph.json");
+  // At depth 0 chokidar 6 never reports graph.json inside a .atree/ created after the watch starts, so watch at depth 1.
   const watcher = watch(join(root, ".atree"), { ignoreInitial: true, depth: 1 });
   watcher.on("all", (_event, path) => {
     if (resolve(path) !== graphFile) return;
@@ -56,7 +66,7 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     lastSent = next.json;
     for (const res of clients) send(res, next.json);
   });
-  watcher.on("error", () => {});
+  watcher.on("error", keepLastGraphOnScreen);
 
   const heartbeat = setInterval(() => {
     for (const res of clients) res.write(": ping\n\n");
@@ -88,9 +98,7 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     } catch {
       return json(res, 404, { error: `not found: ${pathname}` });
     }
-    const inside = target === webDir || target.startsWith(webDir + sep);
-    const isFile = inside && statSync(target, { throwIfNoEntry: false })?.isFile() === true;
-    const path = isFile ? target : inside && extname(target) === "" ? join(webDir, "index.html") : null;
+    const path = servedFile(webDir, target);
     if (path === null) return json(res, 404, { error: `not found: ${pathname}` });
     if (!statSync(path, { throwIfNoEntry: false })?.isFile()) {
       return json(res, 500, { error: `viewer not built: no ${path}; run npm run build` });

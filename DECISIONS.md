@@ -43,6 +43,14 @@ The npm names `agent-tree` and `atree` both belong to unrelated packages, so `np
 
 Status: approved 2026-11-27.
 
+### 4. The plugin carries its own copy of the CLI
+
+The spec ships the CLI and viewer on npm only, and the hooks and skills call `atree` from `PATH`. A user who installs only the plugin would then have hooks that fail and skills that cannot run.
+
+Change: the plugin carries a self-contained build of the CLI at `plugin/bin/atree`, with every dependency inlined, and the viewer at `plugin/bin/web/`. Both are committed, because Claude Code installs a plugin from the git repo with no build step. npm still ships `atree-cli` for `npx atree-cli open`.
+
+Status: approved 2026-11-27 in the phase 4 sketch.
+
 ## Implementation notes
 
 These follow from the spec and the approved changes. None of them changes the spec.
@@ -68,9 +76,17 @@ These follow from the spec and the approved changes. None of them changes the sp
 - There is no `launch --ready`. The planning skill launches each piece that `atree status` marks `ready`.
 - The phase 3 check runs the one ```sh block in `plan-feature/SKILL.md`. It reads the dependencies from the block's `depends` lines and the ready pieces from `status`, so the check follows the example if the example changes.
 - `plugin.json` holds only name, version and description. Claude Code finds `skills/` and `hooks/hooks.json` at their default paths.
+- The hooks run `node "${CLAUDE_PLUGIN_ROOT}/bin/atree" mark <status>`. Claude Code substitutes `${CLAUDE_PLUGIN_ROOT}` in hook commands and also exports it to hook processes ([plugin manifest reference, Environment variables](https://code.claude.com/docs/en/plugins/manifest-reference#environment-variables)). The hooks use shell form, which runs through `sh -c` ([hooks reference, Exec form and shell form](https://code.claude.com/docs/en/hooks)). The quotes keep a path with spaces as one word. The hooks reference recommends exec form with `args` for path placeholders. The plugin manifest reference's own hook examples use quoted shell form, and shell form does not depend on `args` support. The hooks call `node` explicitly, so they still run if a copy loses the executable bit.
+- The skills run bare `atree`. Files in a plugin's `bin/` folder are on the Bash tool's `PATH` while the plugin is enabled ([plugin manifest reference, Standard layout](https://code.claude.com/docs/en/plugins/manifest-reference#standard-layout)). `${CLAUDE_PLUGIN_ROOT}` is not set in the Bash tool's environment (same page, Environment variables). It is substituted in skill text, but bare `atree` also covers the launch prompt's `atree done <id>`, which is not skill text. The same page says claude.ai and Cowork do not install a plugin that has a top-level `bin/`. atree needs a local `claude` and tmux, so those apps could not run it anyway.
+- `npm run build` builds `dist/` (for npm) and then `plugin/bin/` (for the plugin). `scripts/build-plugin.mjs` writes the plugin bundle: tsup with `noExternal`, plus a `createRequire` banner, because commander and proper-lockfile call `require()`. The tests build only `dist/` and compare the committed `plugin/bin/` with a fresh build in a temp dir, so a stale bundle fails `npm test`.
+- The bundle has `open` but not its private `xdg-open` script, so on Linux `open` uses the system `xdg-open`.
+- `.claude-plugin/marketplace.json` at the repo root lists the plugin at `./plugin`. The install id is `atree@atree`.
+- `plugin.json` pins `version`, so an installed copy stays on it until the version changes ([plugin loading reference, Versions and updates](https://code.claude.com/docs/en/plugins/loading#versions-and-updates)). A test keeps it equal to `package.json`'s version. Each release bumps both.
+- `npm run schema` writes `SCHEMA.md` from `scripts/schema.ts`. The JSON Schema part comes from `z.toJSONSchema(Graph)`. The rules zod cannot express (unique ids, parents are heads, no cycles) are written out by hand in the same script, next to the field table and the status rules. A test fails when `SCHEMA.md` differs from the script's output. The script runs on Node's built-in type stripping (Node 22.18 or later).
+- The phase 4 check never starts a Claude session. It runs only `claude plugin validate`, `claude plugin marketplace add` and `claude plugin install`, with a temp `HOME` and `CLAUDE_CONFIG_DIR`, no credentials, and every proxy pointed at a closed port, so only 127.0.0.1 is reachable. The marketplace is a copy of this checkout's `.claude-plugin/` and `plugin/`, served over git's smart HTTP protocol on 127.0.0.1. A local-directory marketplace would load the plugin in place, but a git marketplace is copied into `cache/atree/atree/<version>/` as it is from GitHub ([plugin loading reference, In-place and copied plugins](https://code.claude.com/docs/en/plugins/loading#in-place-and-copied-plugins)). The copy keeps `bin/atree` executable.
+- The npx check packs the package with `npm pack`, then runs `npx --package <tarball> atree` with an empty npm cache. It needs the npm registry.
 
 ## Open items
 
 - `Notification` cannot be captured headlessly. The spike drives an interactive session in tmux to capture it, so the fixtures are real but the capture step is not a pure `claude -p` script.
-- The hook commands call `atree` from `PATH`. Phase 4 decides how the plugin finds the CLI.
 - A repo must be trusted in Claude Code before `launch` can start a `--bg` session. `launch` reports Claude's error as it is. It does not accept the trust prompt for the user. The plan-feature skill tells the user how to accept it.

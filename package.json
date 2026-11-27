@@ -2,8 +2,23 @@
   "name": "atree-cli",
   "version": "0.1.0",
   "description": "A live graph of a feature's planned work, the Claude Code session that owns each piece, and what blocks what.",
-  "type": "module",
+  "keywords": [
+    "claude-code",
+    "claude-code-plugin",
+    "agents",
+    "planning",
+    "dependency-graph"
+  ],
+  "homepage": "https://github.com/jackellisw/atree#readme",
+  "bugs": {
+    "url": "https://github.com/jackellisw/atree/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/jackellisw/atree.git"
+  },
   "license": "MIT",
+  "type": "module",
   "engines": {
     "node": ">=22"
   },
@@ -11,13 +26,19 @@
     "atree": "dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "SCHEMA.md",
+    "README.md"
   ],
   "scripts": {
-    "build": "tsup && vite build web",
+    "build": "npm run build:dist && npm run build:plugin",
+    "build:dist": "tsup && vite build web",
+    "build:plugin": "node scripts/build-plugin.mjs plugin/bin",
+    "schema": "node scripts/schema.ts",
+    "prepack": "npm run build:dist",
     "typecheck": "tsc --noEmit && tsc --noEmit -p web",
     "test": "vitest run",
-    "test:e2e": "npm run build && playwright test"
+    "test:e2e": "npm run build:dist && playwright test"
   },
   "dependencies": {
     "chokidar": "^6.0.0",

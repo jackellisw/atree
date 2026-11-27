@@ -94,8 +94,11 @@ const hooksJson: { hooks: Record<string, HookEntry[]> } = JSON.parse(
   readFileSync(fileURLToPath(new URL("../plugin/hooks/hooks.json", import.meta.url)), "utf8"),
 );
 
+/** How every hooks.json command starts: the plugin's bundled CLI, found through CLAUDE_PLUGIN_ROOT. */
+const PLUGIN_CLI = 'node "${CLAUDE_PLUGIN_ROOT}/bin/atree" ';
+
 /**
- * The `mark` arguments plugin/hooks/hooks.json runs for a hook payload, or null when no entry
+ * The CLI arguments plugin/hooks/hooks.json runs for a hook payload, or null when no entry
  * matches (an event it does not wire, or a Notification type its matcher leaves out).
  */
 export function hookMarkArgs(raw: { hook_event_name: string; notification_type?: string }): string[] | null {
@@ -103,7 +106,9 @@ export function hookMarkArgs(raw: { hook_event_name: string; notification_type?:
     (e) => e.matcher === undefined || new RegExp(`^(${e.matcher})$`).test(raw.notification_type ?? ""),
   );
   const command = entry?.hooks[0]?.command;
-  return command ? command.split(" ").slice(1) : null;
+  if (command === undefined) return null;
+  if (!command.startsWith(PLUGIN_CLI)) throw new Error(`hooks.json command does not run the plugin's CLI: ${command}`);
+  return command.slice(PLUGIN_CLI.length).split(" ");
 }
 
 /** A port nothing listens on right now, so tests never use 4317 or each other's servers. */

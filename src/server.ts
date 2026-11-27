@@ -3,7 +3,7 @@ import { type IncomingMessage, type ServerResponse, createServer } from "node:ht
 import { extname, join, resolve, sep } from "node:path";
 import { watch } from "chokidar";
 import { GotoRefused, type Refusal, goto } from "./goto.js";
-import { type Activity, type ActivityMessage, NodeId, type Notes, type Transcript } from "./schema.js";
+import { type Activity, type ActivityMessage, NodeId, type Notes, type SentActivity, type Transcript } from "./schema.js";
 import * as store from "./store.js";
 import { readTranscript } from "./transcript.js";
 
@@ -79,7 +79,8 @@ export async function startServer(opts: { root: string; port: number; webDir: st
 
   const send = (res: ServerResponse, json: string) => res.write(`data: ${json}\n\n`);
   const sendActivity = (res: ServerResponse, json: string) => res.write(`event: activity\ndata: ${json}\n\n`);
-  const activityJson = (id: NodeId, activity: Activity) => JSON.stringify({ id, ...activity } satisfies ActivityMessage);
+  const sent = (id: NodeId, { session_id, at, kind, text }: Activity): SentActivity => ({ id, session_id, at, kind, text });
+  const activityJson = (id: NodeId, activity: Activity) => JSON.stringify(sent(id, activity) satisfies ActivityMessage);
 
   const graphFile = join(root, ".atree", "graph.json");
   // At depth 0 chokidar 6 never reports graph.json inside a .atree/ created after the watch starts, so watch at depth 1.
@@ -199,7 +200,7 @@ export async function startServer(opts: { root: string; port: number; webDir: st
       }
       return json(res, now.status, { error: now.message });
     }
-    if (pathname === "/activity") return json(res, 200, store.listActivity(root).map(({ id, activity }) => ({ id, ...activity })));
+    if (pathname === "/activity") return json(res, 200, store.listActivity(root).map(({ id, activity }) => sent(id, activity)));
     if (pathname === "/events") return events(req, res);
     if (pathname.startsWith("/notes/")) return pieceRoute(req, res, pathname.slice("/notes/".length), (id) => notes(res, id));
     if (pathname.startsWith("/transcript/")) return pieceRoute(req, res, pathname.slice("/transcript/".length), (id) => transcript(res, id));

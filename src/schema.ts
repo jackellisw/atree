@@ -54,8 +54,15 @@ export const Activity = z.object({
 });
 export type Activity = z.infer<typeof Activity>;
 
+/**
+ * A thread's activity as /activity and /events send it. The transcript path names the home folder, project and
+ * session, and those routes have no Host check, so it stays on disk for /transcript alone.
+ */
+export const SentActivity = Activity.omit({ transcript: true }).extend({ id: NodeId });
+export type SentActivity = z.infer<typeof SentActivity>;
+
 /** One `event: activity` message on /events: a thread's latest activity, or word that it has none any more. */
-export const ActivityMessage = z.union([Activity.extend({ id: NodeId }), z.object({ id: NodeId, gone: z.literal(true) })]);
+export const ActivityMessage = z.union([SentActivity, z.object({ id: NodeId, gone: z.literal(true) })]);
 export type ActivityMessage = z.infer<typeof ActivityMessage>;
 
 /** One line of a session's conversation as the viewer shows it: what the user or Claude said, or a tool call in a few words. */

@@ -212,6 +212,31 @@ describe("serve", () => {
     expect(await res.json()).toEqual([{ id: "a", ...readActivity(root, "a") }]);
   });
 
+  test("/activity and /events never send the recorded transcript path", async () => {
+    const root = await repoWithGraph();
+    const transcript = join(tempDir(), "session.jsonl");
+    const hook = (event: string, extra: Record<string, unknown> = {}) =>
+      ok(root, ["activity"], payload(event, S1, worktreeDir(root, "a"), { transcript_path: transcript, ...extra }));
+    /** The record on disk keeps the path, for /transcript, and clients get the rest. */
+    const sent = () => {
+      const { transcript: recorded, ...rest } = readActivity(root, "a")!;
+      expect(recorded).toBe(transcript);
+      return { id: "a", ...rest };
+    };
+    await hook("UserPromptSubmit");
+    const port = await serve(root);
+    const events = await subscribe(port);
+    try {
+      expect(await events.activity()).toEqual(sent());
+      await hook("PreToolUse", { tool_name: "Bash", tool_input: { command: "ls" } });
+      expect(await events.activity()).toEqual(sent());
+    } finally {
+      events.close();
+    }
+    const res = await fetch(`http://127.0.0.1:${port}/activity`);
+    expect(await res.json()).toEqual([sent()]);
+  });
+
   test("serves the built viewer at / and for unknown page paths", async () => {
     const root = await repoWithGraph();
     const port = await serve(root);

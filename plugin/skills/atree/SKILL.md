@@ -9,4 +9,4 @@ Run `atree open` from the repo. It starts the viewer server if it is not running
 
 The viewer lists the pieces that need the user, ranked by how much work each one unblocks.
 
-If the page shows "No graph yet", the repo has no plan. Offer to make one with the plan-feature skill.
+If the page shows "No plan in this repo yet", the repo has no plan. Offer to make one with the plan-feature skill.

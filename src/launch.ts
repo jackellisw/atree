@@ -75,14 +75,12 @@ function tmuxArgs(where: "current" | "existing" | "new", id: NodeId, root: strin
 export function launch(root: string, id: NodeId, env: NodeJS.ProcessEnv): string {
   const brief = store.readBrief(root, id);
   const sessionId = SessionId.parse(randomUUID());
-  const planned: { launch?: Launch } = {};
+  let plan!: Launch;
   store.update(root, (g) => {
     const next = planLaunch(g, id, brief, sessionId, new Date().toISOString());
-    planned.launch = next.launch;
+    plan = next.launch;
     return next.graph;
   });
-  const plan = planned.launch;
-  if (!plan) throw new Error("store.update did not run the launch plan");
 
   if (plan.mode === "build") {
     run("claude", plan.claudeArgs, root);

@@ -1,8 +1,9 @@
+import { spawn } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
-import { type Result, cli, hookArgs, hookCommands, ok, payload, pluginHooks, tempDir, tempRepo, worktreeDir } from "./helpers.js";
+import { CLI, ENV, type Result, cli, graphPath, hookArgs, hookCommands, ok, payload, pluginHooks, readGraph, tempDir, tempRepo, worktreeDir } from "./helpers.js";
 
 const S1 = "11111111-1111-4111-8111-111111111111";
 
@@ -64,6 +65,34 @@ describe("context rolls finished pieces into a running session", () => {
     const r = await prompt(root, worktreeDir(root, "worker"));
     expect(r.stdout).toContain("table (Deliveries table)");
     expect(r.stdout).toContain("Deliveries live in the deliveries table.");
+  });
+
+  test("callers that race on one finish report it exactly once between them", async () => {
+    const root = await splitPiece();
+    // Many children the session already heard about make each caller take a few ms between reading told and writing it.
+    const graph = readGraph(root);
+    const at = new Date().toISOString();
+    for (let i = 0; i < 2000; i++) {
+      graph.nodes.push({ id: `old-${i}`, title: "Old", parent: "policy", depends_on: [], updated_at: at, kind: "thread", mode: "build", session_id: null, status: "done" });
+    }
+    writeFileSync(graphPath(root), JSON.stringify(graph));
+    expect((await prompt(root)).stdout).toContain("old-1999");
+    await ok(root, ["done", "backoff", "--summary", "Backoff doubles."]);
+
+    // Each caller blocks on stdin, so ending every stdin at once releases them together.
+    const callers = Array.from({ length: 16 }, () => spawn(process.execPath, [CLI, "context"], { cwd: root, env: ENV }));
+    const outputs = callers.map(
+      (child) =>
+        new Promise<string>((resolve, reject) => {
+          let stdout = "";
+          child.stdout.on("data", (d: Buffer) => (stdout += d.toString()));
+          child.on("error", reject);
+          child.on("close", () => resolve(stdout));
+        }),
+    );
+    await new Promise((r) => setTimeout(r, 1000));
+    for (const child of callers) child.stdin.end(payload("UserPromptSubmit", S1, root, { prompt: "next" }));
+    expect((await Promise.all(outputs)).filter((out) => out.includes("Backoff doubles.")).length).toBe(1);
   });
 
   test("runs as hooks.json wires it, on a captured UserPromptSubmit payload", async () => {

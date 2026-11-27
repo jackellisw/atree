@@ -10,11 +10,10 @@ export function rollUp(root: string, payload: HookPayload): string {
   const graph = store.load(root);
   const thread = findThread(graph, root, payload);
   if (!thread) return "";
-  const told = store.readTold(root, thread.id);
-  const fresh = upstream(graph, thread.id).filter((t) => t.status === "done" && !told.includes(t.id));
+  const done = upstream(graph, thread.id).filter((t) => t.status === "done");
+  const fresh = store.tell(root, thread.id, done.map((t) => t.id));
   if (fresh.length === 0) return "";
-  store.writeTold(root, thread.id, [...told, ...fresh.map((t) => t.id)]);
-  const finished = fresh.map((t) => {
+  const finished = done.filter((t) => fresh.includes(t.id)).map((t) => {
     const summary = store.readSummary(root, t.id);
     return summary === null ? `${t.id} (${t.title}) is done. It left no summary.` : `${t.id} (${t.title}) is done. Its summary:\n${summary}`;
   });

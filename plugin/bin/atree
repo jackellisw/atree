@@ -25770,7 +25770,9 @@ var writeBrief = (root, id, text) => writeNote(root, "briefs", id, text);
 var readBrief = (root, id) => readNote(root, "briefs", id);
 var writeSummary = (root, id, text) => writeNote(root, "summaries", id, text);
 var readSummary = (root, id) => readNote(root, "summaries", id);
-var toldFile = (root, id) => join2(dir(root), "told", `${id}.json`);
+var toldDir = (root) => join2(dir(root), "told");
+var toldFile = (root, id) => join2(toldDir(root), `${id}.json`);
+var toldLock = (root, id) => join2(toldDir(root), `${id}.lock`);
 function readTold(root, id) {
   let raw;
   try {
@@ -25782,8 +25784,17 @@ function readTold(root, id) {
   return parsed.success ? parsed.data : [];
 }
 function writeTold(root, id, told) {
-  mkdirSync(dirname(toldFile(root, id)), { recursive: true });
-  writeThenRename(toldFile(root, id), JSON.stringify(told) + "\n");
+  mkdirSync(toldDir(root), { recursive: true });
+  withLock(toldLock(root, id), () => writeThenRename(toldFile(root, id), JSON.stringify(told) + "\n"));
+}
+function tell(root, id, done) {
+  mkdirSync(toldDir(root), { recursive: true });
+  return withLock(toldLock(root, id), () => {
+    const told = readTold(root, id);
+    const fresh = done.filter((d) => !told.includes(d));
+    if (fresh.length > 0) writeThenRename(toldFile(root, id), JSON.stringify([...told, ...fresh]) + "\n");
+    return fresh;
+  });
 }
 var waitersDir = (root) => join2(dir(root), "waiters");
 var waiterFile = (root, id) => join2(waitersDir(root), `${id}.json`);
@@ -26290,11 +26301,10 @@ function rollUp(root, payload) {
   const graph = load(root);
   const thread = findThread(graph, root, payload);
   if (!thread) return "";
-  const told = readTold(root, thread.id);
-  const fresh = upstream(graph, thread.id).filter((t) => t.status === "done" && !told.includes(t.id));
+  const done = upstream(graph, thread.id).filter((t) => t.status === "done");
+  const fresh = tell(root, thread.id, done.map((t) => t.id));
   if (fresh.length === 0) return "";
-  writeTold(root, thread.id, [...told, ...fresh.map((t) => t.id)]);
-  const finished = fresh.map((t) => {
+  const finished = done.filter((t) => fresh.includes(t.id)).map((t) => {
     const summary = readSummary(root, t.id);
     return summary === null ? `${t.id} (${t.title}) is done. It left no summary.` : `${t.id} (${t.title}) is done. Its summary:
 ${summary}`;

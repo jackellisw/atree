@@ -92,10 +92,12 @@ export const readBrief = (root: string, id: NodeId) => readNote(root, "briefs", 
 export const writeSummary = (root: string, id: NodeId, text: string) => writeNote(root, "summaries", id, text);
 export const readSummary = (root: string, id: NodeId) => readNote(root, "summaries", id);
 
-const toldFile = (root: string, id: NodeId) => join(dir(root), "told", `${id}.json`);
+const toldDir = (root: string) => join(dir(root), "told");
+const toldFile = (root: string, id: NodeId) => join(toldDir(root), `${id}.json`);
+const toldLock = (root: string, id: NodeId) => join(toldDir(root), `${id}.lock`);
 
-/** The done pieces a thread's session has been told about, by its launch prompt or by `context`. */
-export function readTold(root: string, id: NodeId): NodeId[] {
+/** The done pieces a thread's session has been told about, by its launch prompt, by `context` or by a wake. */
+function readTold(root: string, id: NodeId): NodeId[] {
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(toldFile(root, id), "utf8"));
@@ -107,8 +109,22 @@ export function readTold(root: string, id: NodeId): NodeId[] {
 }
 
 export function writeTold(root: string, id: NodeId, told: NodeId[]): void {
-  mkdirSync(dirname(toldFile(root, id)), { recursive: true });
-  writeThenRename(toldFile(root, id), JSON.stringify(told) + "\n");
+  mkdirSync(toldDir(root), { recursive: true });
+  withLock(toldLock(root, id), () => writeThenRename(toldFile(root, id), JSON.stringify(told) + "\n"));
+}
+
+/**
+ * Records as told each of `done` the thread's session has not been told about, and returns those. `context` and a
+ * waiting `await-rollup` run this side by side, so the lock keeps two of them from both reporting one piece.
+ */
+export function tell(root: string, id: NodeId, done: NodeId[]): NodeId[] {
+  mkdirSync(toldDir(root), { recursive: true });
+  return withLock(toldLock(root, id), () => {
+    const told = readTold(root, id);
+    const fresh = done.filter((d) => !told.includes(d));
+    if (fresh.length > 0) writeThenRename(toldFile(root, id), JSON.stringify([...told, ...fresh]) + "\n");
+    return fresh;
+  });
 }
 
 const waitersDir = (root: string) => join(dir(root), "waiters");

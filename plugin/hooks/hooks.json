@@ -1,0 +1,12 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "agent-tree mark building" }] }],
+    "Notification": [
+      {
+        "matcher": "permission_prompt|idle_prompt|elicitation_dialog",
+        "hooks": [{ "type": "command", "command": "agent-tree mark needs_you" }]
+      }
+    ],
+    "Stop": [{ "hooks": [{ "type": "command", "command": "agent-tree mark needs_you" }] }]
+  }
+}

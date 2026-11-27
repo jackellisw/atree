@@ -1,0 +1,232 @@
+import { z } from "zod";
+
+export const NodeId = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]*$/, "ids are lowercase slugs: letters, digits and hyphens")
+  .brand<"NodeId">();
+export type NodeId = z.infer<typeof NodeId>;
+
+export const SessionId = z.guid().brand<"SessionId">();
+export type SessionId = z.infer<typeof SessionId>;
+
+export const Status = z.enum(["queued", "building", "needs_you", "done"]);
+export type Status = z.infer<typeof Status>;
+
+/** The statuses a hook may set. Only `agent-tree done` finishes a node. */
+export const MarkStatus = Status.extract(["building", "needs_you"]);
+export type MarkStatus = z.infer<typeof MarkStatus>;
+
+export const Mode = z.enum(["discuss", "build"]);
+
+const common = {
+  id: NodeId,
+  title: z.string().min(1),
+  parent: NodeId.nullable(),
+  depends_on: z.array(NodeId),
+  updated_at: z.iso.datetime(),
+};
+
+/** A head is a grouping only: no session, no mode, and a status derived from its children. */
+const HeadNode = z.object({ ...common, kind: z.literal("head") });
+const ThreadNode = z.object({
+  ...common,
+  kind: z.literal("thread"),
+  mode: Mode,
+  session_id: SessionId.nullable(),
+  status: Status,
+});
+
+export const Node = z.discriminatedUnion("kind", [HeadNode, ThreadNode]);
+export type Node = z.infer<typeof Node>;
+export type Thread = z.infer<typeof ThreadNode>;
+
+export const Graph = z
+  .object({
+    version: z.literal(1),
+    feature: z.string().min(1),
+    nodes: z.array(Node),
+  })
+  .superRefine((graph, ctx) => {
+    for (const message of graphProblems(graph)) ctx.addIssue({ code: "custom", message });
+  });
+export type Graph = z.infer<typeof Graph>;
+
+/** A refused change. The CLI prints the message and exits 1. */
+export class GraphError extends Error {
+  override name = "GraphError";
+}
+
+export function parseGraph(raw: unknown): Graph {
+  const result = Graph.safeParse(raw);
+  if (!result.success) throw new GraphError(describeIssues(result.error));
+  return result.data;
+}
+
+export function parseNodeId(raw: string): NodeId {
+  const result = NodeId.safeParse(raw);
+  if (!result.success) throw new GraphError(`invalid id "${raw}": ${describeIssues(result.error)}`);
+  return result.data;
+}
+
+function describeIssues(error: z.ZodError): string {
+  return error.issues
+    .map((i) => (i.code === "custom" || i.path.length === 0 ? i.message : `${i.path.join(".")}: ${i.message}`))
+    .join("; ");
+}
+
+// Structural rules zod cannot express per field. Each message names the ids involved.
+function graphProblems(graph: { nodes: Node[] }): string[] {
+  const problems: string[] = [];
+  const byId = new Map<NodeId, Node>();
+  for (const n of graph.nodes) {
+    if (byId.has(n.id)) problems.push(`duplicate id "${n.id}"`);
+    byId.set(n.id, n);
+  }
+  const sessions = new Map<SessionId, NodeId>();
+  for (const n of graph.nodes) {
+    if (n.parent !== null) {
+      const parent = byId.get(n.parent);
+      if (!parent) problems.push(`unknown parent "${n.parent}" of "${n.id}"`);
+      else if (parent.kind !== "head") problems.push(`parent "${n.parent}" of "${n.id}" is a thread; a parent must be a head`);
+    }
+    for (const dep of n.depends_on) {
+      if (dep === n.id) problems.push(`"${n.id}" cannot depend on itself`);
+      else if (!byId.has(dep)) problems.push(`unknown id "${dep}" in depends_on of "${n.id}"`);
+    }
+    if (n.kind === "thread" && n.session_id !== null) {
+      const other = sessions.get(n.session_id);
+      if (other) problems.push(`session ${n.session_id} is on both "${other}" and "${n.id}"`);
+      sessions.set(n.session_id, n.id);
+    }
+  }
+  if (problems.length > 0) return problems;
+  const cycle = findCycle(graph);
+  return cycle ? [`cycle: ${cycle.join(" -> ")} (each waits on the next)`] : [];
+}
+
+/**
+ * The "waits on" edges: a node waits on each of its depends_on, and a parent waits on each child.
+ * Unknown ids are dropped, so this is safe to call before validation.
+ */
+function waitsOnMap(graph: { nodes: Node[] }): Map<NodeId, NodeId[]> {
+  const edges = new Map<NodeId, NodeId[]>(graph.nodes.map((n) => [n.id, [...n.depends_on]]));
+  for (const n of graph.nodes) if (n.parent !== null) edges.get(n.parent)?.push(n.id);
+  for (const [id, targets] of edges) edges.set(id, targets.filter((t) => edges.has(t)));
+  return edges;
+}
+
+function findCycle(graph: { nodes: Node[] }): NodeId[] | null {
+  const edges = waitsOnMap(graph);
+  const state = new Map<NodeId, "open" | "closed">();
+  const path: NodeId[] = [];
+  const visit = (id: NodeId): NodeId[] | null => {
+    if (state.get(id) === "closed") return null;
+    if (state.get(id) === "open") return [...path.slice(path.indexOf(id)), id];
+    state.set(id, "open");
+    path.push(id);
+    for (const next of edges.get(id) ?? []) {
+      const found = visit(next);
+      if (found) return found;
+    }
+    path.pop();
+    state.set(id, "closed");
+    return null;
+  };
+  for (const id of edges.keys()) {
+    const found = visit(id);
+    if (found) return found;
+  }
+  return null;
+}
+
+// ---- Derived values. Never stored. ----
+
+function findNode(graph: Graph, id: NodeId): Node {
+  const n = graph.nodes.find((x) => x.id === id);
+  if (!n) throw new GraphError(`unknown id "${id}"`);
+  return n;
+}
+
+/** How many distinct nodes wait on this one, directly or through others. */
+export function unblocks(graph: Graph, id: NodeId): number {
+  const waiters = new Map<NodeId, NodeId[]>();
+  for (const [from, targets] of waitsOnMap(graph)) {
+    for (const t of targets) waiters.set(t, [...(waiters.get(t) ?? []), from]);
+  }
+  const seen = new Set<NodeId>();
+  const queue = [id];
+  for (let cur = queue.pop(); cur !== undefined; cur = queue.pop()) {
+    for (const w of waiters.get(cur) ?? []) {
+      if (!seen.has(w)) {
+        seen.add(w);
+        queue.push(w);
+      }
+    }
+  }
+  return seen.size;
+}
+
+/** A head's progress over its children and dependencies. Rendered "Waiting done/total" or "Done". */
+export function headStatus(graph: Graph, id: NodeId): { done: number; total: number } {
+  const waitsOn = waitsOnMap(graph).get(findNode(graph, id).id) ?? [];
+  return { done: waitsOn.filter((w) => isDone(graph, w)).length, total: waitsOn.length };
+}
+
+/** A thread is done when marked done; a head when it waits on something and all of it is done. */
+export function isDone(graph: Graph, id: NodeId): boolean {
+  const n = findNode(graph, id);
+  if (n.kind === "thread") return n.status === "done";
+  const { done, total } = headStatus(graph, id);
+  return total > 0 && done === total;
+}
+
+/** A queued thread whose dependencies are all done, so it can be launched. */
+export function isReady(graph: Graph, id: NodeId): boolean {
+  const n = findNode(graph, id);
+  return n.kind === "thread" && n.status === "queued" && n.depends_on.every((d) => isDone(graph, d));
+}
+
+// ---- Graph operations: pure, graph in and graph out. store.update re-validates the result. ----
+
+export type NewNode = { id: string; kind: string; title: string; mode?: string | undefined; parent?: string | undefined };
+
+/** Parses `add` input into a node. A thread needs a mode; a head must not have one. */
+export function newNode(input: NewNode, now: string): Node {
+  const base = { id: input.id, title: input.title, parent: input.parent ?? null, depends_on: [], updated_at: now };
+  let raw: unknown;
+  if (input.kind === "head") {
+    if (input.mode !== undefined) throw new GraphError(`"${input.id}" is a head; heads have no mode`);
+    raw = { ...base, kind: "head" };
+  } else if (input.kind === "thread") {
+    if (input.mode === undefined) throw new GraphError(`thread "${input.id}" needs --mode discuss or build`);
+    raw = { ...base, kind: "thread", mode: input.mode, session_id: null, status: "queued" };
+  } else {
+    throw new GraphError(`unknown kind "${input.kind}" (expected head or thread)`);
+  }
+  const result = Node.safeParse(raw);
+  if (!result.success) throw new GraphError(describeIssues(result.error));
+  return result.data;
+}
+
+export function addNode(graph: Graph, node: Node): Graph {
+  if (graph.nodes.some((n) => n.id === node.id)) throw new GraphError(`duplicate id "${node.id}"`);
+  return { ...graph, nodes: [...graph.nodes, node] };
+}
+
+export function addDependency(graph: Graph, id: NodeId, on: NodeId, now: string): Graph {
+  const n = findNode(graph, id);
+  if (n.depends_on.includes(on)) return graph;
+  return replaceNode(graph, { ...n, depends_on: [...n.depends_on, on], updated_at: now });
+}
+
+/** Marks a thread done. Heads are refused: their status is derived. */
+export function markDone(graph: Graph, id: NodeId, now: string): Graph {
+  const n = findNode(graph, id);
+  if (n.kind === "head") throw new GraphError(`"${id}" is a head; its status comes from its children`);
+  if (n.status === "done") return graph;
+  return replaceNode(graph, { ...n, status: "done", updated_at: now });
+}
+
+export function replaceNode(graph: Graph, node: Node): Graph {
+  return { ...graph, nodes: graph.nodes.map((n) => (n.id === node.id ? node : n)) };
+}

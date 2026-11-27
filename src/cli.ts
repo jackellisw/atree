@@ -23,6 +23,7 @@ import {
   newNode,
   parseNodeId,
   unblocks,
+  waitingInQueue,
 } from "./schema.js";
 import { serverPort, serverUrl, startServer } from "./server.js";
 import * as store from "./store.js";
@@ -140,8 +141,12 @@ program
         store.writeSummary(root, nodeId, summary);
         return next;
       });
-      // The piece is done whatever happens next, so a queued piece that fails to start does not fail done.
-      printPump(root);
+      // The piece is done whatever happens next: a failed pump must not fail done, or a retry would be refused as already done.
+      try {
+        printPump(root);
+      } catch (err) {
+        console.error(`atree: ${nodeId} is done, but the build queue could not start the next piece: ${err instanceof Error ? err.message : String(err)}; run atree pump`);
+      }
     }),
   );
 
@@ -338,7 +343,7 @@ function describe(graph: Graph, n: Node): string {
     const children = graph.nodes.filter((c) => c.parent === n.id);
     if (children.length > 0) parts.push(`${children.filter((c) => isDone(graph, c.id)).length}/${children.length} pieces done`);
     if (isReady(graph, n.id)) parts.push("ready");
-    const place = (graph.build_queue ?? []).indexOf(n.id);
+    const place = waitingInQueue(graph).indexOf(n.id);
     if (n.status === "queued" && place !== -1) parts.push(`in build queue #${place + 1}`);
   }
   parts.push(`unblocks ${unblocks(graph, n.id)}`);

@@ -25546,6 +25546,9 @@ function upstream(graph, id) {
 function blockers(graph, id) {
   return (waitsOnMap(graph).get(findNode(graph, id).id) ?? []).filter((w) => !isDone(graph, w));
 }
+function waitingInQueue(graph) {
+  return (graph.build_queue ?? []).filter((id) => graph.nodes.some((n) => n.id === id && n.kind === "thread" && n.status === "queued"));
+}
 function isReady(graph, id) {
   const n = findNode(graph, id);
   return n.kind === "thread" && n.status === "queued" && blockers(graph, id).length === 0;
@@ -26004,9 +26007,10 @@ async function findSession(root, id, env) {
   return plan;
 }
 var TERMINAL_GRACE_MS = 500;
+var NESTING = /* @__PURE__ */ new Set(["TMUX", "TMUX_PANE", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]);
 function terminalEnv(env) {
   return Object.fromEntries(
-    Object.entries(env).filter(([k]) => k !== "TMUX" && k !== "TMUX_PANE" && k !== "CLAUDECODE" && !k.startsWith("CLAUDE_CODE_"))
+    Object.entries(env).filter(([k]) => !NESTING.has(k))
   );
 }
 function openTerminal(argv, env, cwd) {
@@ -26109,7 +26113,9 @@ function tmuxArgs(where, id, root, claudeArgs) {
 }
 function launch(root, id, env) {
   let plan;
+  let wasQueued = false;
   update(root, (g) => {
+    wasQueued = (g.build_queue ?? []).includes(id);
     const next = claim2(root, g, id);
     plan = next.launch;
     return next.graph;
@@ -26117,7 +26123,7 @@ function launch(root, id, env) {
   try {
     return start(root, plan, env);
   } catch (err) {
-    release(root, [plan], false);
+    release(root, [plan], wasQueued);
     throw err;
   }
 }
@@ -26139,19 +26145,21 @@ function start(root, plan, env, note = "") {
 }
 function release(root, plans, requeue) {
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
-  return update(root, (g) => {
+  const released = [];
+  const graph = update(root, (g) => {
     let next = g;
-    const back = [];
     for (const plan of plans) {
       const n = next.nodes.find((x) => x.id === plan.id);
       if (n?.kind !== "thread" || n.status !== "building") continue;
-      const ours = plan.mode === "discuss" && n.session_id === plan.sessionId;
-      next = replaceNode(next, { ...n, status: "queued", session_id: ours ? null : n.session_id, updated_at: now2 });
-      back.push(n.id);
+      const untouched = plan.mode === "discuss" ? n.session_id === plan.sessionId : n.session_id === null;
+      if (!untouched) continue;
+      next = replaceNode(next, { ...n, status: "queued", session_id: null, updated_at: now2 });
+      released.push(n.id);
     }
-    if (!requeue || back.length === 0) return next;
-    return { ...next, build_queue: [...back, ...(next.build_queue ?? []).filter((id) => !back.includes(id))] };
+    if (!requeue || released.length === 0) return next;
+    return { ...next, build_queue: [...(next.build_queue ?? []).filter((id) => !released.includes(id)), ...released] };
   });
+  return { graph, released };
 }
 function run(file2, args, cwd, env) {
   const r = spawnSync(file2, args, { cwd, env, stdio: "inherit" });
@@ -26162,7 +26170,9 @@ function run(file2, args, cwd, env) {
 // src/queue.ts
 var queueOf = (graph) => graph.build_queue ?? [];
 var maxBuilds = (graph) => graph.max_builds ?? 1;
-var runningBuilds = (graph) => graph.nodes.filter((n) => n.kind === "thread" && n.mode === "build" && (n.status === "building" || n.status === "needs_you")).length;
+var runningBuilds = (graph) => graph.nodes.filter(
+  (n) => n.kind === "thread" && n.mode === "build" && (n.status === "building" || n.status === "needs_you") && !graph.nodes.some((c) => c.parent === n.id && !isDone(graph, c.id))
+).length;
 function queueBuilds(graph, ids) {
   const queue = queueOf(graph);
   if (ids !== "all") {
@@ -26180,9 +26190,10 @@ function queueBuilds(graph, ids) {
 function unqueueBuild(graph, id) {
   if (!graph.nodes.some((n) => n.id === id)) throw new GraphError(`unknown id "${id}"`);
   const queue = queueOf(graph);
-  return queue.includes(id) ? { ...graph, build_queue: queue.filter((x) => x !== id) } : graph;
+  if (!queue.includes(id)) throw new GraphError(`"${id}" is not in the build queue`);
+  return { ...graph, build_queue: queue.filter((x) => x !== id) };
 }
-function takeFromQueue(root, graph) {
+function takeFromQueue(root, graph, skip) {
   if (queueOf(graph).length === 0) return { graph, launches: [] };
   let free = maxBuilds(graph) - runningBuilds(graph);
   let next = graph;
@@ -26191,7 +26202,7 @@ function takeFromQueue(root, graph) {
   for (const id of queueOf(graph)) {
     const n = next.nodes.find((x) => x.id === id);
     if (n?.kind !== "thread" || n.status !== "queued") continue;
-    if (!isReady(next, id) || n.mode === "build" && free <= 0) {
+    if (skip.has(id) || !isReady(next, id) || n.mode === "build" && free <= 0) {
       waiting.push(id);
       continue;
     }
@@ -26203,30 +26214,43 @@ function takeFromQueue(root, graph) {
   return { graph: { ...next, build_queue: waiting }, launches };
 }
 function pump(root, env) {
-  let launches = [];
-  let graph = update(root, (g) => {
-    const taken = takeFromQueue(root, g);
-    launches = taken.launches;
-    return taken.graph;
-  });
   const lines = [];
   const errors = [];
-  const failed = [];
-  for (const plan of launches) {
-    try {
-      lines.push(start(root, plan, env, " (build queue)"));
-    } catch (err) {
-      failed.push(plan);
-      errors.push(`atree: could not start ${plan.id}: ${err instanceof Error ? err.message : String(err)}; it is back at the front of the build queue`);
+  const failedIds = /* @__PURE__ */ new Set();
+  let graph;
+  for (; ; ) {
+    let launches = [];
+    graph = update(root, (g) => {
+      const taken = takeFromQueue(root, g, failedIds);
+      launches = taken.launches;
+      return taken.graph;
+    });
+    if (launches.length === 0) break;
+    const failed = [];
+    const why = /* @__PURE__ */ new Map();
+    for (const plan of launches) {
+      try {
+        lines.push(start(root, plan, env, " (build queue)"));
+      } catch (err) {
+        failed.push(plan);
+        why.set(plan.id, err instanceof Error ? err.message : String(err));
+      }
+    }
+    if (failed.length === 0) break;
+    const back = release(root, failed, true);
+    graph = back.graph;
+    for (const plan of failed) {
+      failedIds.add(plan.id);
+      const where = back.released.includes(plan.id) ? "it is back at the end of the build queue; atree pump tries again" : "its session started anyway";
+      errors.push(`atree: could not start ${plan.id}: ${why.get(plan.id) ?? ""}; ${where}`);
     }
   }
-  if (failed.length > 0) graph = release(root, failed, true);
   const summary = queueSummary(graph);
   if (summary !== null) lines.push(`atree: ${summary}`);
   return { lines, errors };
 }
 function queueSummary(graph) {
-  const queue = queueOf(graph);
+  const queue = waitingInQueue(graph);
   if (queue.length === 0) return null;
   return `build queue: ${queue.join(", ")}; ${runningBuilds(graph)} of ${maxBuilds(graph)} builds running`;
 }
@@ -30045,7 +30069,11 @@ program2.command("done").argument("<id>").option("--summary <text>", "what the p
       writeSummary(root, nodeId, summary);
       return next;
     });
-    printPump(root);
+    try {
+      printPump(root);
+    } catch (err) {
+      console.error(`atree: ${nodeId} is done, but the build queue could not start the next piece: ${err instanceof Error ? err.message : String(err)}; run atree pump`);
+    }
   })
 );
 program2.command("build").argument("[ids...]", "queued threads, in the order they should start").option("--all", "every queued thread, in graph order").option("--max <n>", "how many build pieces may run at once (default 1); discuss pieces never wait for a slot").description("queue threads to start as soon as their blockers are done and a build slot is free").action(
@@ -30181,7 +30209,7 @@ function describe3(graph, n) {
     const children = graph.nodes.filter((c) => c.parent === n.id);
     if (children.length > 0) parts.push(`${children.filter((c) => isDone(graph, c.id)).length}/${children.length} pieces done`);
     if (isReady(graph, n.id)) parts.push("ready");
-    const place = (graph.build_queue ?? []).indexOf(n.id);
+    const place = waitingInQueue(graph).indexOf(n.id);
     if (n.status === "queued" && place !== -1) parts.push(`in build queue #${place + 1}`);
   }
   parts.push(`unblocks ${unblocks(graph, n.id)}`);

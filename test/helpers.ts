@@ -284,7 +284,7 @@ export type LaunchStubs = {
  * Stub claude and tmux, plus an `atree` shim, first on PATH, so launch and the build queue never start a real session
  * or touch the user's tmux server. Throws when any of them resolves elsewhere.
  */
-export function launchStubs(opts: { TMUX?: string; tmuxHasSession?: boolean; claudeExit?: number; tmuxExit?: number } = {}): LaunchStubs {
+export function launchStubs(opts: { TMUX?: string; tmuxHasSession?: boolean; claudeExit?: number; claudeFailFor?: string; tmuxExit?: number } = {}): LaunchStubs {
   const dir = tempDir();
   const log = (tool: string) => join(dir, `${tool}.log`);
   const stub = (tool: string, exit: string) => {
@@ -299,7 +299,8 @@ process.exit(${exit});
     );
     chmodSync(file, 0o755);
   };
-  stub("claude", String(opts.claudeExit ?? 0));
+  const failFor = opts.claudeFailFor === undefined ? "false" : `argv[argv.indexOf("-n") + 1] === ${JSON.stringify(opts.claudeFailFor)}`;
+  stub("claude", `${failFor} ? 3 : ${opts.claudeExit ?? 0}`);
   stub("tmux", `argv[0] === "has-session" ? ${opts.tmuxHasSession ? 0 : 1} : ${opts.tmuxExit ?? 0}`);
   const shim = join(dir, "atree");
   writeFileSync(shim, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(CLI)} "$@"\n`);

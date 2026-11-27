@@ -252,9 +252,9 @@ describe("launch", () => {
     }
   });
 
-  test("sessions start without the caller's Claude Code variables, so a launch from inside a session does not nest", async () => {
-    const nested = { CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SSE_PORT: "9999", TMUX_PANE: "%3" };
-    const claudeFree = (keys: string[]) => keys.filter((k) => k === "CLAUDECODE" || k.startsWith("CLAUDE_CODE_"));
+  test("sessions start without what marks the caller as a Claude Code session, and keep its provider settings", async () => {
+    const nested = { CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_USE_BEDROCK: "1", TMUX_PANE: "%3" };
+    const claudeFree = (keys: string[]) => keys.filter((k) => k === "CLAUDECODE" || k === "CLAUDE_CODE_ENTRYPOINT");
     for (const mode of ["build", "discuss"] as const) {
       const s = launchStubs();
       const root = await onePiece(mode);
@@ -262,6 +262,7 @@ describe("launch", () => {
       expect(r.code, r.stderr).toBe(0);
       const call = (mode === "build" ? s.calls("claude") : s.calls("tmux"))[0]!;
       expect(claudeFree(call.envKeys)).toEqual([]);
+      expect(call.envKeys).toContain("CLAUDE_CODE_USE_BEDROCK");
       // tmux needs $TMUX to find the user's session; a --bg session is not in tmux at all.
       if (mode === "build") expect(call.envKeys).not.toContain("TMUX_PANE");
       if (mode === "build") expect(call.envKeys).not.toContain("TMUX");

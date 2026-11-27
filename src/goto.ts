@@ -245,9 +245,12 @@ export async function findSession(root: string, id: NodeId, env: NodeJS.ProcessE
 const TERMINAL_GRACE_MS = 500;
 
 /** `tmux attach` refuses to run with TMUX set, and the server may have inherited it, or Claude Code's session variables. */
+/** What marks a process as inside tmux or a Claude Code session. Other CLAUDE_CODE_* variables carry provider and login settings and must pass. */
+const NESTING = new Set(["TMUX", "TMUX_PANE", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]);
+
 export function terminalEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return Object.fromEntries(
-    Object.entries(env).filter(([k]) => k !== "TMUX" && k !== "TMUX_PANE" && k !== "CLAUDECODE" && !k.startsWith("CLAUDE_CODE_")),
+    Object.entries(env).filter(([k]) => !NESTING.has(k)),
   );
 }
 

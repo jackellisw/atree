@@ -28,8 +28,7 @@ import {
   headStatus,
   isDone,
   parseGraph,
-  waiters,
-} from "../../src/schema.js";
+  waiters, waitingInQueue } from "../../src/schema.js";
 import { Finder, type FinderItem } from "./Finder.js";
 import { CARD, type Link, type Plan, layout, rootOf, roots } from "./layout.js";
 
@@ -59,7 +58,7 @@ function toPiece(graph: Graph, node: Node, activity: Activity | undefined): Piec
     return { node, kind: "thread", tone, label: THREAD_LABEL[node.status] + split, unblocks, doing: live ? (activity ?? null) : null };
   }
   const waiting = blockers(graph, node.id);
-  const place = (graph.build_queue ?? []).indexOf(node.id);
+  const place = waitingInQueue(graph).indexOf(node.id);
   if (waiting.length === 0) {
     return { node, kind: "draft", tone: "ready", label: place === -1 ? "Ready to launch" : `In build queue · #${place + 1}`, unblocks, doing };
   }

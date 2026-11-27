@@ -83,10 +83,12 @@ function tmuxArgs(where: "current" | "existing" | "new", id: NodeId, root: strin
   return ["new-session", "-d", "-s", TMUX_SESSION, ...run];
 }
 
-/** Claims a ready thread, then starts its session. A spawn that fails returns the thread to queued. */
+/** Claims a ready thread, then starts its session. A spawn that fails returns the thread to queued, and to the queue if it was in it. */
 export function launch(root: string, id: NodeId, env: NodeJS.ProcessEnv): string {
   let plan!: Launch;
+  let wasQueued = false;
   store.update(root, (g) => {
+    wasQueued = (g.build_queue ?? []).includes(id);
     const next = claim(root, g, id);
     plan = next.launch;
     return next.graph;
@@ -94,7 +96,7 @@ export function launch(root: string, id: NodeId, env: NodeJS.ProcessEnv): string
   try {
     return start(root, plan, env);
   } catch (err) {
-    release(root, [plan], false);
+    release(root, [plan], wasQueued);
     throw err;
   }
 }
@@ -119,22 +121,28 @@ export function start(root: string, plan: Launch, env: NodeJS.ProcessEnv, note =
   return `atree: started ${id}${note} in tmux window ${TMUX_SESSION}:${id} (session ${plan.sessionId}); attach with: tmux attach -t ${TMUX_SESSION}`;
 }
 
-/** Returns claimed pieces whose session did not start to queued; with `requeue`, also to the front of the build queue. */
-export function release(root: string, plans: Launch[], requeue: boolean): Graph {
+/**
+ * Returns claimed pieces whose session did not start to queued; with `requeue`, also to the back of the build queue,
+ * so one piece that keeps failing does not hold up the rest. A piece a hook has already given a session did start,
+ * whatever the spawn reported, so it is left alone. Returns the graph and the ids it released.
+ */
+export function release(root: string, plans: Launch[], requeue: boolean): { graph: Graph; released: NodeId[] } {
   const now = new Date().toISOString();
-  return store.update(root, (g) => {
+  const released: NodeId[] = [];
+  const graph = store.update(root, (g) => {
     let next = g;
-    const back: NodeId[] = [];
     for (const plan of plans) {
       const n = next.nodes.find((x) => x.id === plan.id);
       if (n?.kind !== "thread" || n.status !== "building") continue;
-      const ours = plan.mode === "discuss" && n.session_id === plan.sessionId;
-      next = replaceNode(next, { ...n, status: "queued", session_id: ours ? null : n.session_id, updated_at: now });
-      back.push(n.id);
+      const untouched = plan.mode === "discuss" ? n.session_id === plan.sessionId : n.session_id === null;
+      if (!untouched) continue;
+      next = replaceNode(next, { ...n, status: "queued", session_id: null, updated_at: now });
+      released.push(n.id);
     }
-    if (!requeue || back.length === 0) return next;
-    return { ...next, build_queue: [...back, ...(next.build_queue ?? []).filter((id) => !back.includes(id))] };
+    if (!requeue || released.length === 0) return next;
+    return { ...next, build_queue: [...(next.build_queue ?? []).filter((id) => !released.includes(id)), ...released] };
   });
+  return { graph, released };
 }
 
 function run(file: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): void {

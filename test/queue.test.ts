@@ -1,5 +1,7 @@
 import { describe, expect, test } from "vitest";
-import { parseGraph } from "../src/schema.js";
+import { type Launch, claim, release } from "../src/launch.js";
+import { type NodeId, parseGraph } from "../src/schema.js";
+import * as store from "../src/store.js";
 import { type LaunchStubs, cli, graphText, launchStubs, node, ok, payload, readGraph, tempRepo, worktreeDir } from "./helpers.js";
 
 const S1 = "11111111-1111-4111-8111-111111111111";
@@ -104,7 +106,9 @@ describe("atree build and unbuild", () => {
     expect((await run(root, s, "build", "b", "c")).code).toBe(0);
     expect((await run(root, s, "unbuild", "b")).code).toBe(0);
     expect(readGraph(root).build_queue).toEqual(["c"]);
-    expect((await run(root, s, "unbuild", "b")).code).toBe(0);
+    const again = await run(root, s, "unbuild", "b");
+    expect(again.code).toBe(1);
+    expect(again.stderr).toMatch(/"b" is not in the build queue/);
     expect(readGraph(root).build_queue).toEqual(["c"]);
     const unknown = await run(root, s, "unbuild", "zz");
     expect(unknown.code).toBe(1);
@@ -192,7 +196,7 @@ describe("the pump", () => {
     expect(readGraph(root).build_queue).toEqual(["c"]);
   });
 
-  test("a failed spawn puts the piece back at the front of the queue as queued", async () => {
+  test("a failed spawn puts the piece back in the queue as queued", async () => {
     const failing = launchStubs({ claudeExit: 3 });
     const root = await plan([["a", "build"], ["b", "build"]]);
     const r = await run(root, failing, "build", "--all");
@@ -207,6 +211,48 @@ describe("the pump", () => {
     expect(readGraph(root).build_queue).toEqual(["b"]);
   });
 
+  test("a piece that keeps failing goes to the back, and the next ready piece starts in the same pump", async () => {
+    const s = launchStubs({ claudeFailFor: "a" });
+    const root = await plan([["a", "build"], ["b", "build"]]);
+    const r = await run(root, s, "build", "a", "b");
+    expect(r.code).toBe(1);
+    expect(r.stderr).toMatch(/could not start a: claude exited 3; it is back at the end of the build queue/);
+    expect(started(s)).toEqual(["a", "b"]);
+    expect(node(root, "b").status).toBe("building");
+    expect(node(root, "a")).toMatchObject({ status: "queued", session_id: null });
+    expect(readGraph(root).build_queue).toEqual(["a"]);
+  });
+
+  test("a build piece that split itself holds no slot while it waits on its own pieces", async () => {
+    const s = launchStubs();
+    const root = await plan([["p", "build"]]);
+    expect((await run(root, s, "build", "p", "--max", "1")).code).toBe(0);
+    await ok(root, ["add", "c", "--title", "Child", "--mode", "build", "--parent", "p"]);
+    expect((await run(root, s, "build", "c")).code).toBe(0);
+    expect(started(s)).toEqual(["p", "c"]);
+  });
+
+  test("a failed launch by hand keeps the piece's place in the queue", async () => {
+    const s = launchStubs();
+    const root = await plan([["x", "build"], ["a", "build"]]);
+    expect((await run(root, s, "build", "x", "a", "--max", "1")).code).toBe(0);
+    expect(readGraph(root).build_queue).toEqual(["a"]);
+    const r = await run(root, launchStubs({ claudeExit: 3 }), "launch", "a");
+    expect(r.code).toBe(1);
+    expect(node(root, "a").status).toBe("queued");
+    expect(readGraph(root).build_queue).toEqual(["a"]);
+  });
+
+  test("queue places count only pieces still waiting", async () => {
+    const s = launchStubs();
+    const root = await plan([["x", "build"], ["a", "build"], ["b", "build"]]);
+    expect((await run(root, s, "build", "x", "a", "b", "--max", "1")).code).toBe(0);
+    expect((await run(root, s, "launch", "a")).code).toBe(0);
+    const status = (await ok(root, ["status"])).stdout;
+    expect(status).toMatch(/build queue: b;/);
+    expect(status).toMatch(/^b .*in build queue #1/m);
+  });
+
   test("done still succeeds when the next piece fails to start", async () => {
     const s = launchStubs();
     const root = await plan([["a", "build"], ["b", "build"]]);
@@ -216,5 +262,22 @@ describe("the pump", () => {
     expect(r.stderr).toMatch(/could not start b/);
     expect(node(root, "a").status).toBe("done");
     expect(readGraph(root).build_queue).toEqual(["b"]);
+  });
+});
+
+describe("releasing a claim after a failed start", () => {
+  test("leaves alone a piece whose session a hook already reached", async () => {
+    const root = await plan([["a", "build"]]);
+    let plan_!: Launch;
+    store.update(root, (g) => {
+      const claimed = claim(root, g, "a" as NodeId);
+      plan_ = claimed.launch;
+      return claimed.graph;
+    });
+    await ok(root, ["mark", "building"], payload("UserPromptSubmit", S1, worktreeDir(root, "a")));
+    const back = release(root, [plan_], true);
+    expect(back.released).toEqual([]);
+    expect(node(root, "a")).toMatchObject({ status: "building", session_id: S1 });
+    expect(readGraph(root).build_queue ?? []).toEqual([]);
   });
 });

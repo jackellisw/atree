@@ -227,6 +227,11 @@ export function blockers(graph: Graph, id: NodeId): NodeId[] {
   return (waitsOnMap(graph).get(findNode(graph, id).id) ?? []).filter((w) => !isDone(graph, w));
 }
 
+/** The build queue as it stands: entries a manual launch or a finished piece has left behind until the next pump are not waiting. */
+export function waitingInQueue(graph: Graph): NodeId[] {
+  return (graph.build_queue ?? []).filter((id) => graph.nodes.some((n) => n.id === id && n.kind === "thread" && n.status === "queued"));
+}
+
 export function isReady(graph: Graph, id: NodeId): boolean {
   const n = findNode(graph, id);
   return n.kind === "thread" && n.status === "queued" && blockers(graph, id).length === 0;

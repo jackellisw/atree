@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
+import { terminalEnv } from "./goto.js";
 import { type Graph, GraphError, type NodeId, SessionId, type Thread, blockers, isReady, replaceNode, upstream } from "./schema.js";
 import * as store from "./store.js";
 
-/** Discuss sessions get a session id we choose; `--bg` picks its own. */
-export type Launch =
-  | { mode: "discuss"; id: NodeId; sessionId: SessionId; claudeArgs: string[] }
-  | { mode: "build"; id: NodeId; claudeArgs: string[] };
+/** Discuss sessions get a session id we choose; `--bg` picks its own. `told`: the done pieces the prompt reports. */
+export type Launch = { id: NodeId; claudeArgs: string[]; told: NodeId[] } & (
+  | { mode: "discuss"; sessionId: SessionId }
+  | { mode: "build" }
+);
 
 const TMUX_SESSION = "atree";
 
@@ -25,17 +27,30 @@ export function planLaunch(
     if (n.status !== "queued") throw new GraphError(`"${id}" is ${n.status}; only a queued thread can be launched`);
     throw new GraphError(`"${id}" waits on ${blockers(graph, id).join(", ")}, not done yet`);
   }
-  const decided = upstream(graph, id).flatMap((t) => {
+  const before = upstream(graph, id);
+  const decided = before.flatMap((t) => {
     const summary = readSummary(t.id);
     return summary === null ? [] : [`${t.id} (${t.title}):\n${summary}`];
   });
   const prompt = launchPrompt(graph.feature, n, brief, decided);
   const named = ["-w", id, "-n", id];
-  if (n.mode === "build") return { graph, launch: { mode: "build", id, claudeArgs: ["--bg", ...named, prompt] } };
+  const told = before.map((t) => t.id);
+  if (n.mode === "build") {
+    return {
+      graph: replaceNode(graph, { ...n, status: "building", updated_at: now }),
+      launch: { mode: "build", id, told, claudeArgs: ["--bg", ...named, prompt] },
+    };
+  }
   return {
-    graph: replaceNode(graph, { ...n, session_id: sessionId, updated_at: now }),
-    launch: { mode: "discuss", id, sessionId, claudeArgs: [...named, "--session-id", sessionId, prompt] },
+    graph: replaceNode(graph, { ...n, status: "building", session_id: sessionId, updated_at: now }),
+    launch: { mode: "discuss", id, told, sessionId, claudeArgs: [...named, "--session-id", sessionId, prompt] },
   };
+}
+
+/** planLaunch with the brief and summaries from .atree/ and a new session id. Call it inside store.update. */
+function claim(root: string, graph: Graph, id: NodeId): { graph: Graph; launch: Launch } {
+  const sessionId = SessionId.parse(randomUUID());
+  return planLaunch(graph, id, store.readBrief(root, id), (t) => store.readSummary(root, t), sessionId, new Date().toISOString());
 }
 
 const MODE_TEXT = {
@@ -68,33 +83,54 @@ function tmuxArgs(where: "current" | "existing" | "new", id: NodeId, root: strin
   return ["new-session", "-d", "-s", TMUX_SESSION, ...run];
 }
 
+/** Claims a ready thread, then starts its session. A spawn that fails returns the thread to queued. */
 export function launch(root: string, id: NodeId, env: NodeJS.ProcessEnv): string {
-  const brief = store.readBrief(root, id);
-  const sessionId = SessionId.parse(randomUUID());
   let plan!: Launch;
-  const graph = store.update(root, (g) => {
-    const next = planLaunch(g, id, brief, (t) => store.readSummary(root, t), sessionId, new Date().toISOString());
+  store.update(root, (g) => {
+    const next = claim(root, g, id);
     plan = next.launch;
     return next.graph;
   });
-  // Every piece upstream of a ready thread finished before its session starts, so context reports only what finishes later.
-  store.writeTold(root, id, upstream(graph, id).map((t) => t.id));
+  try {
+    return start(root, plan, env);
+  } catch (err) {
+    release(root, plan);
+    throw err;
+  }
+}
 
+/** Starts the session for a piece that `claim` has marked building. */
+function start(root: string, plan: Launch, env: NodeJS.ProcessEnv): string {
+  const { id } = plan;
+  // Every piece upstream of a ready thread finished before its session starts, so context reports only what finishes later.
+  store.writeTold(root, id, plan.told);
   if (plan.mode === "build") {
-    run("claude", plan.claudeArgs, root);
+    run("claude", plan.claudeArgs, root, terminalEnv(env));
     return `atree: started ${id} with claude --bg`;
   }
+  // tmux finds the user's server and session through $TMUX, and sets its own for the window it opens.
+  const tmuxEnv = { ...terminalEnv(env), TMUX: env.TMUX, TMUX_PANE: env.TMUX_PANE };
   if (env.TMUX) {
-    run("tmux", tmuxArgs("current", id, root, plan.claudeArgs), root);
+    run("tmux", tmuxArgs("current", id, root, plan.claudeArgs), root, tmuxEnv);
     return `atree: started ${id} in tmux window ${id} (session ${plan.sessionId})`;
   }
-  const exists = spawnSync("tmux", ["has-session", "-t", `=${TMUX_SESSION}`], { cwd: root, stdio: "ignore" }).status === 0;
-  run("tmux", tmuxArgs(exists ? "existing" : "new", id, root, plan.claudeArgs), root);
+  const exists = spawnSync("tmux", ["has-session", "-t", `=${TMUX_SESSION}`], { cwd: root, env: tmuxEnv, stdio: "ignore" }).status === 0;
+  run("tmux", tmuxArgs(exists ? "existing" : "new", id, root, plan.claudeArgs), root, tmuxEnv);
   return `atree: started ${id} in tmux window ${TMUX_SESSION}:${id} (session ${plan.sessionId}); attach with: tmux attach -t ${TMUX_SESSION}`;
 }
 
-function run(file: string, args: string[], cwd: string): void {
-  const r = spawnSync(file, args, { cwd, stdio: "inherit" });
+/** Returns a claimed piece whose session did not start to queued. */
+function release(root: string, plan: Launch): void {
+  store.update(root, (g) => {
+    const n = g.nodes.find((x) => x.id === plan.id);
+    if (n?.kind !== "thread" || n.status !== "building") return g;
+    const ours = plan.mode === "discuss" && n.session_id === plan.sessionId;
+    return replaceNode(g, { ...n, status: "queued", session_id: ours ? null : n.session_id, updated_at: new Date().toISOString() });
+  });
+}
+
+function run(file: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): void {
+  const r = spawnSync(file, args, { cwd, env, stdio: "inherit" });
   if (r.error) throw new Error(`could not run ${file}: ${r.error.message}`);
   if (r.status !== 0) throw new Error(`${file} exited ${r.status ?? r.signal}`);
 }

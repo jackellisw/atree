@@ -85,8 +85,9 @@ describe("phase 3: the planning skill's worked example", () => {
     expect(claude[0]!.argv).not.toContain("--session-id");
     expect(claude[0]!.cwd).toBe(root);
 
-    expect(node(root, discuss).status).toBe("queued");
-    expect(node(root, build)).toMatchObject({ status: "queued", session_id: null });
+    // Launch claims each piece before any hook fires, so a second launch or the build queue sees it as started.
+    expect(node(root, discuss).status).toBe("building");
+    expect(node(root, build)).toMatchObject({ status: "building", session_id: null });
   });
 
   test("launching a piece that is not ready exits 1 and runs nothing", async () => {
@@ -210,6 +211,46 @@ describe("launch", () => {
     expect(r.code).toBe(1);
     expect(r.stderr).toMatch(/claude exited 3/);
     expect(s.calls("claude")).toHaveLength(1);
+  });
+
+  test("a spawn that fails returns the piece to queued with no session, so it can be launched again", async () => {
+    for (const mode of ["build", "discuss"] as const) {
+      const root = await onePiece(mode);
+      const r = await launch(root, "piece", launchStubs({ claudeExit: 3, tmuxExit: 4 }));
+      expect(r.code).toBe(1);
+      expect(r.stderr).toMatch(mode === "build" ? /claude exited 3/ : /tmux exited 4/);
+      expect(node(root, "piece")).toMatchObject({ status: "queued", session_id: null });
+      expect((await launch(root, "piece", launchStubs())).code).toBe(0);
+    }
+  });
+
+  test("launching twice in a row starts one session", async () => {
+    for (const mode of ["build", "discuss"] as const) {
+      const s = launchStubs();
+      const root = await onePiece(mode);
+      expect((await launch(root, "piece", s)).code).toBe(0);
+      const again = await launch(root, "piece", s);
+      expect(again.code).toBe(1);
+      expect(again.stderr).toMatch(/"piece" is building/);
+      expect(s.calls("claude").length + s.calls("tmux").length).toBe(1);
+    }
+  });
+
+  test("sessions start without the caller's Claude Code variables, so a launch from inside a session does not nest", async () => {
+    const nested = { CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli", CLAUDE_CODE_SSE_PORT: "9999", TMUX_PANE: "%3" };
+    const claudeFree = (keys: string[]) => keys.filter((k) => k === "CLAUDECODE" || k.startsWith("CLAUDE_CODE_"));
+    for (const mode of ["build", "discuss"] as const) {
+      const s = launchStubs();
+      const root = await onePiece(mode);
+      const r = await cli(root, ["launch", "piece"], undefined, { ...s.env, ...nested });
+      expect(r.code, r.stderr).toBe(0);
+      const call = (mode === "build" ? s.calls("claude") : s.calls("tmux"))[0]!;
+      expect(claudeFree(call.envKeys)).toEqual([]);
+      // tmux needs $TMUX to find the user's session; a --bg session is not in tmux at all.
+      if (mode === "build") expect(call.envKeys).not.toContain("TMUX_PANE");
+      if (mode === "build") expect(call.envKeys).not.toContain("TMUX");
+      if (mode === "discuss") expect(call.envKeys).toContain("TMUX");
+    }
   });
 });
 

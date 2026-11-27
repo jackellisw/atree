@@ -20,6 +20,7 @@ The \`atree\` CLI is the only writer that atree ships. A harness that calls thes
 | \`atree depends <id> <on-id>\` | Makes \`<id>\` wait on \`<on-id>\`. Refuses cycles |
 | \`atree mark building\\|needs_you\` | Reads a hook payload (\`session_id\`, \`cwd\`) on stdin and updates the matching thread |
 | \`atree done <id> [--summary <text>]\` | Marks a thread done. The summary is kept in \`.atree/summaries/<id>.md\`, not in the graph |
+| \`atree launch <id>\` | Marks a ready thread \`building\` and starts its session |
 
 A harness that writes the file itself must follow the same rules as the CLI:
 
@@ -62,6 +63,8 @@ These are never stored:
 
 | Event | New status |
 | --- | --- |
+| \`atree launch <id>\` | \`building\` |
+| Its session fails to start | \`queued\` |
 | \`UserPromptSubmit\` hook | \`building\` |
 | \`Notification\` hook (\`permission_prompt\`, \`idle_prompt\`, \`elicitation_dialog\`) | \`needs_you\` |
 | \`Stop\` hook (end of a turn) | \`needs_you\` |

@@ -109,10 +109,10 @@ var require_polyfills = __commonJS({
       if (platform3 === "win32") {
         fs8.rename = typeof fs8.rename !== "function" ? fs8.rename : (function(fs$rename) {
           function rename(from, to, cb) {
-            var start = Date.now();
+            var start2 = Date.now();
             var backoff = 0;
             fs$rename(from, to, function CB(er) {
-              if (er && (er.code === "EACCES" || er.code === "EPERM" || er.code === "EBUSY") && Date.now() - start < 6e4) {
+              if (er && (er.code === "EACCES" || er.code === "EPERM" || er.code === "EBUSY") && Date.now() - start2 < 6e4) {
                 setTimeout(function() {
                   fs8.stat(to, function(stater, st) {
                     if (stater && stater.code === "ENOENT")
@@ -1596,12 +1596,12 @@ var require_proper_lockfile = __commonJS({
     var lockfile2 = require_lockfile();
     var { toPromise, toSync, toSyncOptions } = require_adapter();
     async function lock(file2, options) {
-      const release = await toPromise(lockfile2.lock)(file2, options);
-      return toPromise(release);
+      const release2 = await toPromise(lockfile2.lock)(file2, options);
+      return toPromise(release2);
     }
     function lockSync2(file2, options) {
-      const release = toSync(lockfile2.lock)(file2, toSyncOptions(options));
-      return toSync(release);
+      const release2 = toSync(lockfile2.lock)(file2, toSyncOptions(options));
+      return toSync(release2);
     }
     function unlock(file2, options) {
       return toPromise(lockfile2.unlock)(file2, options);
@@ -6355,9 +6355,9 @@ function nullish(input2) {
   return input2 === null || input2 === void 0;
 }
 function cleanRegex(source) {
-  const start = source.startsWith("^") ? 1 : 0;
+  const start2 = source.startsWith("^") ? 1 : 0;
   const end = source.endsWith("$") ? source.length - 1 : source.length;
-  return source.slice(start, end);
+  return source.slice(start2, end);
 }
 function floatSafeRemainder(val, step) {
   const ratio = val / step;
@@ -6828,9 +6828,9 @@ function sizeCaps(defChecks) {
   }
   return caps;
 }
-function attachSchema(issues, start, inst) {
+function attachSchema(issues, start2, inst) {
   var _a3;
-  for (let i = start; i < issues.length; i++) {
+  for (let i = start2; i < issues.length; i++) {
     (_a3 = issues[i]).schema ?? (_a3.schema = inst);
   }
 }
@@ -9015,10 +9015,10 @@ function capSize(inst, size) {
     if (n > cap && !ctx?.skipChecks && ctx?.direction !== "backward") {
       for (const [max, ch] of sizeCaps(inst._zod.def.checks)) {
         if (n > max && ch._zod.def.when(payload)) {
-          const start = payload.issues.length;
+          const start2 = payload.issues.length;
           ch._zod.check(payload);
-          payload.issues[start].continue = false;
-          attachSchema(payload.issues, start, inst);
+          payload.issues[start2].continue = false;
+          attachSchema(payload.issues, start2, inst);
           return payload;
         }
       }
@@ -25803,11 +25803,11 @@ function writeThenRename(file2, text) {
 }
 var graphLock = (root) => join2(dir(root), "graph.lock");
 function withLock(lockfilePath, fn) {
-  const release = lockSync(lockfilePath);
+  const release2 = lockSync(lockfilePath);
   try {
     return fn();
   } finally {
-    release();
+    release2();
   }
 }
 function lockSync(lockfilePath) {
@@ -26044,18 +26044,29 @@ function planLaunch(graph, id, brief, readSummary2, sessionId, now2) {
     if (n.status !== "queued") throw new GraphError(`"${id}" is ${n.status}; only a queued thread can be launched`);
     throw new GraphError(`"${id}" waits on ${blockers(graph, id).join(", ")}, not done yet`);
   }
-  const decided = upstream(graph, id).flatMap((t) => {
+  const before = upstream(graph, id);
+  const decided = before.flatMap((t) => {
     const summary = readSummary2(t.id);
     return summary === null ? [] : [`${t.id} (${t.title}):
 ${summary}`];
   });
   const prompt = launchPrompt(graph.feature, n, brief, decided);
   const named = ["-w", id, "-n", id];
-  if (n.mode === "build") return { graph, launch: { mode: "build", id, claudeArgs: ["--bg", ...named, prompt] } };
+  const told = before.map((t) => t.id);
+  if (n.mode === "build") {
+    return {
+      graph: replaceNode(graph, { ...n, status: "building", updated_at: now2 }),
+      launch: { mode: "build", id, told, claudeArgs: ["--bg", ...named, prompt] }
+    };
+  }
   return {
-    graph: replaceNode(graph, { ...n, session_id: sessionId, updated_at: now2 }),
-    launch: { mode: "discuss", id, sessionId, claudeArgs: [...named, "--session-id", sessionId, prompt] }
+    graph: replaceNode(graph, { ...n, status: "building", session_id: sessionId, updated_at: now2 }),
+    launch: { mode: "discuss", id, told, sessionId, claudeArgs: [...named, "--session-id", sessionId, prompt] }
   };
+}
+function claim2(root, graph, id) {
+  const sessionId = SessionId.parse(randomUUID());
+  return planLaunch(graph, id, readBrief(root, id), (t) => readSummary(root, t), sessionId, (/* @__PURE__ */ new Date()).toISOString());
 }
 var MODE_TEXT = {
   discuss: "This is a discuss piece. Talk it through with the user and settle its open questions. Do not write code unless the user asks.",
@@ -26085,29 +26096,45 @@ function tmuxArgs(where, id, root, claudeArgs) {
   return ["new-session", "-d", "-s", TMUX_SESSION, ...run2];
 }
 function launch(root, id, env) {
-  const brief = readBrief(root, id);
-  const sessionId = SessionId.parse(randomUUID());
   let plan;
-  const graph = update(root, (g) => {
-    const next = planLaunch(g, id, brief, (t) => readSummary(root, t), sessionId, (/* @__PURE__ */ new Date()).toISOString());
+  update(root, (g) => {
+    const next = claim2(root, g, id);
     plan = next.launch;
     return next.graph;
   });
-  writeTold(root, id, upstream(graph, id).map((t) => t.id));
+  try {
+    return start(root, plan, env);
+  } catch (err) {
+    release(root, plan);
+    throw err;
+  }
+}
+function start(root, plan, env) {
+  const { id } = plan;
+  writeTold(root, id, plan.told);
   if (plan.mode === "build") {
-    run("claude", plan.claudeArgs, root);
+    run("claude", plan.claudeArgs, root, terminalEnv(env));
     return `atree: started ${id} with claude --bg`;
   }
+  const tmuxEnv = { ...terminalEnv(env), TMUX: env.TMUX, TMUX_PANE: env.TMUX_PANE };
   if (env.TMUX) {
-    run("tmux", tmuxArgs("current", id, root, plan.claudeArgs), root);
+    run("tmux", tmuxArgs("current", id, root, plan.claudeArgs), root, tmuxEnv);
     return `atree: started ${id} in tmux window ${id} (session ${plan.sessionId})`;
   }
-  const exists = spawnSync("tmux", ["has-session", "-t", `=${TMUX_SESSION}`], { cwd: root, stdio: "ignore" }).status === 0;
-  run("tmux", tmuxArgs(exists ? "existing" : "new", id, root, plan.claudeArgs), root);
+  const exists = spawnSync("tmux", ["has-session", "-t", `=${TMUX_SESSION}`], { cwd: root, env: tmuxEnv, stdio: "ignore" }).status === 0;
+  run("tmux", tmuxArgs(exists ? "existing" : "new", id, root, plan.claudeArgs), root, tmuxEnv);
   return `atree: started ${id} in tmux window ${TMUX_SESSION}:${id} (session ${plan.sessionId}); attach with: tmux attach -t ${TMUX_SESSION}`;
 }
-function run(file2, args, cwd) {
-  const r = spawnSync(file2, args, { cwd, stdio: "inherit" });
+function release(root, plan) {
+  update(root, (g) => {
+    const n = g.nodes.find((x) => x.id === plan.id);
+    if (n?.kind !== "thread" || n.status !== "building") return g;
+    const ours = plan.mode === "discuss" && n.session_id === plan.sessionId;
+    return replaceNode(g, { ...n, status: "queued", session_id: ours ? null : n.session_id, updated_at: (/* @__PURE__ */ new Date()).toISOString() });
+  });
+}
+function run(file2, args, cwd, env) {
+  const r = spawnSync(file2, args, { cwd, env, stdio: "inherit" });
   if (r.error) throw new Error(`could not run ${file2}: ${r.error.message}`);
   if (r.status !== 0) throw new Error(`${file2} exited ${r.status ?? r.signal}`);
 }
@@ -27506,7 +27533,7 @@ var EventPolicy = class {
       const pending = { path: sourcePath, stats, replay: false };
       this.pendingChanges.set(logicalKey, pending);
       if (isEmptyFile(stats)) {
-        const release = () => {
+        const release2 = () => {
           if (pending.held)
             this.context.scheduler.clearTimeout(pending.held.timer);
           pending.held = void 0;
@@ -27519,7 +27546,7 @@ var EventPolicy = class {
             heldArgs.push(pending.stats);
           this.context.publish(EVENTS.CHANGE, heldArgs);
         };
-        pending.held = { timer: this.setTimeout(release, EMPTY_FILE_HOLD), release };
+        pending.held = { timer: this.setTimeout(release2, EMPTY_FILE_HOLD), release: release2 };
         return;
       }
     }

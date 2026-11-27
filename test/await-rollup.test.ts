@@ -76,7 +76,9 @@ describe("await-rollup wakes a session when a piece it waits on finishes", () =>
     expect(r.stderr).toContain("backoff (Backoff curve)");
     expect(r.stderr).toContain("Backoff doubles from 1s to 1h.");
     expect(r.stderr).not.toContain("drops");
-    expect(r.stderr).toContain("This woke you; nobody sent a message. Carry on with policy using it");
+    expect(r.stderr).toContain("A piece policy waits on has finished. Carry on with policy using it");
+    // A waiter from an earlier Stop can fire mid-turn, while someone is talking to the session.
+    expect(r.stderr).not.toMatch(/nobody sent/i);
     expect(waiterPid(root, "policy")).toBeNull();
     // The wake counts as told, so the user's next message does not bring it again.
     expectQuietSuccess(await prompt(root));

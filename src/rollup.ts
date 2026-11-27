@@ -40,7 +40,10 @@ export async function awaitRollUp(root: string, payload: HookPayload): Promise<s
       if (isDone(graph, thread.id)) return null;
       const text = rollUp(root, payload);
       // Woken with a bare report, a session acknowledged it and stopped (measured with a real session); it needs the ask.
-      if (text !== "") return `${text}\nThis woke you; nobody sent a message. Carry on with ${thread.id} using it: fold it into your work, or ask the user what it leaves open. Do not just acknowledge it.\n`;
+      // A waiter from an earlier Stop can fire mid-turn, so the text does not say the session was idle.
+      if (text !== "") {
+        return `${text}\nA piece ${thread.id} waits on has finished. Carry on with ${thread.id} using it: fold it into your work, or ask the user what it leaves open. Do not just acknowledge it.\n`;
+      }
       if (upstream(graph, thread.id).every((t) => t.status === "done") || Date.now() > giveUpAt) return null;
       await new Promise((r) => setTimeout(r, POLL_MS));
     }

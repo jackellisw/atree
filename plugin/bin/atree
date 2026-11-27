@@ -26324,9 +26324,11 @@ async function awaitRollUp(root, payload) {
       const graph = load(root);
       if (isDone(graph, thread.id)) return null;
       const text = rollUp(root, payload);
-      if (text !== "") return `${text}
-This woke you; nobody sent a message. Carry on with ${thread.id} using it: fold it into your work, or ask the user what it leaves open. Do not just acknowledge it.
+      if (text !== "") {
+        return `${text}
+A piece ${thread.id} waits on has finished. Carry on with ${thread.id} using it: fold it into your work, or ask the user what it leaves open. Do not just acknowledge it.
 `;
+      }
       if (upstream(graph, thread.id).every((t) => t.status === "done") || Date.now() > giveUpAt) return null;
       await new Promise((r) => setTimeout(r, POLL_MS));
     }

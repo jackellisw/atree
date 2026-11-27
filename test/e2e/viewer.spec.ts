@@ -143,12 +143,12 @@ async function serveWith(root: string, env: Record<string, string>): Promise<num
 test("with no terminal, a click on a card copies the command that opens its session", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const root = await goPlan();
-  const s = sessionStubs({ tmux: tmuxReply([]), claude: agentsReply([backgroundAgent("api", JOB)]) });
+  const s = sessionStubs({ tmux: tmuxReply([]), claude: agentsReply([backgroundAgent("api", JOB, "working", 1, root)]) });
   await page.goto(`http://127.0.0.1:${await serveWith(root, s.env)}/`);
 
   const card = page.getByTestId("rf__node-api");
   await expect(card).toHaveAttribute("role", "button");
-  await expect(page.getByTestId("node-api")).toHaveAttribute("title", "Open this session");
+  await expect(page.getByTestId("node-api")).toHaveAttribute("title", "Open this session (api)");
   await expect(page.getByTestId("rf__node-worker")).not.toHaveAttribute("role", "button");
   expect(await card.evaluate((el) => getComputedStyle(el).cursor)).toBe("pointer");
 
@@ -160,7 +160,7 @@ test("with no terminal, a click on a card copies the command that opens its sess
 
 test("Enter on a focused card and a click on its Needs-you chip open the session; the chip's other button centres it", async ({ page }) => {
   const root = await goPlan();
-  const s = sessionStubs({ tmux: tmuxReply([]), claude: agentsReply([backgroundAgent("api", JOB)]), term: {} }, { ATREE_TERMINAL: "term -e" });
+  const s = sessionStubs({ tmux: tmuxReply([]), claude: agentsReply([backgroundAgent("api", JOB, "working", 1, root)]), term: {} }, { ATREE_TERMINAL: "term -e" });
   await page.goto(`http://127.0.0.1:${await serveWith(root, s.env)}/`);
 
   await page.getByTestId("rf__node-api").focus();
@@ -197,7 +197,7 @@ test("a click says where a focused session is, and says so when a piece has no l
   expect(s.calls("hyprctl").map((c) => c.argv).at(-1)).toEqual(["dispatch", "focuswindow", "class:com.t3tools.T3Code"]);
 
   await page.getByTestId("rf__node-schema").click();
-  await expect(page.getByRole("status").filter({ hasText: "live session" })).toHaveText("No live session for this piece yet.");
+  await expect(page.getByRole("status").filter({ hasText: "live session" })).toHaveText("No live session for schema.");
 
   await page.getByTestId("rf__node-worker").click();
   await page.waitForTimeout(300);

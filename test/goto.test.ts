@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { request } from "node:http";
 import { afterEach, describe, expect, test } from "vitest";
-import { type Facts, type Piece, type Proc, planGoto, shellCommand, terminalFor } from "../src/goto.js";
+import { type Facts, type Piece, type Proc, planGoto, shellCommand, terminalEnv, terminalFor } from "../src/goto.js";
 import type { NodeId } from "../src/schema.js";
 import {
   agentsReply,
@@ -26,7 +26,7 @@ const id = (s: string) => s as NodeId;
 const JOB = "1a2b3c4d";
 
 const piece = (over: Partial<Piece> = {}): Piece => ({ id: id("schema"), title: "Event schema", session_id: null, ...over });
-const facts = (over: Partial<Facts> = {}): Facts => ({ windows: [], clients: [], agents: [], processes: [], hypr: null, ...over });
+const facts = (over: Partial<Facts> = {}): Facts => ({ root: "/repo", windows: [], clients: [], agents: [], processes: [], hypr: null, ...over });
 const SID = "55555555-5555-4555-8555-555555555555";
 
 /** A Ghostty window (pid 9693) running a shell that runs a tmux client (pid 300) and a claude (pid 400). */
@@ -42,8 +42,8 @@ const GHOSTTY = [9693, 9693];
 
 describe("where a piece's session lives", () => {
   const windows = [
-    { target: "=work:2", session: "work", name: "other" },
-    { target: "=atree:1", session: "atree", name: "schema" },
+    { target: "=work:2", session: "work", name: "other", path: "/repo" },
+    { target: "=atree:1", session: "atree", name: "schema", path: "/repo" },
   ];
 
   test("tmux, a client on the window's session: select the window, then focus the terminal that hosts the client", () => {
@@ -178,6 +178,28 @@ describe("where a piece's session lives", () => {
     expect(planGoto(piece(), { ...all, windows: [] })).toEqual({ attach: ["claude", "attach", JOB] });
   });
 
+  test("a window or background session with the piece's name in another repo is not this piece's session", () => {
+    const elsewhere = [{ target: "=atree:1", session: "atree", name: "schema", path: "/other-repo" }];
+    expect(planGoto(piece(), facts({ windows: elsewhere }))).toBeNull();
+    const inWorktree = [{ target: "=atree:1", session: "atree", name: "schema", path: "/repo/.claude/worktrees/schema" }];
+    expect(planGoto(piece(), facts({ windows: inWorktree }))).toEqual({ attach: ["tmux", "attach", "-t", "=atree:1"] });
+    expect(planGoto(piece({ id: id("api") }), facts({ agents: [backgroundAgent("api", JOB, "working", 1, "/repository")] }))).toBeNull();
+    const ownWorktree = backgroundAgent("api", JOB, "working", 1, "/repo/.claude/worktrees/api");
+    expect(planGoto(piece({ id: id("api") }), facts({ agents: [ownWorktree] }))).toEqual({ attach: ["claude", "attach", JOB] });
+  });
+
+  test("t3code in a session's own arguments does not make it a T3 Code session", () => {
+    const tree: Proc[] = [...TERMINAL_TREE.slice(0, 3), { pid: 400, ppid: 200, tty: "pts/2", args: "claude fix the t3code handler" }];
+    expect(planGoto(adopted, facts({ agents: [interactiveAgent(SID, 400)], processes: tree, hypr: GHOSTTY }))).toMatchObject({
+      outcome: { window: "terminal" },
+    });
+  });
+
+  test("a new terminal does not inherit tmux's or Claude Code's session variables", () => {
+    const env = { PATH: "/bin", TMUX: "/tmp/tmux-1000/default,1,0", TMUX_PANE: "%1", CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli", HOME: "/h" };
+    expect(terminalEnv(env)).toEqual({ PATH: "/bin", HOME: "/h" });
+  });
+
   test("ATREE_TERMINAL is a command prefix, else xdg-terminal-exec on Linux when it is on PATH, else none", () => {
     const withXdg = sessionStubs({ "xdg-terminal-exec": {} }).env.PATH;
     const without = tempDir();
@@ -212,12 +234,12 @@ async function waitForCalls(get: () => unknown[], timeoutMs = 3000): Promise<voi
 
 const HYPR_ON = { HYPRLAND_INSTANCE_SIGNATURE: "test-signature" };
 const PS_TERMINAL = psReply(TERMINAL_TREE.map((p) => [p.pid, p.ppid, p.tty, p.args]));
-const background = { tmux: tmuxReply([]), claude: agentsReply([backgroundAgent("api", JOB)]) };
+const background = (root: string) => ({ tmux: tmuxReply([]), claude: agentsReply([backgroundAgent("api", JOB, "working", 1, root)]) });
 
 describe("atree goto", () => {
   test("opens claude attach for a background session in xdg-terminal-exec, from the repo root", async () => {
     const root = await repo();
-    const s = sessionStubs({ ...background, "xdg-terminal-exec": {} });
+    const s = sessionStubs({ ...background(root), "xdg-terminal-exec": {} });
     const r = await cli(root, ["goto", "api"], undefined, s.env);
     expect(r.code, r.stderr).toBe(0);
     await waitForCalls(() => s.calls("xdg-terminal-exec"));
@@ -228,7 +250,7 @@ describe("atree goto", () => {
 
   test("a tmux window with no client opens tmux attach in the ATREE_TERMINAL prefix", async () => {
     const root = await repo();
-    const s = sessionStubs({ tmux: tmuxReply([["=atree:3", "atree", "api"]]), claude: agentsReply([]), term: {} }, { ATREE_TERMINAL: "term -e" });
+    const s = sessionStubs({ tmux: tmuxReply([["=atree:3", "atree", "api", root]]), claude: agentsReply([]), term: {} }, { ATREE_TERMINAL: "term -e" });
     const r = await cli(root, ["goto", "api"], undefined, s.env);
     expect(r.code, r.stderr).toBe(0);
     await waitForCalls(() => s.calls("term"));
@@ -239,7 +261,7 @@ describe("atree goto", () => {
     const root = await repo();
     const s = sessionStubs(
       {
-        tmux: tmuxReply([["=atree:3", "atree", "api"]], [[300, "/dev/pts/2", "atree", 7]]),
+        tmux: tmuxReply([["=atree:3", "atree", "api", root]], [[300, "/dev/pts/2", "atree", 7]]),
         claude: agentsReply([]),
         ps: PS_TERMINAL,
         hyprctl: hyprReply([[9693, "com.mitchellh.ghostty"]]),
@@ -279,7 +301,7 @@ describe("atree goto", () => {
   test("Hyprland is never asked without HYPRLAND_INSTANCE_SIGNATURE", async () => {
     const root = await repo();
     const s = sessionStubs({
-      tmux: tmuxReply([["=atree:3", "atree", "api"]], [[300, "/dev/pts/2", "atree", 7]]),
+      tmux: tmuxReply([["=atree:3", "atree", "api", root]], [[300, "/dev/pts/2", "atree", 7]]),
       claude: agentsReply([]),
       ps: PS_TERMINAL,
       hyprctl: hyprReply([[9693, "com.mitchellh.ghostty"]]),
@@ -291,12 +313,12 @@ describe("atree goto", () => {
 
   test("--print prints the commands and runs nothing", async () => {
     const root = await repo();
-    const s = sessionStubs({ ...background, "xdg-terminal-exec": {} });
+    const s = sessionStubs({ ...background(root), "xdg-terminal-exec": {} });
     const r = await cli(root, ["goto", "api", "--print"], undefined, s.env);
     expect(r).toMatchObject({ code: 0, stdout: `claude attach ${JOB}\n` });
     expect(s.calls("xdg-terminal-exec")).toEqual([]);
 
-    const t = sessionStubs({ tmux: tmuxReply([["=atree:3", "atree", "api"]], [[300, "/dev/pts/2", "atree", 7]]), claude: agentsReply([]) });
+    const t = sessionStubs({ tmux: tmuxReply([["=atree:3", "atree", "api", root]], [[300, "/dev/pts/2", "atree", 7]]), claude: agentsReply([]) });
     const printed = await cli(root, ["goto", "api", "--print"], undefined, t.env);
     expect(printed).toMatchObject({ code: 0, stdout: "tmux select-window -t =atree:3\n" });
     expect(t.calls("tmux").map((c) => c.argv[0])).not.toContain("select-window");
@@ -304,7 +326,7 @@ describe("atree goto", () => {
 
   test("with no terminal to open it in, it prints the command and exits 2", async () => {
     const root = await repo();
-    const s = sessionStubs(background);
+    const s = sessionStubs(background(root));
     const r = await cli(root, ["goto", "api"], undefined, s.env);
     expect(r.code).toBe(2);
     expect(r.stdout).toBe(`claude attach ${JOB}\n`);
@@ -313,7 +335,7 @@ describe("atree goto", () => {
 
   test("a terminal that fails at once counts as no terminal", async () => {
     const root = await repo();
-    const s = sessionStubs({ ...background, "xdg-terminal-exec": { "*": { exit: 1 } } });
+    const s = sessionStubs({ ...background(root), "xdg-terminal-exec": { "*": { exit: 1 } } });
     const r = await cli(root, ["goto", "api"], undefined, s.env);
     expect(r.code).toBe(2);
     expect(r.stdout).toBe(`claude attach ${JOB}\n`);
@@ -338,13 +360,13 @@ describe("atree goto", () => {
     expect(s.calls("xdg-terminal-exec")).toEqual([]);
   });
 
-  test("a claude agents that fails is an error, not a missing session", async () => {
+  test("a claude agents that fails still lets a tmux window open", async () => {
     const root = await repo();
-    const s = sessionStubs({ tmux: tmuxReply([]), claude: { agents: { exit: 3 } }, "xdg-terminal-exec": {} });
+    const s = sessionStubs({ tmux: tmuxReply([["=atree:3", "atree", "api", root]]), claude: { agents: { exit: 3 } }, "xdg-terminal-exec": {} });
     const r = await cli(root, ["goto", "api"], undefined, s.env);
-    expect(r.code).toBe(1);
-    expect(r.stderr).toMatch(/claude agents/);
-    expect(r.stderr).not.toMatch(/No live session/);
+    expect(r.code, r.stderr).toBe(0);
+    await waitForCalls(() => s.calls("xdg-terminal-exec"));
+    expect(s.calls("xdg-terminal-exec").map((c) => c.argv)).toEqual([["tmux", "attach", "-t", "=atree:3"]]);
   });
 });
 
@@ -369,9 +391,10 @@ describe("POST /goto/<id>", () => {
     await Promise.all(servers.splice(0).map(stopServe));
   });
 
-  async function serve(tools: Parameters<typeof sessionStubs>[0], env?: Parameters<typeof sessionStubs>[1]) {
+  /** Tools are a function of the repo root, because a session only counts when it lives in that repo. */
+  async function serve(tools: (root: string) => Parameters<typeof sessionStubs>[0], env?: Parameters<typeof sessionStubs>[1]) {
     const root = await repo();
-    const s = sessionStubs(tools, env);
+    const s = sessionStubs(tools(root), env);
     const port = await freePort();
     servers.push(await startServe(root, port, s.env));
     const good = { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}`, "x-atree": "goto" };
@@ -379,14 +402,14 @@ describe("POST /goto/<id>", () => {
   }
 
   test("a good request opens the session in a new terminal and says so", async () => {
-    const { root, s, port, good } = await serve({ ...background, "xdg-terminal-exec": {} });
+    const { root, s, port, good } = await serve((root) => ({ ...background(root), "xdg-terminal-exec": {} }));
     expect(await post(port, "/goto/api", good)).toEqual({ status: 200, body: { result: "opened", command: `claude attach ${JOB}` } });
     await waitForCalls(() => s.calls("xdg-terminal-exec"));
     expect(s.calls("xdg-terminal-exec")).toEqual([{ argv: ["claude", "attach", JOB], cwd: root }]);
   });
 
   test("localhost is the same server", async () => {
-    const { port, s } = await serve({ ...background, "xdg-terminal-exec": {} });
+    const { port, s } = await serve((root) => ({ ...background(root), "xdg-terminal-exec": {} }));
     const r = await post(port, "/goto/api", { host: `localhost:${port}`, origin: `http://localhost:${port}`, "x-atree": "goto" });
     expect(r.status).toBe(200);
     await waitForCalls(() => s.calls("xdg-terminal-exec"));
@@ -400,12 +423,12 @@ describe("POST /goto/<id>", () => {
 
   test("a focused window answers its note", async () => {
     const { s, port, good } = await serve(
-      {
+      () => ({
         tmux: tmuxReply([]),
         claude: agentsReply([interactiveAgent(SID, 400)]),
         ps: PS_TERMINAL,
         hyprctl: hyprReply([[9693, "com.mitchellh.ghostty"]]),
-      },
+      }),
       HYPR_ON,
     );
     expect(await post(port, "/goto/api", good)).toEqual({
@@ -416,7 +439,7 @@ describe("POST /goto/<id>", () => {
   });
 
   test("refuses a request without the header, from another origin or for another host, and runs nothing", async () => {
-    const { s, port, good } = await serve({ ...background, "xdg-terminal-exec": {} });
+    const { s, port, good } = await serve((root) => ({ ...background(root), "xdg-terminal-exec": {} }));
     const { "x-atree": _, ...noHeader } = good;
     const { origin: __, ...noOrigin } = good;
     const refused: [string, Record<string, string>][] = [
@@ -437,7 +460,7 @@ describe("POST /goto/<id>", () => {
   });
 
   test("answers 400 for a bad id or a head, 404 for an unknown id or no live session", async () => {
-    const { s, port, good } = await serve({ ...background, "xdg-terminal-exec": {} });
+    const { s, port, good } = await serve((root) => ({ ...background(root), "xdg-terminal-exec": {} }));
     expect(await post(port, "/goto/Bad_Id", good)).toMatchObject({ status: 400 });
     expect(await post(port, "/goto/%zz", good)).toMatchObject({ status: 400 });
     expect(await post(port, "/goto/webhooks", good)).toMatchObject({ status: 400, body: { error: expect.stringMatching(/is a head/) } });
@@ -448,7 +471,7 @@ describe("POST /goto/<id>", () => {
   });
 
   test("every other write stays 405, and GET /goto runs nothing", async () => {
-    const { s, port, good } = await serve({ ...background, "xdg-terminal-exec": {} });
+    const { s, port, good } = await serve((root) => ({ ...background(root), "xdg-terminal-exec": {} }));
     for (const method of ["PUT", "DELETE", "PATCH", "OPTIONS"]) expect((await post(port, "/goto/api", good, method)).status, method).toBe(405);
     expect((await post(port, "/graph", good)).status).toBe(405);
     expect((await fetch(`http://127.0.0.1:${port}/goto/api`)).headers.get("content-type")).toMatch(/^text\/html/);

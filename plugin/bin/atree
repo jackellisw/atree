@@ -25799,6 +25799,7 @@ function lineage(processes2, pid) {
   for (let p = byPid.get(pid); p && p.pid > 1 && chain.length < 64; p = byPid.get(p.ppid)) chain.push(p);
   return chain;
 }
+var inRepo = (root, path4) => path4 === root || path4.startsWith(`${root}/`);
 var appName = (p) => basename2(p.args.split(/\s+/)[0] ?? "") || `process ${p.pid}`;
 function windowOf(chain, hypr) {
   if (!hypr) return null;
@@ -25806,7 +25807,7 @@ function windowOf(chain, hypr) {
   return owner ? { app: appName(owner), focus: ["hyprctl", "dispatch", "focuswindow", `pid:${owner.pid}`] } : null;
 }
 function viaTmux(piece, facts) {
-  const w = facts.windows.find((x) => x.name === piece.id);
+  const w = facts.windows.find((x) => x.name === piece.id && inRepo(facts.root, x.path));
   if (!w) return null;
   const client = [...facts.clients].sort((a, b) => Number(b.session === w.session) - Number(a.session === w.session) || b.activity - a.activity)[0];
   if (!client) return { attach: ["tmux", "attach", "-t", w.target] };
@@ -25824,7 +25825,7 @@ function viaInteractive(piece, facts) {
   if (!agent?.success) return null;
   const chain = lineage(facts.processes, agent.data.pid);
   const tty = chain[0] && chain[0].tty !== "?" ? chain[0].tty : null;
-  if (chain.some((p) => /t3code/i.test(p.args))) {
+  if (chain.slice(1).some((p) => /t3code/i.test(appName(p)))) {
     const open4 = `Open the ${piece.title} thread there.`;
     if (!facts.hypr) return { run: [], outcome: { result: "found", note: `It runs in T3 Code. ${open4}` } };
     return { run: [["hyprctl", "dispatch", "focuswindow", `class:${T3_CLASS}`]], outcome: { result: "focused", window: "t3code", note: `Focused T3 Code. ${open4}` } };
@@ -25840,6 +25841,7 @@ var BackgroundAgent = external_exports.object({
   kind: external_exports.literal("background"),
   id: external_exports.string().regex(/^[0-9a-f]+$/),
   name: external_exports.string(),
+  cwd: external_exports.string(),
   state: external_exports.string().optional(),
   startedAt: external_exports.number()
 });
@@ -25848,7 +25850,7 @@ var isLive = (a) => a.state !== void 0 && LIVE_STATES.has(a.state) ? 1 : 0;
 function viaBackground(piece, facts) {
   const mine = facts.agents.flatMap((a) => {
     const parsed = BackgroundAgent.safeParse(a);
-    return parsed.success && parsed.data.name === piece.id ? [parsed.data] : [];
+    return parsed.success && parsed.data.name === piece.id && inRepo(facts.root, parsed.data.cwd) ? [parsed.data] : [];
   });
   const best = mine.sort((a, b) => isLive(b) - isLive(a) || b.startedAt - a.startedAt)[0];
   return best ? { attach: ["claude", "attach", best.id] } : null;
@@ -25891,8 +25893,8 @@ async function rows(argv, env, cwd, fields) {
   return r.stdout.split("\n").map((l) => l.split("	")).filter((f) => f.length === fields);
 }
 async function tmuxWindows(env, cwd) {
-  const found = await rows(["tmux", "list-windows", "-a", "-F", "=#{session_name}:#{window_index}	#{session_name}	#{window_name}"], env, cwd, 3);
-  return found.map(([target, session, name]) => ({ target, session, name }));
+  const found = await rows(["tmux", "list-windows", "-a", "-F", "=#{session_name}:#{window_index}	#{session_name}	#{window_name}	#{pane_start_path}"], env, cwd, 4);
+  return found.map(([target, session, name, path4]) => ({ target, session, name, path: path4 }));
 }
 async function tmuxClients(env, cwd) {
   const found = await rows(["tmux", "list-clients", "-F", "#{client_pid}	#{client_tty}	#{session_name}	#{client_activity}"], env, cwd, 4);
@@ -25900,13 +25902,13 @@ async function tmuxClients(env, cwd) {
 }
 async function claudeAgents(env, cwd) {
   const r = await capture(["claude", "agents", "--json", "--all"], env, cwd);
-  if (!r.ok) {
-    if (r.missing) return [];
-    throw new Error(`claude agents --json --all failed: ${r.message}`);
+  if (!r.ok) return [];
+  try {
+    const list = JSON.parse(r.stdout);
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
   }
-  const list = JSON.parse(r.stdout);
-  if (!Array.isArray(list)) throw new Error("claude agents --json --all did not print a list");
-  return list;
 }
 async function processes(env, cwd) {
   const r = await capture(["ps", "-e", "-o", "pid=", "-o", "ppid=", "-o", "tty=", "-o", "args="], env, cwd);
@@ -25927,7 +25929,8 @@ async function hyprWindows(env, cwd) {
     return null;
   }
 }
-async function gather(env, cwd) {
+async function gather(env, root) {
+  const cwd = root;
   const [windows, clients, agents, procs, hypr] = await Promise.all([
     tmuxWindows(env, cwd),
     tmuxClients(env, cwd),
@@ -25935,7 +25938,7 @@ async function gather(env, cwd) {
     processes(env, cwd),
     hyprWindows(env, cwd)
   ]);
-  return { windows, clients, agents, processes: procs, hypr };
+  return { root, windows, clients, agents, processes: procs, hypr };
 }
 async function findSession(root, id, env) {
   const node2 = load(root).nodes.find((n) => n.id === id);
@@ -25946,9 +25949,14 @@ async function findSession(root, id, env) {
   return plan;
 }
 var TERMINAL_GRACE_MS = 500;
+function terminalEnv(env) {
+  return Object.fromEntries(
+    Object.entries(env).filter(([k]) => k !== "TMUX" && k !== "TMUX_PANE" && k !== "CLAUDECODE" && !k.startsWith("CLAUDE_CODE_"))
+  );
+}
 function openTerminal(argv, env, cwd) {
   return new Promise((resolve7) => {
-    const child = spawn(argv[0], argv.slice(1), { cwd, env, detached: true, stdio: "ignore" });
+    const child = spawn(argv[0], argv.slice(1), { cwd, env: terminalEnv(env), detached: true, stdio: "ignore" });
     const timer = setTimeout(() => {
       child.unref();
       resolve7(true);

@@ -74,9 +74,12 @@ async function openSession(piece: Piece): Promise<string> {
     return "Couldn't reach atree serve.";
   }
   const body: unknown = await res.json().catch(() => null);
-  if (res.status === 404) return "No live session for this piece yet.";
-  if (!res.ok) return `Couldn't open the session: ${ServerError.safeParse(body).data?.error ?? `HTTP ${res.status}`}`;
-  const outcome = GotoOutcome.parse(body);
+  const error = ServerError.safeParse(body).data?.error;
+  if (res.status === 404) return error === undefined ? "No live session for this piece." : `${error}.`;
+  if (!res.ok) return `Couldn't open the session: ${error ?? `HTTP ${res.status}`}`;
+  const parsed = GotoOutcome.safeParse(body);
+  if (!parsed.success) return "Couldn't open the session: atree serve sent an answer this page doesn't understand.";
+  const outcome = parsed.data;
   switch (outcome.result) {
     case "focused":
     case "found":
@@ -255,7 +258,7 @@ function CardView({ data }: NodeProps<CardNode>) {
     <div
       className={cls("card", `card--${kind}`, `tone--${tone}`, onRoute && "on-route", pointed && "is-pointed")}
       data-testid={`node-${node.id}`}
-      title={canOpen(piece) ? "Open this session" : node.id}
+      title={canOpen(piece) ? `Open this session (${node.id})` : node.id}
       style={CARD}
     >
       <Handle type="target" position={Position.Top} isConnectable={false} />

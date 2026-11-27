@@ -239,8 +239,8 @@ process.exit(reply.exit ?? 0);
 }
 
 /** One `claude agents --json --all` background entry, in the shape Claude Code 2.1.332 prints. */
-export function backgroundAgent(name: string, id: string, state = "working", startedAt = 1795790000000): Record<string, unknown> {
-  return { pid: 4242, id, cwd: "/repo", kind: "background", startedAt, sessionId: "11111111-1111-4111-8111-111111111111", name, status: "idle", state };
+export function backgroundAgent(name: string, id: string, state = "working", startedAt = 1795790000000, cwd = "/repo"): Record<string, unknown> {
+  return { pid: 4242, id, cwd, kind: "background", startedAt, sessionId: "11111111-1111-4111-8111-111111111111", name, status: "idle", state };
 }
 
 /** One interactive entry, as a session started in a terminal or in T3 Code shows up. */
@@ -253,7 +253,7 @@ export const agentsReply = (agents: unknown[]): StubReplies => ({ agents: { stdo
 const lines = (rows: (string | number)[][]) => rows.map((r) => r.join("\t") + "\n").join("");
 
 /** tmux answers list-windows and list-clients in goto's formats. No windows and no clients is tmux with no server. */
-export function tmuxReply(windows: [target: string, session: string, name: string][], clients: [pid: number, tty: string, session: string, activity: number][] = []): StubReplies {
+export function tmuxReply(windows: [target: string, session: string, name: string, path: string][], clients: [pid: number, tty: string, session: string, activity: number][] = []): StubReplies {
   const noServer = { stdout: "", exit: 1 };
   return {
     "list-windows": windows.length === 0 ? noServer : { stdout: lines(windows) },

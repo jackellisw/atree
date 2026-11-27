@@ -1,6 +1,7 @@
 import {
   Background,
   BackgroundVariant,
+  ControlButton,
   Controls,
   type Edge as FlowEdge,
   type EdgeProps,
@@ -11,26 +12,36 @@ import {
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
+  useViewportStore,
 } from "@xyflow/react";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import { type Graph, type Node, type NodeId, type Status, headStatus, isDone, isReady, parseGraph, waiters } from "../../src/schema.js";
-import { NODE, type Plan, type Point, curve, layout, links, rootOf, roots } from "./layout.js";
+import { type Graph, type Node, type NodeId, type Status, headStatus, isDone, parseGraph, waiters } from "../../src/schema.js";
+import { CARD, type Link, type Plan, layout, rootOf, roots } from "./layout.js";
 
-type Tone = "queued" | "ready" | "building" | "needs_you" | "done" | "waiting";
+/** Head: a goal. Draft: a planned thread no session has started. Thread: a thread a session has started. */
+type Kind = "head" | "draft" | "thread";
+type Tone = "waiting" | "blocked" | "ready" | "building" | "needs_you" | "done";
 
-type Piece = { node: Node; tone: Tone; label: string; unblocks: number };
+type Piece = { node: Node; kind: Kind; tone: Tone; label: string; unblocks: number };
 
-const STATUS_LABEL: Record<Status, string> = { queued: "Queued", building: "Building", needs_you: "Needs you", done: "Done" };
+const KIND_LABEL: Record<Kind, string> = { head: "Head", draft: "Draft", thread: "Thread" };
+const THREAD_LABEL: Record<Status, string> = { queued: "Starting", building: "Building", needs_you: "Needs you", done: "Done" };
 
 function toPiece(graph: Graph, node: Node): Piece {
   const unblocks = waiters(graph, node.id).size;
-  if (node.kind === "thread") {
-    const tone = node.status === "queued" && isReady(graph, node.id) ? "ready" : node.status;
-    return { node, tone, label: STATUS_LABEL[node.status], unblocks };
+  if (node.kind === "head") {
+    if (isDone(graph, node.id)) return { node, kind: "head", tone: "done", label: "Done", unblocks };
+    const { done, total } = headStatus(graph, node.id);
+    return { node, kind: "head", tone: "waiting", label: `Waiting ${done}/${total}`, unblocks };
   }
-  if (isDone(graph, node.id)) return { node, tone: "done", label: "Done", unblocks };
-  const { done, total } = headStatus(graph, node.id);
-  return { node, tone: "waiting", label: `Waiting ${done}/${total}`, unblocks };
+  if (node.status !== "queued" || node.session_id !== null) {
+    const tone = node.status === "queued" ? "building" : node.status;
+    return { node, kind: "thread", tone, label: THREAD_LABEL[node.status], unblocks };
+  }
+  const blockers = node.depends_on.filter((d) => !isDone(graph, d));
+  if (blockers.length === 0) return { node, kind: "draft", tone: "ready", label: "Ready to launch", unblocks };
+  const on = blockers.length === 1 ? graph.nodes.find((n) => n.id === blockers[0])!.title : String(blockers.length);
+  return { node, kind: "draft", tone: "blocked", label: `Waiting on ${on}`, unblocks };
 }
 
 const byUnblocks = (a: Piece, b: Piece) => b.unblocks - a.unblocks || a.node.id.localeCompare(b.node.id);
@@ -83,7 +94,7 @@ function Glyph({ tone, head = false }: { tone: Tone; head?: boolean }) {
     switch (tone) {
       case "waiting":
         return <rect x="2" y="2" width="12" height="12" rx="2" className="g-hollow" />;
-      case "queued":
+      case "blocked":
         return <circle cx="8" cy="8" r="5.25" className="g-hollow" />;
       case "ready":
         return <path d="M8 1.9L14.1 8 8 14.1 1.9 8z" className="g-hollow" />;
@@ -107,29 +118,39 @@ function Glyph({ tone, head = false }: { tone: Tone; head?: boolean }) {
   );
 }
 
-type CardData = { piece: Piece; blockedOnYou: boolean; pointed: boolean; changes: number };
+const cls = (...names: (string | false)[]) => names.filter(Boolean).join(" ");
+
+type CardData = { piece: Piece; progress: number; onRoute: boolean; pointed: boolean; changes: number };
 type CardNode = FlowNode<CardData, "card">;
 
 function CardView({ data }: NodeProps<CardNode>) {
-  const { piece, blockedOnYou, pointed, changes } = data;
-  const { node, tone, label } = piece;
-  const classes = ["card", `tone--${tone}`, blockedOnYou && "on-route", pointed && "is-pointed"];
+  const { piece, progress, onRoute, pointed, changes } = data;
+  const { node, kind, tone, label } = piece;
   return (
-    <div className={classes.filter(Boolean).join(" ")} data-testid={`node-${node.id}`}>
+    <div
+      className={cls("card", `card--${kind}`, `tone--${tone}`, onRoute && "on-route", pointed && "is-pointed")}
+      data-testid={`node-${node.id}`}
+      title={node.id}
+      style={CARD}
+    >
       <Handle type="target" position={Position.Top} isConnectable={false} />
       {changes > 0 && <span key={changes} className="flash" aria-hidden="true" />}
       <div className="card__top">
-        <Glyph tone={tone} head={node.kind === "head"} />
-        {node.kind === "thread" && <span>{node.mode === "discuss" ? "Discuss" : "Build"}</span>}
-        <span className="card__status">
-          <span data-testid={`status-${node.id}`}>{label}</span>
-          {tone === "ready" && ", ready"}
-        </span>
+        <Glyph tone={tone} head={kind === "head"} />
+        <span className="card__kind">{KIND_LABEL[kind]}</span>
+        {node.kind === "thread" && <span className="card__mode">{node.mode === "discuss" ? "Discuss" : "Build"}</span>}
+        {piece.unblocks > 0 && <span className="card__unblocks">unblocks {piece.unblocks}</span>}
       </div>
       <div className="card__title">{node.title}</div>
-      <div className="card__foot">
-        <span className="card__id">{node.id}</span>
-        {piece.unblocks > 0 && <span>unblocks {piece.unblocks}</span>}
+      <div className="card__status">
+        <span data-testid={`status-${node.id}`} title={label}>
+          {label}
+        </span>
+        {kind === "head" && (
+          <span className="meter" aria-hidden="true">
+            <span style={{ width: `${progress * 100}%` }} />
+          </span>
+        )}
       </div>
       <Handle type="source" position={Position.Bottom} isConnectable={false} />
     </div>
@@ -138,46 +159,108 @@ function CardView({ data }: NodeProps<CardNode>) {
 
 const nodeTypes = { card: CardView };
 
-type LinkEdge = FlowEdge<{ points: Point[] }, "link">;
+type LinkEdge = FlowEdge<{ d: string }, "link">;
 
 function LinkView({ data }: EdgeProps<LinkEdge>) {
-  return data ? <path className="react-flow__edge-path" d={curve(data.points)} /> : null;
+  return data ? <path className="react-flow__edge-path" d={data.d} /> : null;
 }
 
 const edgeTypes = { link: LinkView };
 
-type View = { graph: Graph; pieces: Piece[]; plan: Plan; visible: Set<NodeId>; blockedOnYou: Set<NodeId>; pointed: NodeId | null };
+/** Cards and lines to brighten: the route from what needs you (or the pointed card) to everything waiting on it. */
+type Focus = { cards: Set<NodeId>; links: Set<string> };
+
+function focusOn(graph: Graph, plan: Plan, from: NodeId[], pointed: NodeId | null): Focus {
+  const cards = new Set(from.flatMap((id) => [id, ...waiters(graph, id)]));
+  if (pointed !== null) for (const d of graph.nodes.find((n) => n.id === pointed)?.depends_on ?? []) cards.add(d);
+  const into = new Map(plan.links.filter((l) => l.kind !== "depends").map((l) => [l.target, l]));
+  const links = new Set<string>();
+  for (const n of graph.nodes) {
+    if (!cards.has(n.id) || n.parent === null || !cards.has(n.parent)) continue;
+    for (let at = n.id; at !== n.parent; ) {
+      const l = into.get(at)!;
+      links.add(l.id);
+      at = l.source;
+    }
+  }
+  for (const l of plan.links) if (l.kind === "depends" && cards.has(l.source) && cards.has(l.target)) links.add(l.id);
+  return { cards, links };
+}
+
+const MARGIN = 32;
+const MAX_FIT_ZOOM = 1.25;
+const MIN_ZOOM = 0.3;
+
+/** Fits the cards to the pane with the top row a margin below its top edge, centred across when they fit across. */
+function useFitTop(boxes: { x: number; y: number }[]): () => void {
+  const flow = useReactFlow();
+  const width = useViewportStore((s) => s.width);
+  const height = useViewportStore((s) => s.height);
+  const fit = () => {
+    if (boxes.length === 0 || width === 0 || height === 0) return;
+    const x0 = Math.min(...boxes.map((b) => b.x));
+    const y0 = Math.min(...boxes.map((b) => b.y));
+    const w = Math.max(...boxes.map((b) => b.x)) + CARD.width - x0;
+    const h = Math.max(...boxes.map((b) => b.y)) + CARD.height - y0;
+    const zoom = Math.min(MAX_FIT_ZOOM, Math.max(MIN_ZOOM, Math.min((width - 2 * MARGIN) / w, (height - 2 * MARGIN) / h)));
+    const x = w * zoom <= width - 2 * MARGIN ? (width - w * zoom) / 2 - x0 * zoom : MARGIN - x0 * zoom;
+    void flow.setViewport({ x, y: MARGIN - y0 * zoom, zoom });
+  };
+  const fitted = useRef(false);
+  useEffect(() => {
+    if (fitted.current || width === 0 || height === 0) return;
+    fitted.current = true;
+    fit();
+  });
+  return fit;
+}
+
+type View = { graph: Graph; pieces: Piece[]; plan: Plan; visible: Set<NodeId>; focus: Focus; pointed: NodeId | null };
 
 function Canvas(props: View & { changes: Map<NodeId, number>; onPoint: (id: NodeId | null) => void }) {
-  const { graph, pieces, plan, visible, blockedOnYou, pointed, changes, onPoint } = props;
+  const { graph, pieces, plan, visible, focus, pointed, changes, onPoint } = props;
   const nodes = useMemo<CardNode[]>(
     () =>
       pieces
         .filter((p) => visible.has(p.node.id))
         .map((piece) => {
           const id = piece.node.id;
+          const { done, total } = piece.kind === "head" ? headStatus(graph, id) : { done: 0, total: 0 };
           return {
             id,
             type: "card",
             position: plan.positions.get(id)!,
-            data: { piece, blockedOnYou: blockedOnYou.has(id), pointed: id === pointed, changes: changes.get(id) ?? 0 },
+            data: {
+              piece,
+              progress: total === 0 ? 0 : done / total,
+              onRoute: focus.cards.has(id),
+              pointed: id === pointed,
+              changes: changes.get(id) ?? 0,
+            },
           };
         }),
-    [pieces, plan, visible, blockedOnYou, pointed, changes],
+    [graph, pieces, plan, visible, focus, pointed, changes],
   );
   const edges = useMemo<LinkEdge[]>(() => {
-    const shown = links(graph).filter((l) => visible.has(l.source) && visible.has(l.target));
-    const lit = (l: (typeof shown)[number]) => blockedOnYou.has(l.source) && blockedOnYou.has(l.target);
+    const shown = plan.links.filter((l) => visible.has(l.source) && visible.has(l.target));
+    const lit = (l: Link) => focus.links.has(l.id);
     return shown.map((l) => ({
       id: l.id,
       source: l.source,
       target: l.target,
       type: "link",
-      data: { points: plan.paths.get(l.id)! },
+      data: { d: l.d },
       zIndex: lit(l) ? 0 : -1,
-      className: [`link link--${l.kind}`, lit(l) ? "link--route" : isDone(graph, l.source) ? "link--done" : ""].join(" "),
+      className: cls(
+        "link",
+        `link--${l.kind}`,
+        lit(l) && "link--lit",
+        focus.cards.size > 0 && !lit(l) && "link--faded",
+        isDone(graph, l.source) && "link--done",
+      ),
     }));
-  }, [graph, plan, visible, blockedOnYou]);
+  }, [graph, plan, visible, focus]);
+  const fit = useFitTop(nodes.map((n) => n.position));
   return (
     <ReactFlow
       nodes={nodes}
@@ -189,13 +272,17 @@ function Canvas(props: View & { changes: Map<NodeId, number>; onPoint: (id: Node
       elementsSelectable={false}
       onNodeMouseEnter={(_, n) => onPoint(n.data.piece.node.id)}
       onNodeMouseLeave={() => onPoint(null)}
-      fitView
-      fitViewOptions={{ padding: "32px", maxZoom: 1.25 }}
-      minZoom={0.3}
+      minZoom={MIN_ZOOM}
       maxZoom={2}
     >
       <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} />
-      <Controls showInteractive={false} />
+      <Controls showInteractive={false} showFitView={false}>
+        <ControlButton onClick={fit} title="Fit the plan to the window" aria-label="Fit the plan to the window">
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4" className="fit-icon" />
+          </svg>
+        </ControlButton>
+      </Controls>
     </ReactFlow>
   );
 }
@@ -218,7 +305,7 @@ function Filters(props: {
   const focus = (id: NodeId) => {
     if (!visible.has(id)) return onRoot(ALL);
     const p = plan.positions.get(id);
-    if (p) void flow.setCenter(p.x + NODE.width / 2, p.y + NODE.height / 2, { zoom: 1.25, duration: reducedMotion() ? 0 : 400 });
+    if (p) void flow.setCenter(p.x + CARD.width / 2, p.y + CARD.height / 2, { zoom: 1.25, duration: reducedMotion() ? 0 : 400 });
   };
   const chip = (p: Piece, prefix: string) => (
     <li key={p.node.id} data-testid={`${prefix}-${p.node.id}`}>
@@ -269,13 +356,13 @@ function Filters(props: {
 }
 
 function Tally({ pieces }: { pieces: Piece[] }) {
-  const threads = pieces.filter((p) => p.node.kind === "thread");
+  const threads = pieces.filter((p) => p.kind !== "head");
   const n = (tone: Tone) => threads.filter((p) => p.tone === tone).length;
   const entries: [Tone, string][] = [
     ["needs_you", `${n("needs_you")} need you`],
     ["building", `${n("building")} building`],
-    ["ready", `${n("ready")} ready`],
-    ["queued", `${n("queued")} queued`],
+    ["ready", `${n("ready")} ready to launch`],
+    ["blocked", `${n("blocked")} waiting`],
     ["done", `${n("done")} of ${threads.length} done`],
   ];
   return (
@@ -299,11 +386,17 @@ function Placeholder({ title, children }: { title: string; children?: ReactNode 
   );
 }
 
+/** Keyboard focus on a card points at it, as hovering does. React Flow puts focus on the card's wrapper. */
+function onCardFocus(target: EventTarget, point: (id: NodeId | null) => void): void {
+  const id = target instanceof Element ? target.closest(".react-flow__node")?.getAttribute("data-id") : null;
+  if (id) point(id as NodeId);
+}
+
 const CONNECTION_LABEL: Record<Connection, string> = { connecting: "Connecting", live: "Live", lost: "Reconnecting" };
 
 export function App() {
   const { graph, connection } = useGraph();
-  const plan = useMemo<Plan>(() => (graph ? layout(graph) : { positions: new Map(), paths: new Map() }), [graph]);
+  const plan = useMemo<Plan>(() => (graph ? layout(graph) : { positions: new Map(), links: [] }), [graph]);
   const pieces = useMemo(() => (graph ? graph.nodes.map((n) => toPiece(graph, n)) : []), [graph]);
   const changes = useChangeCounts(pieces);
   const needsYou = pieces.filter((p) => p.tone === "needs_you").sort(byUnblocks);
@@ -317,10 +410,10 @@ export function App() {
   );
 
   const [pointed, setPointed] = useState<NodeId | null>(null);
-  const blockedOnYou = useMemo(() => {
-    const from = needsYou.some((p) => p.node.id === pointed) ? [pointed!] : needsYou.map((p) => p.node.id);
-    return new Set(graph ? from.flatMap((id) => [id, ...waiters(graph, id)]) : []);
-  }, [graph, pointed, needsYou]);
+  const focus = useMemo(() => {
+    const from = pointed !== null ? [pointed] : pieces.filter((p) => p.tone === "needs_you").map((p) => p.node.id);
+    return graph ? focusOn(graph, plan, from, pointed) : { cards: new Set<NodeId>(), links: new Set<string>() };
+  }, [graph, plan, pieces, pointed]);
 
   useEffect(() => {
     document.title = graph ? `${needsYou.length > 0 ? `(${needsYou.length}) ` : ""}${graph.feature}` : "atree";
@@ -359,7 +452,7 @@ export function App() {
             page reconnects on its own.
           </p>
         )}
-        <main className="map">
+        <main className="map" onFocus={(e) => onCardFocus(e.target, setPointed)} onBlur={() => setPointed(null)}>
           {graph && graph.nodes.length > 0 ? (
             <Canvas
               key={shownRoot}
@@ -367,7 +460,7 @@ export function App() {
               pieces={pieces}
               plan={plan}
               visible={visible}
-              blockedOnYou={blockedOnYou}
+              focus={focus}
               pointed={pointed}
               changes={changes}
               onPoint={setPointed}

@@ -16,7 +16,7 @@ test.afterEach(async () => {
   server = undefined;
 });
 
-test("statuses update live and the Needs-you queue is sorted by unblocks", async ({ page }) => {
+test("statuses update live, drafts become threads, and the Needs-you queue is sorted by unblocks", async ({ page }) => {
   const root = tempRepo();
   await ok(root, ["init", "Webhook delivery"]);
   await ok(root, ["add", "webhooks", "--kind", "head", "--title", "Webhooks"]);
@@ -29,16 +29,25 @@ test("statuses update live and the Needs-you queue is sorted by unblocks", async
   server = await startServe(root, port);
   await page.goto(`http://127.0.0.1:${port}/`);
 
-  await expect(page.getByTestId("status-api")).toHaveText("Queued");
-  await expect(page.getByTestId("status-schema")).toHaveText("Queued");
+  await expect(page.getByTestId("status-api")).toHaveText("Ready to launch");
+  await expect(page.getByTestId("status-schema")).toHaveText("Ready to launch");
+  await expect(page.getByTestId("status-worker")).toHaveText("Waiting on Event schema");
   await expect(page.getByTestId("status-webhooks")).toHaveText("Waiting 0/2");
+  await expect(page.getByTestId("node-api")).toContainText("Draft");
+  await expect(page.getByTestId("node-webhooks")).toContainText("Head");
   await expect(page.getByTestId("needs-you").getByRole("listitem")).toHaveCount(0);
+
+  const map = (await page.locator(".react-flow").boundingBox())!;
+  const head = (await page.getByTestId("node-webhooks").boundingBox())!;
+  expect(Math.abs(head.y - map.y - 32)).toBeLessThan(2);
 
   await page.evaluate(() => ((window as unknown as { marker: string }).marker = "same page"));
 
   const prompt = fixture("p-worktree.UserPromptSubmit.2026-11-27T13-28-09-539Z.json", root, "api");
   await ok(root, prompt.args, prompt.input);
   await expect(page.getByTestId("status-api")).toHaveText("Building");
+  await expect(page.getByTestId("node-api")).toContainText("Thread");
+  await expect(page.getByTestId("node-api")).not.toContainText("Draft");
 
   const stop = fixture("p-worktree.Stop.2026-11-27T13-28-10-569Z.json", root, "api");
   await ok(root, stop.args, stop.input);

@@ -16,9 +16,13 @@
   --ink: color-mix(in srgb, var(--white-smoke) 45%, var(--dusty-taupe));
   --muted: var(--dusty-taupe);
   --quiet: color-mix(in srgb, var(--dusty-taupe) 50%, var(--stone-brown));
-  --link: var(--stone-brown);
-  --link-done: color-mix(in srgb, var(--stone-brown) 45%, var(--black));
+  --draft: color-mix(in srgb, var(--stone-brown) 7%, var(--black));
+  --head: color-mix(in srgb, var(--dusty-taupe) 22%, var(--black));
+  --link: color-mix(in srgb, var(--stone-brown) 75%, var(--dusty-taupe));
+  --link-done: color-mix(in srgb, var(--stone-brown) 50%, var(--black));
   --plan: color-mix(in srgb, var(--stone-brown) 60%, var(--dusty-taupe));
+  --plan-quiet: color-mix(in srgb, var(--plan) 60%, var(--black));
+  --plan-faded: color-mix(in srgb, var(--plan) 25%, var(--black));
   --route: var(--dusty-taupe);
   --alarm: var(--night-bordeaux);
   --focus: var(--white-smoke);
@@ -304,7 +308,7 @@ h1 {
   stroke-linejoin: round;
 }
 
-.glyph.tone--queued,
+.glyph.tone--blocked,
 .glyph.tone--done {
   color: var(--quiet);
 }
@@ -369,22 +373,47 @@ h1 {
   pointer-events: none;
 }
 
-.link--depends path {
-  stroke: var(--plan);
-  stroke-dasharray: 4 4;
+.react-flow__node:focus-visible {
+  outline: none;
+}
+
+.react-flow__node:focus-visible .card {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.fit-icon {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+.link path {
+  stroke-width: 1.5;
 }
 
 .link--done path {
   stroke: var(--link-done);
 }
 
-.link--depends.link--done path {
-  stroke: color-mix(in srgb, var(--plan) 30%, var(--canvas));
+.link--depends path {
+  stroke: var(--plan-quiet);
+  stroke-width: 1.25;
+  stroke-dasharray: 3 4;
 }
 
-.link--route path {
+.link--depends.link--faded path {
+  stroke: var(--plan-faded);
+}
+
+.link--lit path {
   stroke: var(--route);
-  stroke-width: 1.75;
+  stroke-width: 2;
+}
+
+.link--depends.link--lit path {
+  stroke: var(--route);
+  stroke-width: 1.5;
 }
 
 .placeholder {
@@ -411,10 +440,8 @@ h1 {
   position: relative;
   display: grid;
   grid-template-rows: auto 1fr auto;
-  gap: 3px;
-  width: 208px;
-  height: 76px;
-  padding: 7px 10px;
+  gap: 5px;
+  padding: 9px 10px 8px;
   border: 1px solid var(--outline);
   border-radius: 6px;
   background: var(--card);
@@ -423,7 +450,7 @@ h1 {
 }
 
 .card__top,
-.card__foot {
+.card__status {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -431,18 +458,27 @@ h1 {
   white-space: nowrap;
 }
 
-.card__status {
-  margin-left: auto;
+.card__top {
+  gap: 5px;
+  font-size: 11px;
+}
+
+.card__kind {
+  color: var(--ink);
   font-weight: 500;
 }
 
-.card__foot {
-  justify-content: space-between;
-}
-
-.card__id {
+.card__mode {
   overflow: hidden;
   text-overflow: ellipsis;
+  color: var(--muted);
+}
+
+.card__unblocks {
+  flex: none;
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 400;
 }
 
 .card__title {
@@ -456,34 +492,135 @@ h1 {
   -webkit-box-orient: vertical;
 }
 
+.card__status > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.meter {
+  flex: 1;
+  min-width: 16px;
+  max-width: 64px;
+  margin-left: auto;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--rule);
+  overflow: hidden;
+}
+
+.meter > span {
+  display: block;
+  height: 100%;
+  background: var(--muted);
+}
+
+/* Head: a goal at the top of its tree. Filled in taupe, so the parents read before anything else in the structure. */
+.card--head {
+  border-color: color-mix(in srgb, var(--dusty-taupe) 55%, var(--black));
+  background: var(--head);
+}
+
+.card--head .card__kind {
+  color: var(--title);
+}
+
+.card--head .card__title {
+  font-size: 14px;
+}
+
+.card--head .card__status {
+  color: var(--title);
+  font-weight: 500;
+}
+
+.card--head .glyph {
+  color: var(--title);
+}
+
+.card--head.tone--done {
+  border-color: var(--outline);
+  background: var(--raised);
+}
+
+.card--head.tone--done .card__status {
+  color: var(--muted);
+}
+
+.card--head .meter {
+  background: color-mix(in srgb, var(--dusty-taupe) 30%, var(--black));
+}
+
+.card--head .meter > span {
+  background: var(--title);
+}
+
+/* Draft: planned, no session yet. Ghosted: no fill, dashed outline, muted title. */
+.card--draft {
+  border-style: dashed;
+  background: var(--draft);
+}
+
+.card--draft .card__title {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.card--draft.tone--ready {
+  border-color: var(--muted);
+}
+
+.card--draft.tone--ready .card__status {
+  color: var(--title);
+}
+
+/* Thread: a session owns it. Solid; its status is the loudest line. */
+.card--thread .card__status {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.card--thread.tone--building {
+  border-color: color-mix(in srgb, var(--dusty-taupe) 55%, var(--outline));
+}
+
+.card--thread.tone--building .card__status {
+  color: var(--title);
+}
+
+.card--thread.tone--done {
+  border-color: var(--rule);
+  background: color-mix(in srgb, var(--stone-brown) 10%, var(--black));
+}
+
+.card--thread.tone--done .card__title,
+.card--thread.tone--done .card__status {
+  color: var(--muted);
+  font-weight: 500;
+}
+
 .card.on-route {
-  border-color: color-mix(in srgb, var(--route) 55%, var(--outline));
+  border-color: var(--route);
 }
 
 .card.is-pointed {
-  border-color: var(--muted);
+  box-shadow: 0 0 0 1px var(--muted);
 }
 
 .card.tone--needs_you {
   border-color: var(--title);
   background: var(--alarm);
   box-shadow: 0 0 0 0.5px var(--title);
+  color: var(--ink);
 }
 
-.tone--needs_you .card__status {
+.card.tone--needs_you .card__status {
   color: var(--title);
   font-weight: 600;
 }
 
-.tone--building .card__status {
-  color: var(--title);
-}
-
-.tone--ready .card__status {
-  color: var(--muted);
-}
-
-.card.tone--done .card__title {
+.card.tone--needs_you .card__mode {
+  overflow: hidden;
+  text-overflow: ellipsis;
   color: var(--muted);
 }
 

@@ -1,12 +1,26 @@
 import type { Graph, Node, NodeId } from "../../src/schema.js";
 
-export const NODE = { width: 208, height: 76 };
-const GAP = { x: 18, y: 56, tree: 72 };
-const LANE = 10;
+/** Every card is one size, so each tree is a grid: one row per level, one column per piece. */
+export const CARD = { width: 184, height: 92 };
+export const GAP = { x: 16, y: 56, tree: 56 };
+export const PITCH = CARD.height + GAP.y;
+const CORNER = { tree: 8, hook: 10 };
+const PORT = { first: 22, step: 12 };
+/** How far below its source and above its target a hooked dashed line runs: inside the gap, clear of the tree lines at its middle. */
+const RUN = 12;
 
 export type Point = { x: number; y: number };
-export type Link = { id: string; source: NodeId; target: NodeId; kind: "parent" | "depends" };
-export type Plan = { positions: Map<NodeId, Point>; paths: Map<string, Point[]> };
+
+/**
+ * parent: a head to the first piece of one of its columns.
+ * step: a piece to the sibling stacked under it, which waits on it ("do this, then this").
+ * depends: any other wait, drawn as a dashed curve that never moves a card.
+ */
+export type LinkKind = "parent" | "step" | "depends";
+export type Link = { id: string; kind: LinkKind; source: NodeId; target: NodeId; d: string };
+
+/** `positions` holds each card's top-left corner. Parent and step links form the tree; depends links do not. */
+export type Plan = { positions: Map<NodeId, Point>; links: Link[] };
 
 export function rootOf(graph: Graph, id: NodeId): NodeId {
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
@@ -19,115 +33,178 @@ export function roots(graph: Graph): Node[] {
   return graph.nodes.filter((n) => n.parent === null);
 }
 
-function placedBelow(n: Node): NodeId[] {
-  const parent = n.parent === null ? [] : [n.parent];
-  return n.kind === "thread" ? [...parent, ...n.depends_on] : parent;
-}
-
-type Item = { id: string; width: number; above: Set<string>; below: Set<string> };
-
-export function layout(graph: Graph): Plan {
+/**
+ * The sibling thread each piece stacks under, if it waits on one. With several, the one latest in
+ * their column, so the column reads top to bottom in the order the work happens. Roots never stack.
+ */
+function stackedUnder(graph: Graph): Map<NodeId, NodeId> {
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
-  const depth = new Map<NodeId, number>();
-  const depthOf = (id: NodeId): number => {
-    const known = depth.get(id);
+  const earlier = (n: Node) =>
+    n.parent === null ? [] : n.depends_on.filter((d) => byId.get(d)!.parent === n.parent && byId.get(d)!.kind === "thread");
+  const rank = new Map<NodeId, number>();
+  const rankOf = (id: NodeId): number => {
+    const known = rank.get(id);
     if (known !== undefined) return known;
-    const n = byId.get(id)!;
-    const d = Math.max(0, ...placedBelow(n).map((a) => depthOf(a) + 1));
-    depth.set(id, d);
-    return d;
+    const r = Math.max(-1, ...earlier(byId.get(id)!).map(rankOf)) + 1;
+    rank.set(id, r);
+    return r;
   };
-  const all = links(graph);
-  const row = new Map<string, number>(graph.nodes.map((n) => [n.id, depthOf(n.id)]));
-  const lanes = new Map<string, string[]>();
-  const centre = new Map<string, number>();
-  let left = 0;
+  const under = new Map<NodeId, NodeId>();
+  for (const n of graph.nodes) {
+    const options = earlier(n);
+    if (options.length > 0) under.set(n.id, options.reduce((best, d) => (rankOf(d) > rankOf(best) ? d : best)));
+  }
+  return under;
+}
 
-  for (const root of roots(graph)) {
-    const tree = new Set(graph.nodes.filter((n) => rootOf(graph, n.id) === root.id).map((n) => n.id));
-    const items = new Map<string, Item>();
-    const add = (id: string, width: number) => items.set(id, { id, width, above: new Set(), below: new Set() });
-    for (const id of tree) add(id, NODE.width);
-    for (const l of all.filter((l) => tree.has(l.source) && tree.has(l.target))) {
-      const chain: string[] = [];
-      for (let d = row.get(l.source)! + 1; d < row.get(l.target)!; d++) {
-        const id = `${l.source}>${l.kind}@${d}`;
-        if (!items.has(id)) add(id, LANE);
-        row.set(id, d);
-        chain.push(id);
-      }
-      lanes.set(l.id, chain);
-      [l.source, ...chain, l.target].reduce((upper, lower) => {
-        items.get(upper)!.below.add(lower);
-        items.get(lower)!.above.add(upper);
-        return lower;
-      });
+/** A subtree laid out around its root: each card's centre and depth, and the subtree's left and right edge per depth. */
+type Shape = { at: Map<NodeId, { x: number; depth: number }>; left: number[]; right: number[] };
+
+/** Reingold–Tilford: pack child subtrees left to right as close as their contours allow, then centre the parent over them. */
+function tidy(id: NodeId, below: Map<NodeId | null, NodeId[]>): Shape {
+  const half = CARD.width / 2;
+  const kids = (below.get(id) ?? []).map((k) => tidy(k, below));
+  if (kids.length === 0) return { at: new Map([[id, { x: 0, depth: 0 }]]), left: [-half], right: [half] };
+  const offsets: number[] = [];
+  const left: number[] = [];
+  const right: number[] = [];
+  for (const k of kids) {
+    let dx = 0;
+    if (offsets.length > 0) {
+      dx = -Infinity;
+      for (let d = 0; d < Math.min(right.length, k.left.length); d++) dx = Math.max(dx, right[d]! - k.left[d]! + GAP.x);
     }
-
-    const rows: Item[][] = [];
-    for (const it of items.values()) (rows[row.get(it.id)!] ??= []).push(it);
-    const filled = rows.filter(Boolean);
-    const offset = new Map<string, number>();
-    const place = (r: Item[]): number => {
-      const span = r.reduce((sum, it) => sum + it.width, 0) + GAP.x * (r.length - 1);
-      let x = -span / 2;
-      for (const it of r) {
-        offset.set(it.id, x + it.width / 2);
-        x += it.width + GAP.x;
-      }
-      return span;
-    };
-    const sweep = (order: Item[][], sides: ("above" | "below")[]) => {
-      for (const r of order) {
-        const near = (it: Item) => sides.flatMap((side) => [...it[side]].flatMap((n) => offset.get(n) ?? []));
-        const key = new Map(r.map((it) => [it.id, mean(near(it)) ?? offset.get(it.id)!]));
-        r.sort((a, b) => key.get(a.id)! - key.get(b.id)!);
-        place(r);
-      }
-    };
-    filled.forEach(place);
-    sweep(filled, ["above"]);
-    sweep([...filled].reverse(), ["below"]);
-    sweep(filled, ["above", "below"]);
-
-    const width = Math.max(...filled.map(place));
-    for (const [id, x] of offset) centre.set(id, left + width / 2 + x);
-    left += width + GAP.tree;
+    offsets.push(dx);
+    k.left.forEach((l, d) => {
+      if (d >= left.length) left[d] = l + dx;
+      right[d] = k.right[d]! + dx;
+    });
   }
-
-  const pitch = NODE.height + GAP.y;
-  const positions = new Map(graph.nodes.map((n) => [n.id, { x: centre.get(n.id)! - NODE.width / 2, y: row.get(n.id)! * pitch }]));
-  const paths = new Map(
-    all.map((l) => {
-      const through = (lanes.get(l.id) ?? []).flatMap((id) => [
-        { x: centre.get(id)!, y: row.get(id)! * pitch },
-        { x: centre.get(id)!, y: row.get(id)! * pitch + NODE.height },
-      ]);
-      const start = { x: centre.get(l.source)!, y: row.get(l.source)! * pitch + NODE.height };
-      const end = { x: centre.get(l.target)!, y: row.get(l.target)! * pitch };
-      return [l.id, [start, ...through, end]];
-    }),
-  );
-  return { positions, paths };
+  const centre = (offsets[0]! + offsets[offsets.length - 1]!) / 2;
+  const at = new Map([[id, { x: 0, depth: 0 }]]);
+  kids.forEach((k, i) => {
+    for (const [kid, p] of k.at) at.set(kid, { x: p.x + offsets[i]! - centre, depth: p.depth + 1 });
+  });
+  return { at, left: [-half, ...left.map((l) => l - centre)], right: [half, ...right.map((r) => r - centre)] };
 }
 
-export function curve(points: Point[]): string {
+/**
+ * Lays the plan out as a forest: one tidy tree per root, side by side in graph order. A card's place comes from
+ * its parent and the sibling it stacks under, never from any other dependency.
+ */
+export function layout(graph: Graph): Plan {
+  const under = stackedUnder(graph);
+  const below = new Map<NodeId | null, NodeId[]>();
+  for (const n of graph.nodes) {
+    const up = under.get(n.id) ?? n.parent;
+    below.set(up, [...(below.get(up) ?? []), n.id]);
+  }
+
+  const positions = new Map<NodeId, Point>();
+  let edge = 0;
+  for (const root of below.get(null) ?? []) {
+    const shape = tidy(root, below);
+    const from = Math.min(...shape.left);
+    for (const [id, p] of shape.at) positions.set(id, { x: edge - from + p.x - CARD.width / 2, y: p.depth * PITCH });
+    edge += Math.max(...shape.right) - from + GAP.tree;
+  }
+
+  const centre = (id: NodeId) => positions.get(id)!.x + CARD.width / 2;
+  const top = (id: NodeId) => positions.get(id)!.y;
+  const links: Link[] = [];
+  const waits: { source: NodeId; target: NodeId }[] = [];
+  for (const n of graph.nodes) {
+    const prior = under.get(n.id);
+    const up = prior ?? n.parent;
+    if (up !== null) {
+      const from = { x: centre(up), y: top(up) + CARD.height };
+      const kind = prior ? "step" : "parent";
+      links.push({ id: `${kind}:${up}:${n.id}`, kind, source: up, target: n.id, d: elbow(from, { x: centre(n.id), y: top(n.id) }) });
+    }
+    const column = new Set<NodeId>();
+    for (let p = prior; p !== undefined; p = under.get(p)) column.add(p);
+    for (const d of n.depends_on) if (!column.has(d)) waits.push({ source: d, target: n.id });
+  }
+
+  const outPort = ports(waits, (w) => w.source, (w) => w.target, centre);
+  const inPort = ports(waits, (w) => w.target, (w) => w.source, centre);
+  const lanes = new Map<NodeId, number>();
+  for (const w of waits) {
+    const from = { x: outPort.get(w)!, y: top(w.source) + CARD.height };
+    const to = { x: inPort.get(w)!, y: top(w.target) };
+    let d: string;
+    if (to.y - from.y === GAP.y) d = swoop(from, to);
+    else {
+      const side = centre(w.source) < centre(w.target) ? -1 : 1;
+      const key = `${w.target}${side}`;
+      const used = lanes.get(key as NodeId) ?? 0;
+      lanes.set(key as NodeId, used + 1);
+      const lane = centre(w.target) + side * (CARD.width / 2 + GAP.x / 2 - 3 + 6 * (used % 2 === 0 ? used / 2 : -(used + 1) / 2));
+      d = hook(from, to, lane);
+    }
+    links.push({ id: `depends:${w.source}:${w.target}`, kind: "depends", ...w, d });
+  }
+  return { positions, links };
+}
+
+/**
+ * Where each dashed link meets a card: off its centre, which tree lines use, on the side facing the other end,
+ * fanned out so two links never share a point.
+ */
+function ports<W>(waits: W[], at: (w: W) => NodeId, other: (w: W) => NodeId, centre: (id: NodeId) => number): Map<W, number> {
+  const x = new Map<W, number>();
+  const byCard = new Map<NodeId, W[]>();
+  for (const w of waits) byCard.set(at(w), [...(byCard.get(at(w)) ?? []), w]);
+  for (const [id, ws] of byCard) {
+    const c = centre(id);
+    const sorted = [...ws].sort((a, b) => centre(other(a)) - centre(other(b)));
+    const leftward = sorted.filter((w) => centre(other(w)) < c);
+    const rightward = sorted.filter((w) => centre(other(w)) >= c);
+    leftward.forEach((w, i) => x.set(w, c - PORT.first - PORT.step * (leftward.length - 1 - i)));
+    rightward.forEach((w, i) => x.set(w, c + PORT.first + PORT.step * i));
+  }
+  return x;
+}
+
+/** Straight down, or down to the gap between rows, across with rounded corners, and down again. */
+function elbow(from: Point, to: Point): string {
+  if (Math.abs(to.x - from.x) < 0.5) return `M ${from.x} ${from.y} L ${to.x} ${to.y}`;
+  const mid = (from.y + to.y) / 2;
+  return rounded([from, { x: from.x, y: mid }, { x: to.x, y: mid }, to], CORNER.tree);
+}
+
+/** A smooth curve from the bottom of one card down to the top of a card in the next row. */
+function swoop(from: Point, to: Point): string {
+  const bend = (to.y - from.y) / 2;
+  return `M ${from.x} ${from.y} C ${from.x} ${from.y + bend} ${to.x} ${to.y - bend} ${to.x} ${to.y}`;
+}
+
+/**
+ * A dashed line to a card that is not in the next row down: under its source, across to a lane in the gap beside
+ * the target, up or down that lane, and over into the target's top. It never runs along a row of cards.
+ */
+function hook(from: Point, to: Point, lane: number): string {
+  const below = from.y + RUN;
+  const above = to.y - RUN;
+  return rounded([from, { x: from.x, y: below }, { x: lane, y: below }, { x: lane, y: above }, { x: to.x, y: above }, to], CORNER.hook);
+}
+
+/** An orthogonal polyline with its corners rounded. */
+function rounded(points: Point[], radius: number): string {
+  const last = points.length - 1;
   let d = `M ${points[0]!.x} ${points[0]!.y}`;
-  for (let i = 1; i < points.length; i++) {
-    const [p, q] = [points[i - 1]!, points[i]!];
-    const bend = (q.y - p.y) / 2;
-    d += p.x === q.x ? ` L ${q.x} ${q.y}` : ` C ${p.x} ${p.y + bend} ${q.x} ${q.y - bend} ${q.x} ${q.y}`;
+  for (let i = 1; i < last; i++) {
+    const [a, b, c] = [points[i - 1]!, points[i]!, points[i + 1]!];
+    const ab = Math.hypot(b.x - a.x, b.y - a.y);
+    const bc = Math.hypot(c.x - b.x, c.y - b.y);
+    const r = Math.min(radius, i === 1 ? ab : ab / 2, i === last - 1 ? bc : bc / 2);
+    if (r < 0.5) {
+      d += ` L ${b.x} ${b.y}`;
+      continue;
+    }
+    const p = { x: b.x + ((a.x - b.x) * r) / ab, y: b.y + ((a.y - b.y) * r) / ab };
+    const q = { x: b.x + ((c.x - b.x) * r) / bc, y: b.y + ((c.y - b.y) * r) / bc };
+    d += ` L ${p.x} ${p.y} Q ${b.x} ${b.y} ${q.x} ${q.y}`;
   }
-  return d;
-}
-
-export function links(graph: Graph): Link[] {
-  return graph.nodes.flatMap((n) => [
-    ...(n.parent === null ? [] : [{ id: `parent:${n.id}`, source: n.parent, target: n.id, kind: "parent" as const }]),
-    ...n.depends_on.map((d) => ({ id: `depends:${d}:${n.id}`, source: d, target: n.id, kind: "depends" as const })),
-  ]);
-}
-
-function mean(xs: number[]): number | null {
-  return xs.length === 0 ? null : xs.reduce((a, b) => a + b, 0) / xs.length;
+  return `${d} L ${points[last]!.x} ${points[last]!.y}`;
 }

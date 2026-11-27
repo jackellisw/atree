@@ -143,6 +143,41 @@ describe("activity finds the node the way mark does", () => {
   });
 });
 
+describe("activity records where the session keeps its conversation", () => {
+  test("stores the payload's transcript_path with every kind of activity", async () => {
+    const root = await repoWithThreads("a");
+    const cwd = worktreeDir(root, "a");
+    const transcript_path = "/home/user/.claude/projects/-repo/55555555-5555-4555-8555-555555555555.jsonl";
+    const events = [
+      payload("UserPromptSubmit", S1, cwd, { transcript_path }),
+      payload("PreToolUse", S1, cwd, { transcript_path, tool_name: "Bash", tool_input: { command: "ls" } }),
+      payload("PermissionRequest", S1, cwd, { transcript_path, tool_name: "Bash", tool_input: { command: "ls" } }),
+      payload("Stop", S1, cwd, { transcript_path, last_assistant_message: "Done." }),
+    ];
+    for (const input of events) {
+      await ok(root, ["activity"], input);
+      expect(readActivity(root, "a")?.transcript).toBe(transcript_path);
+    }
+  });
+
+  test("a captured hook payload records its transcript_path", async () => {
+    const root = await repoWithThreads("a");
+    const raw = JSON.parse(readFileSync(new URL("./fixtures/hooks/tmux.PreToolUse.2026-11-27T16-08-25-180Z.json", import.meta.url), "utf8"));
+    await ok(root, ["activity"], JSON.stringify({ ...raw, cwd: worktreeDir(root, "a") }));
+    expect(readActivity(root, "a")).toMatchObject({ kind: "tool", transcript: raw.transcript_path });
+  });
+
+  test("leaves it out when the payload has none, or one that is not an absolute .jsonl path", async () => {
+    const root = await repoWithThreads("a");
+    const cwd = worktreeDir(root, "a");
+    for (const transcript_path of [undefined, "", "relative/t.jsonl", "/etc/passwd", 42]) {
+      await ok(root, ["activity"], payload("UserPromptSubmit", S1, cwd, transcript_path === undefined ? {} : { transcript_path }));
+      expect(readActivity(root, "a"), String(transcript_path)).toMatchObject({ kind: "working" });
+      expect(readActivity(root, "a")).not.toHaveProperty("transcript");
+    }
+  });
+});
+
 describe("activity text", () => {
   // Each row: tool_name, tool_input, expected text. WT/ in a value stands for the worktree folder.
   const TOOLS: [string, Record<string, string>, string][] = [

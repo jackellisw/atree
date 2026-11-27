@@ -121,7 +121,7 @@ export function activityPath(root: string, id: string): string {
   return join(root, ".atree", "activity", `${id}.json`);
 }
 
-export function readActivity(root: string, id: string): { session_id: string; at: string; kind: string; text: string } | null {
+export function readActivity(root: string, id: string): { session_id: string; at: string; kind: string; text: string; transcript?: string } | null {
   return existsSync(activityPath(root, id)) ? JSON.parse(readFileSync(activityPath(root, id), "utf8")) : null;
 }
 

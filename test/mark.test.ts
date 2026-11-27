@@ -196,6 +196,8 @@ describe("every captured hook payload maps to the right status and activity", ()
     const status = STATUS[raw.hook_event_name];
     expect(node(root, "piece")).toMatchObject(status ? { status, session_id: raw.session_id } : { status: "queued", session_id: null });
     const activity = ACTIVITY[scenarioEvent(file)];
-    expect(readActivity(root, "piece")).toEqual(activity ? { ...activity, session_id: raw.session_id, at: expect.any(String) } : null);
+    expect(raw.transcript_path).toMatch(/^\/.+\.jsonl$/);
+    const recorded = { ...activity, session_id: raw.session_id, at: expect.any(String), transcript: raw.transcript_path };
+    expect(readActivity(root, "piece")).toEqual(activity ? recorded : null);
   });
 });

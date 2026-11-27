@@ -38,12 +38,19 @@ export const Node = z.discriminatedUnion("kind", [HeadNode, ThreadNode]);
 export type Node = z.infer<typeof Node>;
 export type Thread = z.infer<typeof ThreadNode>;
 
-/** What a thread's session is doing right now: the latest hook event only, kept beside the graph in .atree/activity/. */
+/** Where Claude Code keeps a session's conversation, as a hook payload's transcript_path gives it. */
+export const TranscriptPath = z.string().regex(/^\/.+\.jsonl$/, "an absolute path to a .jsonl file");
+
+/**
+ * What a thread's session is doing right now: the latest hook event only, kept beside the graph in .atree/activity/.
+ * `transcript` is absent when the hook sent no transcript_path.
+ */
 export const Activity = z.object({
   session_id: SessionId,
   at: z.iso.datetime(),
   kind: z.enum(["tool", "permission", "said", "working"]),
   text: z.string(),
+  transcript: TranscriptPath.optional(),
 });
 export type Activity = z.infer<typeof Activity>;
 

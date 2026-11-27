@@ -25388,11 +25388,13 @@ var ThreadNode = external_exports.object({
   status: Status
 });
 var Node = external_exports.discriminatedUnion("kind", [HeadNode, ThreadNode]);
+var TranscriptPath = external_exports.string().regex(/^\/.+\.jsonl$/, "an absolute path to a .jsonl file");
 var Activity = external_exports.object({
   session_id: SessionId,
   at: external_exports.iso.datetime(),
   kind: external_exports.enum(["tool", "permission", "said", "working"]),
-  text: external_exports.string()
+  text: external_exports.string(),
+  transcript: TranscriptPath.optional()
 });
 var ActivityMessage = external_exports.union([Activity.extend({ id: NodeId }), external_exports.object({ id: NodeId, gone: external_exports.literal(true) })]);
 var GotoOutcome = external_exports.discriminatedUnion("result", [
@@ -25619,11 +25621,12 @@ function applyMark(graph, root, payload, status, now2) {
   return replaceNode(graph, { ...target, status, session_id: payload.session_id, updated_at: now2 });
 }
 var ToolCall = { tool_name: external_exports.string(), tool_input: external_exports.record(external_exports.string(), external_exports.unknown()) };
+var ActivityBase = HookPayload.extend({ transcript_path: TranscriptPath.optional().catch(void 0) });
 var ActivityPayload = external_exports.discriminatedUnion("hook_event_name", [
-  HookPayload.extend({ hook_event_name: external_exports.literal("PreToolUse"), ...ToolCall }),
-  HookPayload.extend({ hook_event_name: external_exports.literal("PermissionRequest"), ...ToolCall }),
-  HookPayload.extend({ hook_event_name: external_exports.literal("Stop"), last_assistant_message: external_exports.string().optional() }),
-  HookPayload.extend({ hook_event_name: external_exports.literal("UserPromptSubmit") })
+  ActivityBase.extend({ hook_event_name: external_exports.literal("PreToolUse"), ...ToolCall }),
+  ActivityBase.extend({ hook_event_name: external_exports.literal("PermissionRequest"), ...ToolCall }),
+  ActivityBase.extend({ hook_event_name: external_exports.literal("Stop"), last_assistant_message: external_exports.string().optional() }),
+  ActivityBase.extend({ hook_event_name: external_exports.literal("UserPromptSubmit") })
 ]);
 var MAX_TEXT = 140;
 function oneLine(text) {
@@ -25670,7 +25673,7 @@ function toolText(name, input2, worktree) {
 }
 function activityFor(payload, root, thread, at) {
   const worktree = join(root, ".claude", "worktrees", thread.id);
-  const base = { session_id: payload.session_id, at };
+  const base = { session_id: payload.session_id, at, ...payload.transcript_path !== void 0 && { transcript: payload.transcript_path } };
   switch (payload.hook_event_name) {
     case "PreToolUse":
       return { ...base, kind: "tool", text: oneLine(toolText(payload.tool_name, payload.tool_input, worktree)) };

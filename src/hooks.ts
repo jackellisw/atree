@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
-import { type Activity, type Graph, type MarkStatus, NodeId, SessionId, type Thread, replaceNode } from "./schema.js";
+import { type Activity, type Graph, type MarkStatus, NodeId, SessionId, type Thread, TranscriptPath, replaceNode } from "./schema.js";
 
 export const HookPayload = z.object({
   session_id: SessionId,
@@ -35,11 +35,14 @@ export function applyMark(graph: Graph, root: string, payload: HookPayload, stat
 
 const ToolCall = { tool_name: z.string(), tool_input: z.record(z.string(), z.unknown()) };
 
+/** A transcript_path that is not an absolute .jsonl path is dropped, not an error: the activity itself still counts. */
+const ActivityBase = HookPayload.extend({ transcript_path: TranscriptPath.optional().catch(undefined) });
+
 export const ActivityPayload = z.discriminatedUnion("hook_event_name", [
-  HookPayload.extend({ hook_event_name: z.literal("PreToolUse"), ...ToolCall }),
-  HookPayload.extend({ hook_event_name: z.literal("PermissionRequest"), ...ToolCall }),
-  HookPayload.extend({ hook_event_name: z.literal("Stop"), last_assistant_message: z.string().optional() }),
-  HookPayload.extend({ hook_event_name: z.literal("UserPromptSubmit") }),
+  ActivityBase.extend({ hook_event_name: z.literal("PreToolUse"), ...ToolCall }),
+  ActivityBase.extend({ hook_event_name: z.literal("PermissionRequest"), ...ToolCall }),
+  ActivityBase.extend({ hook_event_name: z.literal("Stop"), last_assistant_message: z.string().optional() }),
+  ActivityBase.extend({ hook_event_name: z.literal("UserPromptSubmit") }),
 ]);
 export type ActivityPayload = z.infer<typeof ActivityPayload>;
 
@@ -98,7 +101,7 @@ function toolText(name: string, input: Record<string, unknown>, worktree: string
 /** The activity a hook event shows on the thread. Paths are shown relative to the thread's worktree. */
 export function activityFor(payload: ActivityPayload, root: string, thread: Thread, at: string): Activity {
   const worktree = join(root, ".claude", "worktrees", thread.id);
-  const base = { session_id: payload.session_id, at };
+  const base = { session_id: payload.session_id, at, ...(payload.transcript_path !== undefined && { transcript: payload.transcript_path }) };
   switch (payload.hook_event_name) {
     case "PreToolUse":
       return { ...base, kind: "tool", text: oneLine(toolText(payload.tool_name, payload.tool_input, worktree)) };

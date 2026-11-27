@@ -46,8 +46,10 @@ function matchField(text: string, query: readonly string[]): FieldMatch | null {
 }
 
 /**
- * Every piece the query matches, the most recently changed first, then the better match, then by id. The query's
- * letters must appear in order, in any case, in the title or the id; spaces in it are ignored. No query lists every piece.
+ * Every piece the query matches. No query lists every piece, the most recently changed first. With a query the better
+ * match comes first, then the more recent: someone typing is looking for a name, and a recent piece that only happens
+ * to contain the letters should not bury it. The query's letters must appear in order, in any case, in the title or the
+ * id; spaces in it are ignored.
  */
 export function find<T extends Candidate>(items: readonly T[], query: string): Match<T>[] {
   const letters = Array.from(query.replace(/\s+/g, "")).map((c) => c.toLowerCase());
@@ -62,6 +64,6 @@ export function find<T extends Candidate>(items: readonly T[], query: string): M
     if (title === null && id === null) continue;
     scored.push({ item, title: title?.at ?? [], id: id?.at ?? [], score: Math.max(title?.score ?? 0, id?.score ?? 0) });
   }
-  scored.sort((a, b) => b.item.at - a.item.at || b.score - a.score || a.item.id.localeCompare(b.item.id));
+  scored.sort((a, b) => b.score - a.score || b.item.at - a.item.at || a.item.id.localeCompare(b.item.id));
   return scored.map(({ item, title, id }) => ({ item, title, id }));
 }

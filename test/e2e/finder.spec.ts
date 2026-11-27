@@ -31,7 +31,8 @@ const TOOL = { tool_name: "Bash", tool_input: { command: "npm test", description
 
 /**
  * Added in the order webhooks, api, retry-policy, worker, then api reports activity, so the newest first is
- * api, worker, retry-policy, webhooks: not the order they were added, nor by id, nor by how well "retr" matches.
+ * api, worker, retry-policy, webhooks: not the order they were added, nor by id. With the query "retr" the better
+ * matches (Retry ...) come first, then the more recent.
  */
 async function plan(): Promise<string> {
   const root = tempRepo();
@@ -83,9 +84,9 @@ test("Ctrl-K lists every piece newest first, narrows as you type, and Enter cent
 
   await page.keyboard.press("Control+k");
   await page.keyboard.type("retr");
-  await expect(options).toHaveText([/^Delivery API and signed retries/, /^Retry worker/, /^Retry policy/]);
-  await expect(options.nth(0).locator("mark")).toHaveText(["retr"]);
-  await expect(options.nth(1).locator("mark")).toHaveText(["Retr"]);
+  await expect(options).toHaveText([/^Retry worker/, /^Retry policy/, /^Delivery API and signed retries/]);
+  await expect(options.nth(0).locator("mark")).toHaveText(["Retr"]);
+  await expect(options.nth(2).locator("mark")).toHaveText(["retr"]);
   await expect(options.nth(0)).toHaveAttribute("aria-selected", "true");
   await expect(input).toHaveAttribute("aria-activedescendant", (await options.nth(0).getAttribute("id"))!);
 
@@ -104,8 +105,8 @@ test("Ctrl-K lists every piece newest first, narrows as you type, and Enter cent
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Enter");
   await expect(finder).toHaveCount(0);
-  await expect(page.getByTestId("rf__node-worker")).toBeFocused();
-  await expectCentred(page, "worker");
+  await expect(page.getByTestId("rf__node-retry-policy")).toBeFocused();
+  await expectCentred(page, "retry-policy");
 });
 
 test("Enter on a piece under another root shows every root, then centres it", async ({ page }) => {

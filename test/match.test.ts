@@ -28,13 +28,14 @@ describe("find", () => {
     expect(ids("zebra")).toEqual([]);
   });
 
-  test("the most recent match comes first, even when an older one matches better", () => {
-    expect(ids("retr")).toEqual(["api", "worker", "retry-policy"]);
+  test("with a query the better match comes first, even when a worse one changed more recently", () => {
+    expect(ids("retr")).toEqual(["worker", "retry-policy", "api"]);
   });
 
-  test("among pieces changed at the same moment, the better match comes first", () => {
-    const scattered = piece("a", "Rate limits for the trial", 7);
-    const word = piece("b", "Retry policy", 7);
+  test("among equally good matches, the most recent comes first", () => {
+    expect(ids("retr", [piece("a", "Retry policy", 1), piece("b", "Retry worker", 9)])).toEqual(["b", "a"]);
+    const scattered = piece("a", "Rate limits for the trial", 9);
+    const word = piece("b", "Retry policy", 1);
     expect(ids("retr", [scattered, word])).toEqual(["b", "a"]);
   });
 

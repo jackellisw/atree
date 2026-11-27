@@ -59,9 +59,15 @@ function Marked({ text, at }: { text: string; at: readonly number[] }) {
   return runs.map((r, i) => (r.hit ? <mark key={i}>{r.text}</mark> : <Fragment key={i}>{r.text}</Fragment>));
 }
 
-type PanelProps = { items: readonly FinderItem[]; onClose: () => void; onPick: (id: NodeId) => void; onOpen: (id: NodeId) => void };
+type PanelProps = {
+  items: readonly FinderItem[];
+  onClose: () => void;
+  onPick: (id: NodeId) => void;
+  onOpen: (id: NodeId) => void;
+  onDetails: (id: NodeId) => void;
+};
 
-function Panel({ items, onClose, onPick, onOpen }: PanelProps) {
+function Panel({ items, onClose, onPick, onOpen, onDetails }: PanelProps) {
   const [query, setQuery] = useState("");
   const [activeId, setActiveId] = useState<NodeId | null>(null);
   const matches = useMemo(() => find(items, query), [items, query]);
@@ -86,6 +92,7 @@ function Panel({ items, onClose, onPick, onOpen }: PanelProps) {
       event.preventDefault();
       if (!active) return;
       if (mod && active.item.openable) onOpen(active.item.id);
+      else if (event.shiftKey && !mod) onDetails(active.item.id);
       else onPick(active.item.id);
     } else if (event.key === "Escape") {
       event.preventDefault();
@@ -168,6 +175,10 @@ function Panel({ items, onClose, onPick, onOpen }: PanelProps) {
           <span>
             <kbd>Enter</kbd> show on the map
           </span>
+          <span>
+            <kbd>Shift</kbd>
+            <kbd>Enter</kbd> details
+          </span>
           {active?.item.openable && (
             <span>
               <kbd>{MOD}</kbd>
@@ -186,10 +197,11 @@ type FinderProps = {
   shown: ReadonlySet<NodeId>;
   onShowAll: () => void;
   onOpen: (id: NodeId) => void;
+  onDetails: (id: NodeId) => void;
 };
 
 /** Ctrl-K or Cmd-K anywhere opens it; it closes on Esc, a click outside, or a second Ctrl-K, and gives focus back. */
-export function Finder({ items, shown, onShowAll, onOpen }: FinderProps) {
+export function Finder({ items, shown, onShowAll, onOpen, onDetails }: FinderProps) {
   const [open, setOpen] = useState(false);
   const isOpen = useRef(false);
   const back = useRef<HTMLElement | null>(null);
@@ -228,6 +240,10 @@ export function Finder({ items, shown, onShowAll, onOpen }: FinderProps) {
       onOpen={(id) => {
         close();
         onOpen(id);
+      }}
+      onDetails={(id) => {
+        close();
+        onDetails(id);
       }}
     />
   );

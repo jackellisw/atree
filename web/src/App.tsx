@@ -14,7 +14,7 @@ import {
   useReactFlow,
   useViewportStore,
 } from "@xyflow/react";
-import { type KeyboardEvent, type ReactNode, type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
 import {
   type Activity,
@@ -22,21 +22,24 @@ import {
   type Graph,
   GotoOutcome,
   type Node,
-  type NodeId,
+  NodeId,
   type Status,
   blockers,
   headStatus,
   isDone,
   parseGraph,
-  waiters, waitingInQueue } from "../../src/schema.js";
+  waiters,
+  waitingInQueue,
+  waitsOnMap,
+} from "../../src/schema.js";
+import { Details } from "./Details.js";
 import { Finder, type FinderItem } from "./Finder.js";
-import { Doing, Glyph, type Kind, type Tone, cls } from "./marks.js";
+import { Doing, Glyph, KIND_LABEL, type Kind, type Tone, cls } from "./marks.js";
 import { CARD, type Link, type Plan, layout, rootOf, roots } from "./layout.js";
 
 /** `doing`: what the session is doing right now, kept only on a thread that is building or needs you. */
-type Piece = { node: Node; kind: Kind; tone: Tone; label: string; unblocks: number; doing: Activity | null };
+export type Piece = { node: Node; kind: Kind; tone: Tone; label: string; unblocks: number; doing: Activity | null };
 
-const KIND_LABEL: Record<Kind, string> = { head: "Head", draft: "Draft", thread: "Thread" };
 const THREAD_LABEL: Record<Status, string> = { queued: "Starting", building: "Building", needs_you: "Needs you", done: "Done" };
 
 function toPiece(graph: Graph, node: Node, activity: Activity | undefined): Piece {
@@ -192,17 +195,26 @@ function useLineCount(ref: RefObject<HTMLElement | null>): number {
   return lines;
 }
 
-type CardData = { piece: Piece; progress: number; onRoute: boolean; pointed: boolean; changes: number };
+type CardData = {
+  piece: Piece;
+  progress: number;
+  onRoute: boolean;
+  pointed: boolean;
+  changes: number;
+  /** Its details are open in the panel. */
+  detailed: boolean;
+  showDetails: (id: NodeId) => void;
+};
 type CardNode = FlowNode<CardData, "card">;
 
 function CardView({ data }: NodeProps<CardNode>) {
-  const { piece, progress, onRoute, pointed, changes } = data;
+  const { piece, progress, onRoute, pointed, changes, detailed, showDetails } = data;
   const { node, kind, tone, label } = piece;
   const title = useRef<HTMLDivElement>(null);
   const titleLines = useLineCount(title);
   return (
     <div
-      className={cls("card", `card--${kind}`, `tone--${tone}`, onRoute && "on-route", pointed && "is-pointed")}
+      className={cls("card", `card--${kind}`, `tone--${tone}`, onRoute && "on-route", pointed && "is-pointed", detailed && "is-detailed")}
       data-testid={`node-${node.id}`}
       title={canOpen(piece) ? `Open this session (${node.id})` : node.id}
       style={CARD}
@@ -214,6 +226,22 @@ function CardView({ data }: NodeProps<CardNode>) {
         <span className="card__kind">{KIND_LABEL[kind]}</span>
         {node.kind === "thread" && <span className="card__mode">{node.mode === "discuss" ? "Discuss" : "Build"}</span>}
         {piece.unblocks > 0 && <span className="card__unblocks">unblocks {piece.unblocks}</span>}
+        <button
+          type="button"
+          className="card__details nodrag nopan"
+          aria-label={`Details of ${node.title}`}
+          title="Details (i)"
+          onClick={(event) => {
+            // The card itself opens the session; this button only shows the panel.
+            event.stopPropagation();
+            showDetails(node.id);
+          }}
+        >
+          <svg viewBox="0 0 16 16" aria-hidden="true">
+            <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="1.5" />
+            <path d="M9.5 2.75v10.5M11.4 5.6h1M11.4 7.6h1" />
+          </svg>
+        </button>
       </div>
       <div className="card__title" ref={title}>
         {node.title}
@@ -299,8 +327,16 @@ function useFitTop(boxes: { x: number; y: number }[]): () => void {
 
 type View = { graph: Graph; pieces: Piece[]; plan: Plan; visible: Set<NodeId>; focus: Focus; pointed: NodeId | null };
 
-function Canvas(props: View & { changes: Map<NodeId, number>; onPoint: (id: NodeId | null) => void; onOpen: (piece: Piece) => void }) {
-  const { graph, pieces, plan, visible, focus, pointed, changes, onPoint, onOpen } = props;
+type CanvasProps = View & {
+  changes: Map<NodeId, number>;
+  detailed: NodeId | null;
+  onPoint: (id: NodeId | null) => void;
+  onOpen: (piece: Piece) => void;
+  showDetails: (id: NodeId) => void;
+};
+
+function Canvas(props: CanvasProps) {
+  const { graph, pieces, plan, visible, focus, pointed, changes, detailed, onPoint, onOpen, showDetails } = props;
   const nodes = useMemo<CardNode[]>(
     () =>
       pieces
@@ -323,10 +359,12 @@ function Canvas(props: View & { changes: Map<NodeId, number>; onPoint: (id: Node
               onRoute: focus.cards.has(id),
               pointed: id === pointed,
               changes: changes.get(id) ?? 0,
+              detailed: id === detailed,
+              showDetails,
             },
           };
         }),
-    [graph, pieces, plan, visible, focus, pointed, changes],
+    [graph, pieces, plan, visible, focus, pointed, changes, detailed, showDetails],
   );
   const edges = useMemo<LinkEdge[]>(() => {
     const shown = plan.links.filter((l) => visible.has(l.source) && visible.has(l.target));
@@ -502,8 +540,15 @@ function onCardFocus(target: EventTarget, point: (id: NodeId | null) => void): v
   if (id) point(id as NodeId);
 }
 
-/** Enter or Space on a focused card opens its session, as a click does. */
-function onCardKey(event: KeyboardEvent, open: (id: NodeId) => void): void {
+/** Enter or Space on a focused card opens its session, as a click does; i shows its details. */
+function onCardKey(event: KeyboardEvent, open: (id: NodeId) => void, details: (id: NodeId) => void): void {
+  const modified = event.ctrlKey || event.metaKey || event.altKey;
+  if (event.key === "i" && !modified && event.target instanceof Element && event.target.matches(".react-flow__node")) {
+    const id = NodeId.safeParse(event.target.getAttribute("data-id"));
+    if (!id.success) return;
+    event.preventDefault();
+    return details(id.data);
+  }
   if (event.key !== "Enter" && event.key !== " ") return;
   const card = event.target instanceof Element && event.target.matches(".react-flow__node.is-openable") ? event.target : null;
   const id = card?.getAttribute("data-id");
@@ -553,6 +598,29 @@ export function App() {
       }),
     [pieces, activity],
   );
+  const [detailed, setDetailed] = useState<NodeId | null>(null);
+  const detailsBack = useRef<HTMLElement | null>(null);
+  const showDetails = useCallback((id: NodeId) => {
+    const from = document.activeElement;
+    if (from instanceof HTMLElement && !from.closest(".details")) detailsBack.current = from;
+    setDetailed(id);
+  }, []);
+  /** Focus goes back to the card of the piece on show, or to where it was when the panel opened. */
+  const closeDetails = () => {
+    const card = detailed === null ? null : document.querySelector<HTMLElement>(`.react-flow__node[data-id="${detailed}"]`);
+    (card ?? detailsBack.current)?.focus({ preventScroll: true });
+    setDetailed(null);
+  };
+  const detailedPiece = graph && detailed !== null ? pieces.find((p) => p.node.id === detailed) : undefined;
+  const links = useMemo(() => {
+    if (!graph || detailed === null) return { waitsOn: [], unblocks: [] };
+    const edges = waitsOnMap(graph);
+    const byId = new Map(pieces.map((p) => [p.node.id, p]));
+    const toPieces = (ids: NodeId[]) => ids.flatMap((id) => byId.get(id) ?? []);
+    const unblocked = [...edges].filter(([, targets]) => targets.includes(detailed)).map(([from]) => from);
+    return { waitsOn: toPieces(edges.get(detailed) ?? []), unblocks: toPieces(unblocked) };
+  }, [graph, pieces, detailed]);
+
   const focus = useMemo(() => {
     const from = pointed !== null ? [pointed] : pieces.filter((p) => p.tone === "needs_you").map((p) => p.node.id);
     return graph ? focusOn(graph, plan, from, pointed) : { cards: new Set<NodeId>(), links: new Set<string>() };
@@ -600,7 +668,7 @@ export function App() {
           className="map"
           onFocus={(e) => onCardFocus(e.target, setPointed)}
           onBlur={() => setPointed(null)}
-          onKeyDown={(e) => onCardKey(e, openById)}
+          onKeyDown={(e) => onCardKey(e, openById, showDetails)}
         >
           {graph && graph.nodes.length > 0 ? (
             <Canvas
@@ -612,8 +680,10 @@ export function App() {
               focus={focus}
               pointed={pointed}
               changes={changes}
+              detailed={detailed}
               onPoint={setPointed}
               onOpen={open}
+              showDetails={showDetails}
             />
           ) : graph ? (
             <Placeholder title="This plan has no pieces yet">
@@ -630,6 +700,19 @@ export function App() {
           ) : (
             <Placeholder title="Connecting to atree serve" />
           )}
+          {detailedPiece && (
+            <Details
+              key={detailedPiece.node.id}
+              piece={detailedPiece}
+              waitsOn={links.waitsOn}
+              unblocks={links.unblocks}
+              activity={activity.get(detailedPiece.node.id)}
+              canOpen={canOpen(detailedPiece)}
+              onShow={setDetailed}
+              onOpen={() => open(detailedPiece)}
+              onClose={closeDetails}
+            />
+          )}
         </main>
         <div className="toast-region" role="status" aria-live="polite">
           {toast && (
@@ -638,7 +721,7 @@ export function App() {
             </p>
           )}
         </div>
-        <Finder items={finderItems} shown={visible} onShowAll={() => setRoot(ALL)} onOpen={openById} />
+        <Finder items={finderItems} shown={visible} onShowAll={() => setRoot(ALL)} onOpen={openById} onDetails={showDetails} />
       </div>
     </ReactFlowProvider>
   );

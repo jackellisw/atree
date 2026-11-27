@@ -4,6 +4,8 @@ import type { Activity } from "../../src/schema.js";
 export type Kind = "head" | "draft" | "thread";
 export type Tone = "waiting" | "blocked" | "ready" | "building" | "needs_you" | "done";
 
+export const KIND_LABEL: Record<Kind, string> = { head: "Head", draft: "Draft", thread: "Thread" };
+
 export function Glyph({ tone, head = false }: { tone: Tone; head?: boolean }) {
   const shape = (() => {
     if (head && tone === "done") {

@@ -1,0 +1,451 @@
+/* A panel over the right edge of the map: the graph keeps its place underneath. */
+.details {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 8;
+  display: flex;
+  flex-direction: column;
+  width: min(420px, 100%);
+  border-left: 1px solid var(--outline);
+  background: var(--card);
+  overflow: hidden;
+  box-shadow: -14px 0 36px color-mix(in srgb, var(--black) 70%, transparent);
+  animation: details-in 0.14s ease-out;
+}
+
+.details:focus-visible {
+  outline: none;
+}
+
+@keyframes details-in {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+}
+
+.details h3 {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.details__head {
+  flex: none;
+  padding: 10px 12px 12px 16px;
+  border-bottom: 1px solid var(--rule);
+}
+
+/* A piece that needs you keeps its bordeaux here, as on its card. */
+.details.tone--needs_you .details__head {
+  border-bottom-color: var(--title);
+  background: var(--alarm);
+}
+
+.details__kind {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.details__kind > span:first-of-type {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.details__id {
+  min-width: 0;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.details__close {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.details__close:hover {
+  border-color: var(--outline);
+  background: var(--raised);
+  color: var(--title);
+}
+
+.details__close svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
+
+.details__head h2 {
+  margin: 4px 28px 6px 0;
+  color: var(--title);
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+
+.details__status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+}
+
+.details__label {
+  color: var(--title);
+  font-weight: 500;
+}
+
+.details__unblocks {
+  color: var(--muted);
+}
+
+.details__open {
+  margin-left: auto;
+  padding: 5px 12px;
+  border: 1px solid var(--muted);
+  border-radius: 6px;
+  background: var(--raised);
+  color: var(--title);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.details__open:hover {
+  border-color: var(--title);
+}
+
+.details.tone--needs_you .details__open {
+  border-color: var(--title);
+  background: var(--black);
+}
+
+.details__head .doing {
+  margin-top: 8px;
+  color: var(--ink);
+  font-size: 12.5px;
+  line-height: 17px;
+  animation: none;
+}
+
+.details__head .doing--permission {
+  color: var(--title);
+}
+
+/* What the plan says about the piece. It scrolls on its own, so a long brief never pushes the conversation away. */
+.details__about {
+  flex: none;
+  display: grid;
+  gap: 12px;
+  max-height: 38%;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--rule);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.details__about:empty {
+  display: none;
+}
+
+.note p {
+  margin-top: 4px;
+  color: var(--ink);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.note--summary p {
+  color: var(--title);
+}
+
+.note summary {
+  width: max-content;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.note summary::marker {
+  color: var(--muted);
+}
+
+.note summary:hover {
+  color: var(--title);
+}
+
+.details__links ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.link-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 4px 9px;
+  border: 1px solid var(--outline);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.link-chip:hover {
+  border-color: var(--muted);
+  background: var(--raised);
+}
+
+.link-chip__title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--title);
+  font-weight: 500;
+}
+
+.link-chip__status {
+  flex: none;
+}
+
+.link-chip.tone--needs_you {
+  border-color: var(--title);
+  background: var(--alarm);
+  color: var(--ink);
+}
+
+.details__conversation {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.details__conversation h3 {
+  display: flex;
+  gap: 8px;
+  padding: 12px 16px 6px;
+}
+
+.details__conversation h3 span {
+  margin-left: auto;
+  font-weight: 400;
+}
+
+.details__empty {
+  max-width: 44ch;
+  padding: 4px 16px 16px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+/* The conversation hangs on one thread, the way the map hangs pieces: a knot where each turn starts. */
+.messages {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 6px 16px 20px;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.messages:focus-visible {
+  outline-offset: -2px;
+}
+
+.message {
+  position: relative;
+  padding: 0 0 12px 22px;
+}
+
+.message::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 1px;
+  background: var(--rule);
+}
+
+.message:first-child::before {
+  top: 9px;
+}
+
+.message:last-child::before {
+  bottom: auto;
+  height: 9px;
+}
+
+.message:first-child:last-child::before {
+  display: none;
+}
+
+.message--tool {
+  padding-bottom: 5px;
+}
+
+.message--starts {
+  padding-top: 2px;
+}
+
+.message--starts:not(:first-child) {
+  padding-top: 8px;
+}
+
+.message--starts::after {
+  content: "";
+  position: absolute;
+  top: 7px;
+  left: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.message--starts:not(:first-child)::after {
+  top: 13px;
+}
+
+.message--user.message--starts::after {
+  border: 1.5px solid var(--title);
+  border-radius: 2px;
+  background: var(--card);
+}
+
+.message--tool:not(.message--starts)::after {
+  content: "";
+  position: absolute;
+  top: 7px;
+  left: 3px;
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--quiet);
+}
+
+.message__who {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 3px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.message--user .message__who {
+  color: var(--title);
+}
+
+.message__who time {
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.said {
+  color: var(--ink);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.said + .said,
+pre + .said,
+.said + pre {
+  margin-top: 8px;
+}
+
+.message--user .said {
+  color: var(--title);
+}
+
+.message pre {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 4px;
+  background: var(--black);
+  color: var(--ink);
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-x: auto;
+}
+
+.message__tool {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* A narrow window gets a drawer along the bottom instead. */
+@media (max-width: 759px) {
+  .details {
+    position: fixed;
+    top: auto;
+    left: 0;
+    width: auto;
+    height: 70vh;
+    height: 70dvh;
+    border-top: 1px solid var(--outline);
+    border-left: 0;
+    border-radius: 10px 10px 0 0;
+    box-shadow: 0 -14px 36px color-mix(in srgb, var(--black) 70%, transparent);
+    animation-name: drawer-in;
+  }
+
+  .details.tone--needs_you .details__head {
+    border-radius: 10px 10px 0 0;
+  }
+}
+
+@keyframes drawer-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .details {
+    animation: none;
+  }
+}

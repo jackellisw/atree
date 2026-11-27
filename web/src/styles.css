@@ -594,6 +594,56 @@ h1 {
   font-weight: 400;
 }
 
+/* Details: a quiet square that shows on hover or focus, so it never competes with the card's status. */
+.card__details {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin: -3px -5px -3px auto;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.card__unblocks ~ .card__details {
+  margin-left: 2px;
+}
+
+.card__details svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
+.react-flow__node:hover .card__details,
+.react-flow__node:focus-visible .card__details,
+.card__details:focus-visible,
+.card.is-detailed .card__details {
+  opacity: 1;
+}
+
+.card__details:hover,
+.card.is-detailed .card__details {
+  border-color: var(--outline);
+  background: var(--raised);
+  color: var(--title);
+}
+
+@media (hover: none) {
+  .card__details {
+    opacity: 1;
+  }
+}
+
 .card__title {
   color: var(--title);
   font-size: 13px;
@@ -735,6 +785,13 @@ h1 {
   overflow: hidden;
   text-overflow: ellipsis;
   color: var(--muted);
+}
+
+/* The piece the details panel shows. */
+.card.is-detailed {
+  box-shadow:
+    0 0 0 1px var(--title),
+    0 0 0 4px color-mix(in srgb, var(--dusty-taupe) 30%, transparent);
 }
 
 /* What the session is doing now, in quiet text. A new text starts bright and settles, so a change is seen without a flash. */

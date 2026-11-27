@@ -1,5 +1,5 @@
 // npm run demo: a throwaway repo with a sample plan, served and opened in the browser, with pretend
-// sessions moving through it. Every write goes through the real CLI, as hooks would. No claude runs.
+// sessions moving through it and reporting what they do. Every write goes through the real CLI, as hooks would. No claude runs.
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
@@ -38,17 +38,49 @@ function atree(root: string, args: string[], input = ""): string {
 
 const sessions = new Map<string, string>();
 
-/** Sends the hook event Claude Code would, from the session working in the piece's worktree. */
-function hook(root: string, id: string, event: string, status: "building" | "needs_you", notification?: string): void {
+/**
+ * Sends the hook event Claude Code would, from the session working in the piece's worktree: to mark when
+ * the event sets a status, and always to activity, which ignores the events hooks.json does not wire to it.
+ */
+function hook(root: string, id: string, event: string, fields: { status?: "building" | "needs_you"; [k: string]: unknown } = {}): void {
   if (!sessions.has(id)) sessions.set(id, randomUUID());
-  const payload = {
-    session_id: sessions.get(id),
-    cwd: join(root, ".claude", "worktrees", id),
-    hook_event_name: event,
-    ...(notification ? { notification_type: notification } : {}),
-  };
-  atree(root, ["mark", status], JSON.stringify(payload));
+  const { status, ...extra } = fields;
+  const payload = JSON.stringify({ session_id: sessions.get(id), cwd: worktree(root, id), hook_event_name: event, ...extra });
+  if (status) atree(root, ["mark", status], payload);
+  atree(root, ["activity"], payload);
 }
+
+const worktree = (root: string, id: string) => join(root, ".claude", "worktrees", id);
+
+/** A pretend tool call, the way a building session's PreToolUse payload carries it. */
+function toolCall(root: string, id: string): { tool_name: string; tool_input: Record<string, string> } {
+  const file = (name: string) => join(worktree(root, id), "src", id, name);
+  const calls = [
+    { tool_name: "Read", tool_input: { file_path: file("index.ts") } },
+    { tool_name: "Edit", tool_input: { file_path: file("index.ts"), old_string: "", new_string: "" } },
+    { tool_name: "Write", tool_input: { file_path: file(`${id}.test.ts`), content: "" } },
+    { tool_name: "Grep", tool_input: { pattern: id.replace(/-/g, "_") } },
+    { tool_name: "Bash", tool_input: { command: "npm test", description: "Run the test suite" } },
+    { tool_name: "Bash", tool_input: { command: "npm run typecheck", description: "Check types" } },
+    { tool_name: "Agent", tool_input: { description: `Find the callers of ${id}`, prompt: "", subagent_type: "Explore" } },
+    { tool_name: "WebFetch", tool_input: { url: "https://code.claude.com/docs/en/hooks", prompt: "" } },
+  ];
+  return calls[Math.floor(Math.random() * calls.length)]!;
+}
+
+const ASKS = [
+  { tool_name: "Bash", tool_input: { command: "npm install", description: "Install the new dependency" } },
+  { tool_name: "Bash", tool_input: { command: "git push -u origin HEAD", description: "Push the branch" } },
+  { tool_name: "Bash", tool_input: { command: "psql -f migrate.sql", description: "Run the migration on the dev database" } },
+];
+
+const SAYS = [
+  "Should the retry cap be per tenant or global? I have both drafted.",
+  "The tests pass. I left one TODO for the error copy, which needs your wording.",
+  "I found two callers that still pass the old shape. Do you want them in this piece or the next?",
+];
+
+const randomOf = <T>(items: T[]): T => items[Math.floor(Math.random() * items.length)]!;
 
 function seed(root: string, plan: SamplePlan): void {
   atree(root, ["init", plan.feature]);
@@ -58,23 +90,37 @@ function seed(root: string, plan: SamplePlan): void {
   }
   for (const [id, on] of plan.depends) atree(root, ["depends", id, on]);
   for (const [id, event] of plan.live) {
-    if (event === "building") hook(root, id, "UserPromptSubmit", "building");
-    else if (event === "needs_you") hook(root, id, "Stop", "needs_you");
-    else if (event === "permission") hook(root, id, "Notification", "needs_you", "permission_prompt");
+    if (event === "building") {
+      hook(root, id, "UserPromptSubmit", { status: "building" });
+      hook(root, id, "PreToolUse", toolCall(root, id));
+    } else if (event === "needs_you") hook(root, id, "Stop", { status: "needs_you", last_assistant_message: randomOf(SAYS) });
+    else if (event === "permission") asksPermission(root, id);
     else atree(root, ["done", id]);
   }
+}
+
+function asksPermission(root: string, id: string): void {
+  const ask = randomOf(ASKS);
+  hook(root, id, "PreToolUse", ask);
+  hook(root, id, "PermissionRequest", ask);
+  hook(root, id, "Notification", { status: "needs_you", notification_type: "permission_prompt" });
 }
 
 /** What a pretend session does next from each status, with weights. Queued pieces start only when ready. */
 type Step = { weight: number; say: string; run: (root: string, id: string) => void };
 const NEXT: Record<Exclude<Status, "done">, Step[]> = {
-  queued: [{ weight: 1, say: "launched, building", run: (r, id) => hook(r, id, "UserPromptSubmit", "building") }],
+  queued: [{ weight: 1, say: "launched, building", run: (r, id) => hook(r, id, "UserPromptSubmit", { status: "building" }) }],
   building: [
-    { weight: 4, say: "asks permission", run: (r, id) => hook(r, id, "Notification", "needs_you", "permission_prompt") },
-    { weight: 3, say: "ends its turn, waiting for you", run: (r, id) => hook(r, id, "Stop", "needs_you") },
-    { weight: 3, say: "done", run: (r, id) => void atree(r, ["done", id]) },
+    { weight: 8, say: "runs a tool", run: (r, id) => hook(r, id, "PreToolUse", toolCall(r, id)) },
+    { weight: 2, say: "asks permission", run: asksPermission },
+    {
+      weight: 2,
+      say: "ends its turn, waiting for you",
+      run: (r, id) => hook(r, id, "Stop", { status: "needs_you", last_assistant_message: randomOf(SAYS) }),
+    },
+    { weight: 2, say: "done", run: (r, id) => void atree(r, ["done", id]) },
   ],
-  needs_you: [{ weight: 1, say: "you answered, building again", run: (r, id) => hook(r, id, "UserPromptSubmit", "building") }],
+  needs_you: [{ weight: 1, say: "you answered, building again", run: (r, id) => hook(r, id, "UserPromptSubmit", { status: "building" }) }],
 };
 
 function pick<T>(items: T[], weight: (t: T) => number): T {

@@ -1,63 +1,14 @@
-import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { delimiter, join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
-import { CLI, ENV, cli, graphText, node, ok, payload, readGraph, tempDir, tempRepo, worktreeDir } from "./helpers.js";
+import { ENV, type LaunchStubs, cli, graphText, launchStubs, node, ok, payload, readGraph, tempRepo, worktreeDir } from "./helpers.js";
 
 const PLUGIN = fileURLToPath(new URL("../plugin/", import.meta.url));
 const SKILL = join(PLUGIN, "skills", "plan-feature", "SKILL.md");
 const S1 = "11111111-1111-4111-8111-111111111111";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-type Call = { argv: string[]; cwd: string };
-
-type Stubs = {
-  env: Record<string, string>;
-  calls: (tool: "claude" | "tmux") => Call[];
-};
-
-function stubs(opts: { TMUX?: string; tmuxHasSession?: boolean; claudeExit?: number } = {}): Stubs {
-  const dir = tempDir();
-  const log = (tool: string) => join(dir, `${tool}.log`);
-  const stub = (tool: string, exit: string) => {
-    const file = join(dir, tool);
-    writeFileSync(
-      file,
-      `#!${process.execPath}
-const argv = process.argv.slice(2);
-require("node:fs").appendFileSync(${JSON.stringify(log(tool))}, JSON.stringify({ argv, cwd: process.cwd() }) + "\\n");
-process.exit(${exit});
-`,
-    );
-    chmodSync(file, 0o755);
-  };
-  stub("claude", String(opts.claudeExit ?? 0));
-  stub("tmux", `argv[0] === "has-session" ? ${opts.tmuxHasSession ? 0 : 1} : 0`);
-  const shim = join(dir, "atree");
-  writeFileSync(shim, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(CLI)} "$@"\n`);
-  chmodSync(shim, 0o755);
-
-  const env = {
-    PATH: `${dir}${delimiter}${process.env.PATH ?? ""}`,
-    TMUX: opts.TMUX ?? "/tmp/tmux-test/default,1,0",
-  };
-  const resolved = execFileSync("sh", ["-c", "command -v claude; command -v tmux; command -v atree"], {
-    env: { ...ENV, ...env },
-    encoding: "utf8",
-  }).trim();
-  const expected = ["claude", "tmux", "atree"].map((t) => join(dir, t)).join("\n");
-  if (resolved !== expected) throw new Error(`stubs are not first on PATH:\n${resolved}\nexpected:\n${expected}`);
-
-  const calls = (tool: string): Call[] =>
-    existsSync(log(tool))
-      ? readFileSync(log(tool), "utf8")
-          .trim()
-          .split("\n")
-          .map((l) => JSON.parse(l) as Call)
-      : [];
-  return { env, calls };
-}
 
 function workedExample(): string {
   const blocks = [...readFileSync(SKILL, "utf8").matchAll(/^```sh\n([\s\S]*?)^```$/gm)].map((m) => m[1] ?? "");
@@ -65,7 +16,7 @@ function workedExample(): string {
   return blocks[0]!;
 }
 
-function runExample(s: Stubs): { root: string; status: string } {
+function runExample(s: LaunchStubs): { root: string; status: string } {
   const root = tempRepo();
   const r = spawnSync("sh", ["-e", "-c", workedExample()], { cwd: root, env: { ...ENV, ...s.env }, encoding: "utf8" });
   if (r.status !== 0) throw new Error(`worked example exited ${r.status}:\n${r.stderr}`);
@@ -79,7 +30,7 @@ function readyIds(status: string): string[] {
     .map((l) => l.trim().split(/\s{2,}/)[0]!);
 }
 
-function launch(root: string, id: string, s: Stubs) {
+function launch(root: string, id: string, s: LaunchStubs) {
   return cli(root, ["launch", id], undefined, s.env);
 }
 
@@ -89,7 +40,7 @@ function exampleDepends(): [string, string][] {
 
 describe("phase 3: the planning skill's worked example", () => {
   test("turns a 4-piece plan into a graph with the example's dependencies and exactly two ready pieces", () => {
-    const s = stubs();
+    const s = launchStubs();
     const { root, status } = runExample(s);
     const threads = readGraph(root).nodes.filter((n) => n.kind === "thread");
     expect(threads).toHaveLength(4);
@@ -109,7 +60,7 @@ describe("phase 3: the planning skill's worked example", () => {
   });
 
   test("launch starts the two ready pieces: discuss in a tmux window with the saved session id, build with claude --bg", async () => {
-    const s = stubs();
+    const s = launchStubs();
     const { root, status } = runExample(s);
     const ready = readyIds(status);
     const discuss = ready.find((id) => node(root, id).mode === "discuss")!;
@@ -139,7 +90,7 @@ describe("phase 3: the planning skill's worked example", () => {
   });
 
   test("launching a piece that is not ready exits 1 and runs nothing", async () => {
-    const s = stubs();
+    const s = launchStubs();
     const { root, status } = runExample(s);
     const ready = readyIds(status);
     const blocked = readGraph(root).nodes.filter((n) => n.kind === "thread" && !ready.includes(n.id));
@@ -199,7 +150,7 @@ describe("launch", () => {
 
   test("the brief and the piece's rules reach the prompt", async () => {
     for (const mode of ["build", "discuss"] as const) {
-      const s = stubs();
+      const s = launchStubs();
       const root = await onePiece(mode, "Owns src/queue.ts and test/queue.test.ts.");
       expect((await launch(root, "piece", s)).code).toBe(0);
       const argv = mode === "build" ? s.calls("claude")[0]!.argv : s.calls("tmux")[0]!.argv;
@@ -214,7 +165,7 @@ describe("launch", () => {
   });
 
   test("outside tmux, a discuss piece starts in a detached atree session", async () => {
-    const s = stubs({ TMUX: "" });
+    const s = launchStubs({ TMUX: "" });
     const root = await onePiece("discuss");
     const r = await launch(root, "piece", s);
     expect(r.code, r.stderr).toBe(0);
@@ -230,7 +181,7 @@ describe("launch", () => {
   });
 
   test("outside tmux, a discuss piece opens a window in the existing atree session", async () => {
-    const s = stubs({ TMUX: "", tmuxHasSession: true });
+    const s = launchStubs({ TMUX: "", tmuxHasSession: true });
     const root = await onePiece("discuss");
     expect((await launch(root, "piece", s)).code).toBe(0);
     const sessionId = node(root, "piece").session_id!;
@@ -244,7 +195,7 @@ describe("launch", () => {
   });
 
   test("a launch from a subfolder still runs claude from the repo root", async () => {
-    const s = stubs();
+    const s = launchStubs();
     const root = await onePiece("build");
     const sub = join(root, "src");
     mkdirSync(sub);
@@ -253,7 +204,7 @@ describe("launch", () => {
   });
 
   test("a claude that fails makes launch exit 1", async () => {
-    const s = stubs({ claudeExit: 3 });
+    const s = launchStubs({ claudeExit: 3 });
     const root = await onePiece("build");
     const r = await launch(root, "piece", s);
     expect(r.code).toBe(1);
@@ -282,7 +233,7 @@ describe("what earlier pieces decided reaches the prompt", () => {
   }
 
   test("the summary of each done piece it waits on: dependencies, children, and a head's children", async () => {
-    const s = stubs();
+    const s = launchStubs();
     const root = await plan();
     const r = await launch(root, "target", s);
     expect(r.code, r.stderr).toBe(0);
@@ -297,7 +248,7 @@ describe("what earlier pieces decided reaches the prompt", () => {
   });
 
   test("context adds nothing the launch prompt already said, then only what finishes later", async () => {
-    const s = stubs();
+    const s = launchStubs();
     const root = await plan();
     expect((await launch(root, "target", s)).code).toBe(0);
     const prompt = () => cli(root, ["context"], payload("UserPromptSubmit", S1, worktreeDir(root, "target")));
@@ -310,7 +261,7 @@ describe("what earlier pieces decided reaches the prompt", () => {
   });
 
   test("a piece with nothing decided before it gets no such section", async () => {
-    const s = stubs();
+    const s = launchStubs();
     const root = tempRepo();
     await ok(root, ["init", "Feature"]);
     await ok(root, ["add", "piece", "--title", "P", "--mode", "build"]);
@@ -320,7 +271,7 @@ describe("what earlier pieces decided reaches the prompt", () => {
 
   test("the prompt says how to finish with a summary and how to split the piece", async () => {
     for (const mode of ["build", "discuss"] as const) {
-      const s = stubs();
+      const s = launchStubs();
       const root = tempRepo();
       await ok(root, ["init", "Feature"]);
       await ok(root, ["add", "piece", "--title", "P", "--mode", mode]);

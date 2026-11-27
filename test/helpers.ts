@@ -2,7 +2,7 @@ import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_pr
 import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const CLI = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
@@ -271,3 +271,57 @@ export const hyprReply = (windows: [pid: number, cls: string][]): StubReplies =>
   clients: { stdout: JSON.stringify(windows.map(([pid, cls]) => ({ address: `0x${pid}`, pid, class: cls, title: "t" }))) },
   dispatch: { stdout: "ok\n" },
 });
+
+/** One run of a launch stub: its arguments, folder, and the names of the environment variables it was given. */
+export type LaunchCall = { argv: string[]; cwd: string; envKeys: string[] };
+
+export type LaunchStubs = {
+  env: Record<string, string>;
+  calls: (tool: "claude" | "tmux") => LaunchCall[];
+};
+
+/**
+ * Stub claude and tmux, plus an `atree` shim, first on PATH, so launch and the build queue never start a real session
+ * or touch the user's tmux server. Throws when any of them resolves elsewhere.
+ */
+export function launchStubs(opts: { TMUX?: string; tmuxHasSession?: boolean; claudeExit?: number } = {}): LaunchStubs {
+  const dir = tempDir();
+  const log = (tool: string) => join(dir, `${tool}.log`);
+  const stub = (tool: string, exit: string) => {
+    const file = join(dir, tool);
+    writeFileSync(
+      file,
+      `#!${process.execPath}
+const argv = process.argv.slice(2);
+require("node:fs").appendFileSync(${JSON.stringify(log(tool))}, JSON.stringify({ argv, cwd: process.cwd(), envKeys: Object.keys(process.env) }) + "\\n");
+process.exit(${exit});
+`,
+    );
+    chmodSync(file, 0o755);
+  };
+  stub("claude", String(opts.claudeExit ?? 0));
+  stub("tmux", `argv[0] === "has-session" ? ${opts.tmuxHasSession ? 0 : 1} : 0`);
+  const shim = join(dir, "atree");
+  writeFileSync(shim, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(CLI)} "$@"\n`);
+  chmodSync(shim, 0o755);
+
+  const env = {
+    PATH: `${dir}${delimiter}${process.env.PATH ?? ""}`,
+    TMUX: opts.TMUX ?? "/tmp/tmux-test/default,1,0",
+  };
+  const resolved = execFileSync("sh", ["-c", "command -v claude; command -v tmux; command -v atree"], {
+    env: { ...ENV, ...env },
+    encoding: "utf8",
+  }).trim();
+  const expected = ["claude", "tmux", "atree"].map((t) => join(dir, t)).join("\n");
+  if (resolved !== expected) throw new Error(`stubs are not first on PATH:\n${resolved}\nexpected:\n${expected}`);
+
+  const calls = (tool: string): LaunchCall[] =>
+    existsSync(log(tool))
+      ? readFileSync(log(tool), "utf8")
+          .trim()
+          .split("\n")
+          .map((l) => JSON.parse(l) as LaunchCall)
+      : [];
+  return { env, calls };
+}

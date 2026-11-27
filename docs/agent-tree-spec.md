@@ -109,10 +109,10 @@ Status rules (hooks call the CLI; the CLI applies these):
 | --- | --- |
 | `UserPromptSubmit` | `building` |
 | `Notification` (question or permission prompt) | `needs_you` |
-| `Stop` (end of a turn) | `needs_you`, unless the node is already `done` |
+| `Stop` (end of a turn) | `needs_you` |
 | `agent-tree done <id>` | `done` |
 
-`Stop` fires at the end of every turn, so on its own it means "idle, waiting for you", never "finished". Only an explicit `done` finishes a node. A build session that stops without calling it shows up as Needs you, which is right: you check it and confirm.
+No hook event changes a `done` node (DECISIONS.md, change 2). `Stop` fires at the end of every turn, so on its own it means "idle, waiting for you", never "finished". Only an explicit `done` finishes a node. A build session that stops without calling it shows up as Needs you, which is right: you check it and confirm.
 
 ## CLI commands
 
@@ -123,8 +123,8 @@ The CLI is the only thing that writes `graph.json`. Its commands are effectively
 | `agent-tree init "<feature>"` | Planning skill | Creates `.agent-tree/graph.json` |
 | `agent-tree add <id> --title --kind --mode --parent` | Planning skill | Adds a node as `queued` |
 | `agent-tree depends <id> <on-id>` | Planning skill | Adds a dependency; refuses cycles |
-| `agent-tree launch <id>` | Planning skill or you | Refuses if dependencies aren't done. Generates a UUID, saves it, then runs `claude -w <id> -n <id> --session-id <uuid> "<prompt>"`: a new tmux window for discuss, `--bg` for build |
-| `agent-tree mark <status>` | Hooks | Reads `session_id` from stdin and updates the matching node |
+| `agent-tree launch <id>` | Planning skill or you | Refuses if dependencies aren't done. Discuss: generates a UUID, saves it, then runs `claude -w <id> -n <id> --session-id <uuid> "<prompt>"` in a new tmux window. Build: runs `claude --bg -w <id> -n <id> "<prompt>"`, because `--bg` ignores `--session-id` (DECISIONS.md, change 1) |
+| `agent-tree mark <status>` | Hooks | Reads the hook payload from stdin and updates the matching node: by `session_id`, or else by the worktree name in `cwd`, saving that `session_id` on the node |
 | `agent-tree done <id>` | The session itself | Marks the node done |
 | `agent-tree status` | You | Prints the graph in the terminal |
 | `agent-tree serve` | `open` | Serves the viewer on a fixed port (4317) and pushes changes over server-sent events |

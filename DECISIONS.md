@@ -19,7 +19,7 @@ Evidence: the raw payloads in `test/fixtures/hooks/`, captured by `test/spike/ru
 | With `-w <id>`, the payload's `cwd` is `<repo>/.claude/worktrees/<id>`. | `p-worktree`, `bg` |
 | `-n <id>` shows as `session_title` on `UserPromptSubmit` only. | `p-worktree`, `bg` |
 
-## Proposed spec changes (need approval)
+## Spec changes
 
 ### 1. Find a `--bg` session's node without `--session-id`
 
@@ -27,7 +27,7 @@ The spec has `launch` generate a UUID and pass `--session-id` for every node. Bu
 
 Proposal: `mark` looks up the node by `session_id` first. If none matches and the payload's `cwd` sits in `.claude/worktrees/<id>` of this repo, it uses node `<id>` and stores the payload's `session_id` on it. `launch` still passes `--session-id` for discuss nodes and passes none with `--bg`.
 
-Status: proposed.
+Status: approved 2026-11-27.
 
 ### 2. Hooks never move a node out of `done`
 
@@ -35,7 +35,7 @@ The spec exempts `done` nodes from `Stop` only. `idle_prompt` fires 60 seconds a
 
 Proposal: `mark` leaves a `done` node unchanged for every hook event.
 
-Status: proposed.
+Status: approved 2026-11-27.
 
 ## Open items
 

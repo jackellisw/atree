@@ -1,8 +1,9 @@
 // npm run demo: a throwaway repo with a sample plan, served and opened in the browser, with pretend
 // sessions moving through it and reporting what they do. Every write goes through the real CLI, as hooks would. No claude runs.
+// Each pretend session also keeps a small transcript in Claude Code's line format, so the details panel has a conversation.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -38,6 +39,28 @@ function atree(root: string, args: string[], input = ""): string {
 
 const sessions = new Map<string, string>();
 
+const transcriptOf = (root: string, id: string) => join(root, ".demo-transcripts", `${id}.jsonl`);
+
+type Block = { type: "text"; text: string } | { type: "tool_use"; id: string; name: string; input: Record<string, string> };
+
+/** Appends one conversation line to the piece's pretend transcript, in the shape Claude Code writes. */
+function write(root: string, id: string, type: "user" | "assistant", content: string | Block[]): void {
+  mkdirSync(join(root, ".demo-transcripts"), { recursive: true });
+  const line = { type, isSidechain: false, sessionId: sessions.get(id), timestamp: new Date().toISOString(), message: { role: type, content } };
+  appendFileSync(transcriptOf(root, id), JSON.stringify(line) + "\n");
+}
+
+/** What the event leaves in the transcript: the prompt, Claude's words and its tool call, or its last message. */
+function transcribe(root: string, id: string, event: string, extra: Record<string, unknown>): void {
+  if (event === "UserPromptSubmit" && typeof extra.prompt === "string") write(root, id, "user", extra.prompt);
+  if (event === "PreToolUse" && typeof extra.tool_name === "string") {
+    const input = Object.fromEntries(Object.entries(extra.tool_input ?? {}).filter((e): e is [string, string] => typeof e[1] === "string"));
+    const call: Block = { type: "tool_use", id: `toolu_${randomUUID().slice(0, 8)}`, name: extra.tool_name, input };
+    write(root, id, "assistant", Math.random() < 0.4 ? [{ type: "text", text: randomOf(NARRATION) }, call] : [call]);
+  }
+  if (event === "Stop" && typeof extra.last_assistant_message === "string") write(root, id, "assistant", [{ type: "text", text: extra.last_assistant_message }]);
+}
+
 /**
  * Sends the hook event Claude Code would, from the session working in the piece's worktree: to mark when
  * the event sets a status, and always to activity, which ignores the events hooks.json does not wire to it.
@@ -45,7 +68,14 @@ const sessions = new Map<string, string>();
 function hook(root: string, id: string, event: string, fields: { status?: "building" | "needs_you"; [k: string]: unknown } = {}): void {
   if (!sessions.has(id)) sessions.set(id, randomUUID());
   const { status, ...extra } = fields;
-  const payload = JSON.stringify({ session_id: sessions.get(id), cwd: worktree(root, id), hook_event_name: event, ...extra });
+  transcribe(root, id, event, extra);
+  const payload = JSON.stringify({
+    session_id: sessions.get(id),
+    transcript_path: transcriptOf(root, id),
+    cwd: worktree(root, id),
+    hook_event_name: event,
+    ...extra,
+  });
   if (status) atree(root, ["mark", status], payload);
   atree(root, ["activity"], payload);
 }
@@ -75,10 +105,31 @@ const ASKS = [
 ];
 
 const SAYS = [
-  "Should the retry cap be per tenant or global? I have both drafted.",
+  "Should the retry cap be per tenant or global? I have both drafted.\n\nPer tenant keeps one noisy tenant from starving the rest. Global is one number to tune.",
   "The tests pass. I left one TODO for the error copy, which needs your wording.",
-  "I found two callers that still pass the old shape. Do you want them in this piece or the next?",
+  "I found two callers that still pass the old shape:\n\n```ts\nenqueue(event, { retries: 3 })\n```\n\nDo you want them in this piece or the next?",
 ];
+
+const NARRATION = [
+  "Let me check how the current code handles this first.",
+  "That test fails for the reason I expected. Fixing it now.",
+  "The types line up. Running the suite before I go on.",
+  "One caller still passes the old shape, so I'll update it here.",
+];
+
+const REPLIES = ["Per tenant. Keep the global cap as a ceiling.", "Fold them into this piece.", "Approved. Carry on.", "Use \"Delivery failed, retrying\" for the copy."];
+
+const prompt = (title: string) =>
+  `You own the piece "${title}" in the plan. Read your brief, build it, and finish with atree done and a summary of what you decided.`;
+const brief = (p: SamplePlan["pieces"][number]) =>
+  p.kind === "head" ? undefined : p.mode === "build"
+    ? `Build ${p.title.toLowerCase()}. You own the files under src/${p.id}/.\n\nKeep the public API as it is and add tests for each new path.`
+    : `Settle ${p.title.toLowerCase()} with the user, then write down what was decided so the build pieces can follow it.`;
+const summary = (id: string) => `Built ${id} behind the existing interface. Tests cover the happy path and each retry case.`;
+const finish = (root: string, id: string) => {
+  write(root, id, "assistant", [{ type: "text", text: "Done. The suite passes and the summary is in." }]);
+  atree(root, ["done", id, "--summary", summary(id)]);
+};
 
 const randomOf = <T>(items: T[]): T => items[Math.floor(Math.random() * items.length)]!;
 
@@ -86,18 +137,27 @@ function seed(root: string, plan: SamplePlan): void {
   atree(root, ["init", plan.feature]);
   for (const p of plan.pieces) {
     const kind = p.kind === "head" ? ["--kind", "head"] : ["--mode", p.mode];
-    atree(root, ["add", p.id, "--title", p.title, ...kind, ...(p.parent ? ["--parent", p.parent] : [])]);
+    const b = brief(p);
+    atree(root, ["add", p.id, "--title", p.title, ...kind, ...(p.parent ? ["--parent", p.parent] : []), ...(b ? ["--brief", b] : [])]);
   }
   for (const [id, on] of plan.depends) atree(root, ["depends", id, on]);
   for (const [id, event] of plan.live) {
     if (event === "building") {
-      hook(root, id, "UserPromptSubmit", { status: "building" });
+      hook(root, id, "UserPromptSubmit", { status: "building", prompt: prompt(title(root, id)) });
       hook(root, id, "PreToolUse", toolCall(root, id));
-    } else if (event === "needs_you") hook(root, id, "Stop", { status: "needs_you", last_assistant_message: randomOf(SAYS) });
-    else if (event === "permission") asksPermission(root, id);
-    else atree(root, ["done", id]);
+      hook(root, id, "PreToolUse", toolCall(root, id));
+    } else if (event === "needs_you") {
+      hook(root, id, "UserPromptSubmit", { status: "building", prompt: prompt(title(root, id)) });
+      hook(root, id, "PreToolUse", toolCall(root, id));
+      hook(root, id, "Stop", { status: "needs_you", last_assistant_message: randomOf(SAYS) });
+    } else if (event === "permission") {
+      hook(root, id, "UserPromptSubmit", { status: "building", prompt: prompt(title(root, id)) });
+      asksPermission(root, id);
+    } else finish(root, id);
   }
 }
+
+const title = (root: string, id: string) => load(root).nodes.find((n) => n.id === id)?.title ?? id;
 
 function asksPermission(root: string, id: string): void {
   const ask = randomOf(ASKS);
@@ -109,7 +169,7 @@ function asksPermission(root: string, id: string): void {
 /** What a pretend session does next from each status, with weights. Queued pieces start only when ready. */
 type Step = { weight: number; say: string; run: (root: string, id: string) => void };
 const NEXT: Record<Exclude<Status, "done">, Step[]> = {
-  queued: [{ weight: 1, say: "launched, building", run: (r, id) => hook(r, id, "UserPromptSubmit", { status: "building" }) }],
+  queued: [{ weight: 1, say: "launched, building", run: (r, id) => hook(r, id, "UserPromptSubmit", { status: "building", prompt: prompt(title(r, id)) }) }],
   building: [
     { weight: 8, say: "runs a tool", run: (r, id) => hook(r, id, "PreToolUse", toolCall(r, id)) },
     { weight: 2, say: "asks permission", run: asksPermission },
@@ -118,9 +178,11 @@ const NEXT: Record<Exclude<Status, "done">, Step[]> = {
       say: "ends its turn, waiting for you",
       run: (r, id) => hook(r, id, "Stop", { status: "needs_you", last_assistant_message: randomOf(SAYS) }),
     },
-    { weight: 2, say: "done", run: (r, id) => void atree(r, ["done", id]) },
+    { weight: 2, say: "done", run: finish },
   ],
-  needs_you: [{ weight: 1, say: "you answered, building again", run: (r, id) => hook(r, id, "UserPromptSubmit", { status: "building" }) }],
+  needs_you: [
+    { weight: 1, say: "you answered, building again", run: (r, id) => hook(r, id, "UserPromptSubmit", { status: "building", prompt: randomOf(REPLIES) }) },
+  ],
 };
 
 function pick<T>(items: T[], weight: (t: T) => number): T {

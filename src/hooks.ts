@@ -49,7 +49,7 @@ export type ActivityPayload = z.infer<typeof ActivityPayload>;
 const MAX_TEXT = 140;
 
 /** The first non-blank line, at most MAX_TEXT characters, cut at a word where it can be. */
-function oneLine(text: string): string {
+export function oneLine(text: string): string {
   const line = (text.split("\n").find((l) => l.trim() !== "") ?? "").trim().replace(/\s+/g, " ");
   if (line.length <= MAX_TEXT) return line;
   const cut = line.slice(0, MAX_TEXT - 1);
@@ -85,7 +85,7 @@ const TOOL_TEXT: Record<string, (f: Field, shown: (path: string | undefined) => 
   WebSearch: (f) => say("Reading the web: ", f("query")),
 };
 
-function toolText(name: string, input: Record<string, unknown>, worktree: string): string {
+export function toolText(name: string, input: Record<string, unknown>, worktree: string): string {
   const f: Field = (key) => {
     const v = input[key];
     return typeof v === "string" && v.trim() !== "" ? v : undefined;

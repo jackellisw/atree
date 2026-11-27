@@ -1,5 +1,6 @@
 import type { ChildProcess } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import {
@@ -247,6 +248,118 @@ describe("serve", () => {
     const r = await cli(root, ["serve"], "", { ATREE_PORT: String(port) });
     expect(r.code).toBe(1);
     expect(r.stderr).toMatch(new RegExp(`port ${port}`));
+  });
+});
+
+type Reply = { status: number; headers: Record<string, string | string[] | undefined>; body: unknown };
+
+/** A raw GET, so the test sets Host as a rebound DNS name would. */
+function get(port: number, path: string, host: string | null = `127.0.0.1:${port}`): Promise<Reply> {
+  return new Promise((resolve, reject) => {
+    const headers = host === null ? {} : { host };
+    const req = request({ host: "127.0.0.1", port, path, headers, setHost: false }, (res) => {
+      let text = "";
+      res.on("data", (d: Buffer) => (text += d.toString()));
+      res.on("end", () => {
+        let body: unknown = text;
+        try {
+          body = JSON.parse(text);
+        } catch {}
+        resolve({ status: res.statusCode!, headers: res.headers, body });
+      });
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+const FIXTURE = new URL("./fixtures/transcripts/bg-touch-spike.jsonl", import.meta.url);
+const SPIKE = [
+  { role: "user", text: "Use the Bash tool to run: touch spike.txt. Then reply done.", at: "2026-11-27T13:26:59.760Z" },
+  { role: "tool", text: "Create spike.txt in the current worktree and confirm it exists", at: "2026-11-27T13:27:02.266Z" },
+];
+
+/** A repo whose thread a has activity that names a copy of the captured transcript. */
+async function repoWithTranscript(): Promise<{ root: string; transcript: string }> {
+  const root = await repoWithGraph();
+  const transcript = join(tempDir(), "session.jsonl");
+  copyFileSync(FIXTURE, transcript);
+  await ok(root, ["activity"], payload("UserPromptSubmit", S1, worktreeDir(root, "a"), { transcript_path: transcript }));
+  return { root, transcript };
+}
+
+describe("GET /transcript/<id>", () => {
+  test("answers the latest messages of the transcript the piece's activity recorded, with no CORS header", async () => {
+    const { root } = await repoWithTranscript();
+    const r = await get(await serve(root), "/transcript/a");
+    expect(r).toMatchObject({ status: 200, body: { messages: SPIKE } });
+    expect(r.headers["content-type"]).toBe("application/json");
+    expect(r.headers["access-control-allow-origin"]).toBeUndefined();
+  });
+
+  test("reads the file on each request, so a new line shows up", async () => {
+    const { root, transcript } = await repoWithTranscript();
+    const port = await serve(root);
+    const line = { type: "assistant", isSidechain: false, timestamp: "2026-11-27T13:27:03.000Z", message: { content: [{ type: "text", text: "done" }] } };
+    appendFileSync(transcript, JSON.stringify(line) + "\n");
+    expect((await get(port, "/transcript/a")).body).toEqual({
+      messages: [...SPIKE, { role: "assistant", text: "done", at: "2026-11-27T13:27:03.000Z" }],
+    });
+  });
+
+  test("is 404 when no transcript is recorded, or the recorded file is gone", async () => {
+    const root = await repoWithGraph();
+    await ok(root, ["add", "b", "--title", "B", "--mode", "build"]);
+    await ok(root, ["add", "c", "--title", "C", "--mode", "build"]);
+    await ok(root, ["activity"], payload("UserPromptSubmit", S1, worktreeDir(root, "b")));
+    const gone = join(tempDir(), "gone.jsonl");
+    await ok(root, ["activity"], payload("UserPromptSubmit", S2, worktreeDir(root, "c"), { transcript_path: gone }));
+    const port = await serve(root);
+    for (const id of ["a", "b", "c", "missing"]) {
+      expect(await get(port, `/transcript/${id}`), id).toMatchObject({ status: 404, body: { error: expect.any(String) } });
+    }
+  });
+
+  test("answers localhost too, and refuses any other Host, as goto does", async () => {
+    const { root } = await repoWithTranscript();
+    const port = await serve(root);
+    expect((await get(port, "/transcript/a", `localhost:${port}`)).status).toBe(200);
+    for (const host of [`evil.example:${port}`, `127.0.0.1:${port + 1}`, "127.0.0.1"]) {
+      const r = await get(port, "/transcript/a", host);
+      expect(r.status, host).toBe(403);
+      expect(JSON.stringify(r.body)).not.toContain("spike");
+    }
+    // Node's HTTP server itself refuses an HTTP/1.1 request with no Host.
+    const noHost = await get(port, "/transcript/a", null);
+    expect(noHost.status).toBe(400);
+    expect(JSON.stringify(noHost.body)).not.toContain("spike");
+  });
+
+  test("never reads a path from the request", async () => {
+    const { root } = await repoWithTranscript();
+    const other = join(tempDir(), "other.jsonl");
+    const secret = { type: "user", timestamp: "2026-11-27T13:00:00.000Z", message: { content: "the other session's secret" } };
+    writeFileSync(other, JSON.stringify(secret) + "\n");
+    const port = await serve(root);
+    for (const path of [`/transcript/a?path=${encodeURIComponent(other)}`, `/transcript/a?transcript=${encodeURIComponent(other)}`]) {
+      expect((await get(port, path)).body, path).toEqual({ messages: SPIKE });
+    }
+    for (const path of [`/transcript/${encodeURIComponent(other)}`, "/transcript/..%2F..%2Fetc%2Fpasswd", "/transcript/a/extra", "/transcript/"]) {
+      expect((await get(port, path)).status, path).toBe(400);
+    }
+  });
+});
+
+describe("GET /notes/<id>", () => {
+  test("answers the piece's brief and summary, and null for each it has none of", async () => {
+    const root = await repoWithGraph();
+    await ok(root, ["add", "b", "--title", "B", "--mode", "build", "--brief", "Owns src/b.ts.\n\nKeep the API."]);
+    await ok(root, ["done", "b", "--summary", "Built b."]);
+    const port = await serve(root);
+    expect(await get(port, "/notes/b")).toMatchObject({ status: 200, body: { brief: "Owns src/b.ts.\n\nKeep the API.", summary: "Built b." } });
+    expect(await get(port, "/notes/a")).toMatchObject({ status: 200, body: { brief: null, summary: null } });
+    expect((await get(port, "/notes/Bad_Id")).status).toBe(400);
+    expect((await get(port, "/notes/b", `evil.example:${port}`)).status).toBe(403);
   });
 });
 

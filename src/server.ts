@@ -3,8 +3,9 @@ import { type IncomingMessage, type ServerResponse, createServer } from "node:ht
 import { extname, join, resolve, sep } from "node:path";
 import { watch } from "chokidar";
 import { GotoRefused, type Refusal, goto } from "./goto.js";
-import { type Activity, type ActivityMessage, NodeId } from "./schema.js";
+import { type Activity, type ActivityMessage, NodeId, type Notes, type Transcript } from "./schema.js";
 import * as store from "./store.js";
+import { readTranscript } from "./transcript.js";
 
 export const DEFAULT_PORT = 4317;
 
@@ -46,14 +47,20 @@ function keepLastGraphOnScreen(): void {}
 const REFUSAL_STATUS: Record<Refusal, 400 | 404> = { unknown: 404, head: 400, "no-session": 404 };
 
 /**
+ * Stops DNS rebinding, where another site's name is pointed at 127.0.0.1 so its page can read this server as its own.
+ * The page's requests then carry that name as Host.
+ */
+function ownHost(req: IncomingMessage, port: number): boolean {
+  const host = req.headers.host;
+  return host === `127.0.0.1:${port}` || host === `localhost:${port}`;
+}
+
+/**
  * The one request that acts. A page on another site cannot send it: it has no way to set X-Atree without a CORS
- * preflight, which this server never answers, and its Origin differs. Checking Host also stops DNS rebinding,
- * where another site's name is pointed at 127.0.0.1.
+ * preflight, which this server never answers, and its Origin differs.
  */
 function sameServer(req: IncomingMessage, port: number): boolean {
-  const host = req.headers.host;
-  if (host !== `127.0.0.1:${port}` && host !== `localhost:${port}`) return false;
-  return req.headers.origin === `http://${host}` && req.headers["x-atree"] === "goto";
+  return ownHost(req, port) && req.headers.origin === `http://${req.headers.host}` && req.headers["x-atree"] === "goto";
 }
 
 function servedFile(webDir: string, target: string): string | null {
@@ -154,6 +161,31 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     }
   };
 
+  /** A piece's own files: its notes, and the conversation its sessions recorded. Transcripts can hold secrets. */
+  const pieceRoute = (req: IncomingMessage, res: ServerResponse, rawId: string, answer: (id: NodeId) => void) => {
+    if (!ownHost(req, port)) return json(res, 403, { error: "only the viewer's own page, at 127.0.0.1 or localhost, can read this" });
+    const id = NodeId.safeParse(rawId);
+    if (!id.success) return json(res, 400, { error: `invalid id "${rawId}"` });
+    answer(id.data);
+  };
+
+  const notes = (res: ServerResponse, id: NodeId) =>
+    json(res, 200, { brief: store.readBrief(root, id), summary: store.readSummary(root, id) } satisfies Notes);
+
+  /** Reads only the path atree recorded from the piece's own hooks, never one from the request. */
+  const transcript = (res: ServerResponse, id: NodeId) => {
+    const file = store.loadActivity(root, id)?.transcript;
+    if (file === undefined) return json(res, 404, { error: `no conversation recorded for ${id} yet` });
+    let body: Transcript;
+    try {
+      body = { messages: readTranscript(file, join(root, ".claude", "worktrees", id)) };
+    } catch (err) {
+      if (err instanceof Error && "code" in err && err.code === "ENOENT") return json(res, 404, { error: `the conversation file for ${id} is gone` });
+      return json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return json(res, 200, body);
+  };
+
   const server = createServer((req, res) => {
     const { pathname } = new URL(req.url ?? "/", "http://localhost");
     if (req.method === "POST" && pathname.startsWith("/goto/")) return void gotoRoute(req, res, pathname.slice("/goto/".length));
@@ -169,6 +201,8 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     }
     if (pathname === "/activity") return json(res, 200, store.listActivity(root).map(({ id, activity }) => ({ id, ...activity })));
     if (pathname === "/events") return events(req, res);
+    if (pathname.startsWith("/notes/")) return pieceRoute(req, res, pathname.slice("/notes/".length), (id) => notes(res, id));
+    if (pathname.startsWith("/transcript/")) return pieceRoute(req, res, pathname.slice("/transcript/".length), (id) => transcript(res, id));
     return file(pathname, res);
   });
 

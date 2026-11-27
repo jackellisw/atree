@@ -58,6 +58,18 @@ export type Activity = z.infer<typeof Activity>;
 export const ActivityMessage = z.union([Activity.extend({ id: NodeId }), z.object({ id: NodeId, gone: z.literal(true) })]);
 export type ActivityMessage = z.infer<typeof ActivityMessage>;
 
+/** One line of a session's conversation as the viewer shows it: what the user or Claude said, or a tool call in a few words. */
+export const TranscriptMessage = z.object({ role: z.enum(["user", "assistant", "tool"]), text: z.string(), at: z.string() });
+export type TranscriptMessage = z.infer<typeof TranscriptMessage>;
+
+/** What GET /transcript/<id> answers: the latest messages of the piece's session, oldest first. */
+export const Transcript = z.object({ messages: z.array(TranscriptMessage) });
+export type Transcript = z.infer<typeof Transcript>;
+
+/** What GET /notes/<id> answers: the piece's brief and its summary, each null when it has none. */
+export const Notes = z.object({ brief: z.string().nullable(), summary: z.string().nullable() });
+export type Notes = z.infer<typeof Notes>;
+
 /** What POST /goto/<id> answers: a window now focused, a session found but not brought up, a new terminal, or a command to copy. */
 export const GotoOutcome = z.discriminatedUnion("result", [
   z.object({ result: z.literal("focused"), window: z.enum(["t3code", "terminal"]), note: z.string() }),

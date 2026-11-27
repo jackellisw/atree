@@ -504,14 +504,14 @@ var require_graceful_fs = __commonJS({
         return close;
       })(fs8.close);
       fs8.closeSync = (function(fs$closeSync) {
-        function closeSync(fd) {
+        function closeSync2(fd) {
           fs$closeSync.apply(fs8, arguments);
           resetQueue();
         }
-        Object.defineProperty(closeSync, previousSymbol, {
+        Object.defineProperty(closeSync2, previousSymbol, {
           value: fs$closeSync
         });
-        return closeSync;
+        return closeSync2;
       })(fs8.closeSync);
       if (/\bgfs4\b/i.test(process.env.NODE_DEBUG || "")) {
         process.on("exit", function() {
@@ -25397,6 +25397,9 @@ var Activity = external_exports.object({
   transcript: TranscriptPath.optional()
 });
 var ActivityMessage = external_exports.union([Activity.extend({ id: NodeId }), external_exports.object({ id: NodeId, gone: external_exports.literal(true) })]);
+var TranscriptMessage = external_exports.object({ role: external_exports.enum(["user", "assistant", "tool"]), text: external_exports.string(), at: external_exports.string() });
+var Transcript = external_exports.object({ messages: external_exports.array(TranscriptMessage) });
+var Notes = external_exports.object({ brief: external_exports.string().nullable(), summary: external_exports.string().nullable() });
 var GotoOutcome = external_exports.discriminatedUnion("result", [
   external_exports.object({ result: external_exports.literal("focused"), window: external_exports.enum(["t3code", "terminal"]), note: external_exports.string() }),
   external_exports.object({ result: external_exports.literal("found"), note: external_exports.string() }),
@@ -29838,6 +29841,69 @@ function watch(paths, options = {}) {
   return watcher;
 }
 
+// src/transcript.ts
+import { closeSync, fstatSync, openSync, readSync } from "fs";
+var TAIL_BYTES = 2 * 1024 * 1024;
+var SHOWN = 40;
+var Line = external_exports.object({
+  type: external_exports.enum(["user", "assistant"]),
+  timestamp: external_exports.string(),
+  isSidechain: external_exports.boolean().optional(),
+  isMeta: external_exports.boolean().optional(),
+  message: external_exports.object({ content: external_exports.union([external_exports.string(), external_exports.array(external_exports.unknown())]) })
+});
+var Block = external_exports.discriminatedUnion("type", [
+  external_exports.object({ type: external_exports.literal("text"), text: external_exports.string() }),
+  external_exports.object({ type: external_exports.literal("tool_use"), name: external_exports.string(), input: external_exports.record(external_exports.string(), external_exports.unknown()) })
+]);
+function parseLine(raw) {
+  if (raw.trim() === "") return null;
+  let json2;
+  try {
+    json2 = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  const line = Line.safeParse(json2);
+  return line.success ? line.data : null;
+}
+function messagesOf(line, worktree) {
+  const at = line.timestamp;
+  const said = (text) => text.trim() === "" ? [] : [{ role: line.type, text, at }];
+  if (typeof line.message.content === "string") return said(line.message.content);
+  return line.message.content.flatMap((raw) => {
+    const block = Block.safeParse(raw);
+    if (!block.success) return [];
+    if (block.data.type === "text") return said(block.data.text);
+    return [{ role: "tool", text: oneLine(toolText(block.data.name, block.data.input, worktree)), at }];
+  });
+}
+function visibleMessages(jsonl, worktree) {
+  const messages = jsonl.split("\n").flatMap((raw) => {
+    const line = parseLine(raw);
+    if (line === null || line.isSidechain === true || line.isMeta === true) return [];
+    return messagesOf(line, worktree);
+  });
+  return messages.slice(-SHOWN);
+}
+function readTranscript(file2, worktree, tailBytes = TAIL_BYTES) {
+  const fd = openSync(file2, "r");
+  try {
+    const size = fstatSync(fd).size;
+    const start2 = Math.max(0, size - tailBytes - 1);
+    const buffer = Buffer.alloc(size - start2);
+    const read = readSync(fd, buffer, 0, buffer.length, start2);
+    let text = buffer.subarray(0, read).toString("utf8");
+    if (start2 > 0) {
+      const firstBreak = text.indexOf("\n");
+      text = firstBreak === -1 ? "" : text.slice(firstBreak + 1);
+    }
+    return visibleMessages(text, worktree);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 // src/server.ts
 var DEFAULT_PORT = 4317;
 function serverPort() {
@@ -29870,10 +29936,12 @@ var TYPES = {
 function keepLastGraphOnScreen() {
 }
 var REFUSAL_STATUS = { unknown: 404, head: 400, "no-session": 404 };
-function sameServer(req, port) {
+function ownHost(req, port) {
   const host2 = req.headers.host;
-  if (host2 !== `127.0.0.1:${port}` && host2 !== `localhost:${port}`) return false;
-  return req.headers.origin === `http://${host2}` && req.headers["x-atree"] === "goto";
+  return host2 === `127.0.0.1:${port}` || host2 === `localhost:${port}`;
+}
+function sameServer(req, port) {
+  return ownHost(req, port) && req.headers.origin === `http://${req.headers.host}` && req.headers["x-atree"] === "goto";
 }
 function servedFile(webDir, target) {
   if (target !== webDir && !target.startsWith(webDir + sep4)) return null;
@@ -29966,6 +30034,25 @@ data: ${json3}
       return json2(res, err instanceof NoGraph ? 404 : 500, { error: message });
     }
   };
+  const pieceRoute = (req, res, rawId, answer) => {
+    if (!ownHost(req, port)) return json2(res, 403, { error: "only the viewer's own page, at 127.0.0.1 or localhost, can read this" });
+    const id = NodeId.safeParse(rawId);
+    if (!id.success) return json2(res, 400, { error: `invalid id "${rawId}"` });
+    answer(id.data);
+  };
+  const notes = (res, id) => json2(res, 200, { brief: readBrief(root, id), summary: readSummary(root, id) });
+  const transcript = (res, id) => {
+    const file3 = loadActivity(root, id)?.transcript;
+    if (file3 === void 0) return json2(res, 404, { error: `no conversation recorded for ${id} yet` });
+    let body;
+    try {
+      body = { messages: readTranscript(file3, join10(root, ".claude", "worktrees", id)) };
+    } catch (err) {
+      if (err instanceof Error && "code" in err && err.code === "ENOENT") return json2(res, 404, { error: `the conversation file for ${id} is gone` });
+      return json2(res, 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    return json2(res, 200, body);
+  };
   const server = createServer((req, res) => {
     const { pathname } = new URL(req.url ?? "/", "http://localhost");
     if (req.method === "POST" && pathname.startsWith("/goto/")) return void gotoRoute(req, res, pathname.slice("/goto/".length));
@@ -29981,6 +30068,8 @@ data: ${json3}
     }
     if (pathname === "/activity") return json2(res, 200, listActivity(root).map(({ id, activity: activity2 }) => ({ id, ...activity2 })));
     if (pathname === "/events") return events(req, res);
+    if (pathname.startsWith("/notes/")) return pieceRoute(req, res, pathname.slice("/notes/".length), (id) => notes(res, id));
+    if (pathname.startsWith("/transcript/")) return pieceRoute(req, res, pathname.slice("/transcript/".length), (id) => transcript(res, id));
     return file2(pathname, res);
   });
   await new Promise((ready) => watcher.once("ready", () => ready()));

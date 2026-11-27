@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { type Graph, type Status, type Thread, isReady, parseGraph } from "../src/schema.ts";
+import { PLANS, type SamplePlan } from "./plans.ts";
 
 const { values: opts } = parseArgs({
   options: {
@@ -16,8 +17,15 @@ const { values: opts } = parseArgs({
     static: { type: "boolean", default: false },
     every: { type: "string", default: "2500" },
     "no-open": { type: "boolean", default: false },
+    plan: { type: "string", default: "demo" },
   },
 });
+
+if (!Object.hasOwn(PLANS, opts.plan)) {
+  console.error(`npm run demo: unknown --plan ${opts.plan}; pick one of ${Object.keys(PLANS).join(", ")}`);
+  process.exit(1);
+}
+const plan = PLANS[opts.plan as keyof typeof PLANS];
 
 const CLI = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 const ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
@@ -42,38 +50,19 @@ function hook(root: string, id: string, event: string, status: "building" | "nee
   atree(root, ["mark", status], JSON.stringify(payload));
 }
 
-function seed(root: string): void {
-  atree(root, ["init", "Webhook delivery v1"]);
-  const add = (id: string, title: string, ...extra: string[]) => atree(root, ["add", id, "--title", title, ...extra]);
-  add("tenant-model", "Tenant model", "--kind", "head");
-  add("delivery", "Webhook delivery", "--kind", "head");
-  add("hardening", "Delivery hardening", "--kind", "head", "--parent", "delivery");
-  add("tenant-schema", "Tenant table and migrations", "--mode", "build", "--parent", "tenant-model");
-  add("api-key-scheme", "API key scheme", "--mode", "discuss", "--parent", "tenant-model");
-  add("rate-limits", "Per-tenant rate limits", "--mode", "build", "--parent", "tenant-model");
-  add("event-schema", "Event payload schema", "--mode", "discuss", "--parent", "delivery");
-  add("delivery-api", "Delivery API", "--mode", "build", "--parent", "delivery");
-  add("retry-worker", "Retry worker with backoff", "--mode", "build", "--parent", "delivery");
-  add("signing", "Payload signing", "--mode", "build", "--parent", "hardening");
-  add("auth-check", "Check API keys on delivery", "--mode", "build", "--parent", "hardening");
-  add("docs", "Developer docs", "--mode", "discuss");
-  for (const [id, on] of [
-    ["rate-limits", "tenant-schema"],
-    ["delivery-api", "tenant-schema"],
-    ["signing", "tenant-schema"],
-    ["retry-worker", "event-schema"],
-    ["retry-worker", "delivery-api"],
-    ["auth-check", "api-key-scheme"],
-    ["docs", "delivery"],
-  ]) {
-    atree(root, ["depends", id!, on!]);
+function seed(root: string, plan: SamplePlan): void {
+  atree(root, ["init", plan.feature]);
+  for (const p of plan.pieces) {
+    const kind = p.kind === "head" ? ["--kind", "head"] : ["--mode", p.mode];
+    atree(root, ["add", p.id, "--title", p.title, ...kind, ...(p.parent ? ["--parent", p.parent] : [])]);
   }
-  hook(root, "tenant-schema", "UserPromptSubmit", "building");
-  atree(root, ["done", "tenant-schema"]);
-  hook(root, "rate-limits", "UserPromptSubmit", "building");
-  hook(root, "delivery-api", "UserPromptSubmit", "building");
-  hook(root, "api-key-scheme", "Stop", "needs_you");
-  hook(root, "event-schema", "Notification", "needs_you", "permission_prompt");
+  for (const [id, on] of plan.depends) atree(root, ["depends", id, on]);
+  for (const [id, event] of plan.live) {
+    if (event === "building") hook(root, id, "UserPromptSubmit", "building");
+    else if (event === "needs_you") hook(root, id, "Stop", "needs_you");
+    else if (event === "permission") hook(root, id, "Notification", "needs_you", "permission_prompt");
+    else atree(root, ["done", id]);
+  }
 }
 
 /** What a pretend session does next from each status, with weights. Queued pieces start only when ready. */
@@ -125,7 +114,7 @@ function freePort(): Promise<number> {
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "atree-demo-")));
 spawnSync("git", ["init", "-q", "-b", "main"], { cwd: root, env: ENV });
-seed(root);
+seed(root, plan);
 
 const port = opts.port ?? String(await freePort());
 const serveEnv = { ...ENV, ATREE_PORT: port };

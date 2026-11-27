@@ -25556,6 +25556,10 @@ function newNode(input2, now2) {
 }
 function addNode(graph, node2) {
   if (graph.nodes.some((n) => n.id === node2.id)) throw new GraphError(`duplicate id "${node2.id}"`);
+  const parent = graph.nodes.find((n) => n.id === node2.parent);
+  if (parent?.kind === "thread" && parent.status === "done") {
+    throw new GraphError(`"${parent.id}" is done; a new piece under it would block nothing`);
+  }
   return { ...graph, nodes: [...graph.nodes, node2] };
 }
 function addDependency(graph, id, on, now2) {
@@ -25567,6 +25571,8 @@ function markDone(graph, id, now2) {
   const n = findNode(graph, id);
   if (n.kind === "head") throw new GraphError(`"${id}" is a head; its status comes from its children`);
   if (n.status === "done") return graph;
+  const open4 = graph.nodes.filter((c) => c.parent === id && !isDone(graph, c.id)).map((c) => c.id);
+  if (open4.length > 0) throw new GraphError(`"${id}" waits on its pieces ${open4.join(", ")}, not done yet`);
   return replaceNode(graph, { ...n, status: "done", updated_at: now2 });
 }
 function replaceNode(graph, node2) {
@@ -29912,11 +29918,14 @@ program2.command("done").argument("<id>").option("--summary <text>", "what the p
     const nodeId = parseNodeId(id);
     if (opts.summary !== void 0 && opts.summary.trim() === "") throw new GraphError("--summary needs text");
     const root = repo();
-    if (opts.summary !== void 0) {
-      markDone(load(root), nodeId, now());
-      writeSummary(root, nodeId, opts.summary);
-    }
-    update(root, (g) => markDone(g, nodeId, now()));
+    const summary = opts.summary;
+    update(root, (g) => {
+      const next = markDone(g, nodeId, now());
+      if (summary === void 0) return next;
+      if (next === g) throw new GraphError(`"${nodeId}" is already done; give --summary with the first done`);
+      writeSummary(root, nodeId, summary);
+      return next;
+    });
   })
 );
 program2.command("status").description("print the graph").action(command(() => void process.stdout.write(render(load(repo())))));
@@ -30014,6 +30023,8 @@ function describe3(graph, n) {
     parts.push(isDone(graph, n.id) ? "Done" : `Waiting ${done}/${total}`);
   } else {
     parts.push(n.status);
+    const children = graph.nodes.filter((c) => c.parent === n.id);
+    if (children.length > 0) parts.push(`${children.filter((c) => isDone(graph, c.id)).length}/${children.length} pieces done`);
     if (isReady(graph, n.id)) parts.push("ready");
   }
   parts.push(`unblocks ${unblocks(graph, n.id)}`);

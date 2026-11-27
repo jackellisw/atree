@@ -129,13 +129,16 @@ program
       const nodeId = parseNodeId(id);
       if (opts.summary !== undefined && opts.summary.trim() === "") throw new GraphError("--summary needs text");
       const root = repo();
-      if (opts.summary !== undefined) {
-        // Checked first so a refused done writes no summary. The summary goes in before the piece turns done,
-        // so whoever sees it done can also read what it decided.
-        markDone(store.load(root), nodeId, now());
-        store.writeSummary(root, nodeId, opts.summary);
-      }
-      store.update(root, (g) => markDone(g, nodeId, now()));
+      const summary = opts.summary;
+      store.update(root, (g) => {
+        const next = markDone(g, nodeId, now());
+        if (summary === undefined) return next;
+        // Sessions already told this piece is done would never hear a later summary, so it comes with the first done only.
+        if (next === g) throw new GraphError(`"${nodeId}" is already done; give --summary with the first done`);
+        // Written under the graph lock, before the piece turns done, so whoever sees it done can read what it decided.
+        store.writeSummary(root, nodeId, summary);
+        return next;
+      });
     }),
   );
 
@@ -276,6 +279,8 @@ function describe(graph: Graph, n: Node): string {
     parts.push(isDone(graph, n.id) ? "Done" : `Waiting ${done}/${total}`);
   } else {
     parts.push(n.status);
+    const children = graph.nodes.filter((c) => c.parent === n.id);
+    if (children.length > 0) parts.push(`${children.filter((c) => isDone(graph, c.id)).length}/${children.length} pieces done`);
     if (isReady(graph, n.id)) parts.push("ready");
   }
   parts.push(`unblocks ${unblocks(graph, n.id)}`);

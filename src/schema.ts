@@ -241,6 +241,10 @@ export function newNode(input: NewNode, now: string): Node {
 
 export function addNode(graph: Graph, node: Node): Graph {
   if (graph.nodes.some((n) => n.id === node.id)) throw new GraphError(`duplicate id "${node.id}"`);
+  const parent = graph.nodes.find((n) => n.id === node.parent);
+  if (parent?.kind === "thread" && parent.status === "done") {
+    throw new GraphError(`"${parent.id}" is done; a new piece under it would block nothing`);
+  }
   return { ...graph, nodes: [...graph.nodes, node] };
 }
 
@@ -254,6 +258,8 @@ export function markDone(graph: Graph, id: NodeId, now: string): Graph {
   const n = findNode(graph, id);
   if (n.kind === "head") throw new GraphError(`"${id}" is a head; its status comes from its children`);
   if (n.status === "done") return graph;
+  const open = graph.nodes.filter((c) => c.parent === id && !isDone(graph, c.id)).map((c) => c.id);
+  if (open.length > 0) throw new GraphError(`"${id}" waits on its pieces ${open.join(", ")}, not done yet`);
   return replaceNode(graph, { ...n, status: "done", updated_at: now });
 }
 

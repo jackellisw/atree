@@ -58,7 +58,7 @@ describe("init and add", () => {
     expect(readGraph(root).nodes).toHaveLength(1);
   });
 
-  test("add accepts a thread as parent, so a session can split its piece (DECISIONS.md change 5)", async () => {
+  test("add accepts a thread as parent, so a session can split its piece (DECISIONS.md change 6)", async () => {
     const root = await repoWithGraph();
     await ok(root, ["add", "a", "--title", "A", "--mode", "build"]);
     await ok(root, ["add", "b", "--title", "B", "--mode", "build", "--parent", "a"]);
@@ -220,6 +220,50 @@ describe("done", () => {
       expect(existsSync(summaryFile(root, id)), id).toBe(false);
     }
   });
+
+  test("refuses a thread whose pieces are not all done, and writes no summary", async () => {
+    const root = await repoWithGraph();
+    await ok(root, ["add", "t", "--title", "T", "--mode", "discuss"]);
+    await ok(root, ["add", "c1", "--title", "C1", "--mode", "build", "--parent", "t"]);
+    const r = await cli(root, ["done", "t", "--summary", "Decided."]);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toMatch(/waits on its pieces c1/);
+    expect(node(root, "t").status).toBe("queued");
+    expect(existsSync(summaryFile(root, "t"))).toBe(false);
+    await ok(root, ["done", "c1"]);
+    await ok(root, ["done", "t", "--summary", "Decided."]);
+    expect(node(root, "t").status).toBe("done");
+  });
+
+  test("refuses a summary for a piece that is already done, and keeps the first", async () => {
+    const root = await repoWithGraph();
+    await ok(root, ["add", "a", "--title", "A", "--mode", "build"]);
+    await ok(root, ["done", "a", "--summary", "First."]);
+    const r = await cli(root, ["done", "a", "--summary", "Second."]);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toMatch(/already done/);
+    expect(readFileSync(summaryFile(root, "a"), "utf8")).toBe("First.\n");
+    await ok(root, ["done", "a"]);
+  });
+
+  test("refuses a new piece under a thread that is already done", async () => {
+    const root = await repoWithGraph();
+    await ok(root, ["add", "t", "--title", "T", "--mode", "build"]);
+    await ok(root, ["done", "t"]);
+    const r = await cli(root, ["add", "late", "--title", "Late", "--mode", "build", "--parent", "t"]);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toMatch(/"t" is done/);
+    expect(readGraph(root).nodes.map((n) => n.id)).not.toContain("late");
+  });
+
+  test("status shows how many of a split thread's pieces are done", async () => {
+    const root = await repoWithGraph();
+    await ok(root, ["add", "t", "--title", "T", "--mode", "discuss"]);
+    await ok(root, ["add", "c1", "--title", "C1", "--mode", "build", "--parent", "t"]);
+    await ok(root, ["add", "c2", "--title", "C2", "--mode", "build", "--parent", "t"]);
+    await ok(root, ["done", "c1"]);
+    expect((await ok(root, ["status"])).stdout).toMatch(/^t {2}T {2}queued {2}1\/2 pieces done/m);
+  });
 });
 
 describe("derived values on a small graph", () => {
@@ -272,7 +316,7 @@ describe("derived values on a small graph", () => {
     await ok(root, ["add", "c2", "--title", "C2", "--mode", "build", "--parent", "p"]);
     expect(isReady(load(root), id("p"))).toBe(false);
     const status = (await ok(root, ["status"])).stdout;
-    expect(status).toMatch(/^p {2}P {2}queued {2}unblocks 0$/m);
+    expect(status).toMatch(/^p {2}P {2}queued {2}0\/2 pieces done {2}unblocks 0$/m);
     expect(status).toMatch(/^ {2}c1 {2}C1 {2}queued {2}ready/m);
     await ok(root, ["done", "c1"]);
     expect(isReady(load(root), id("p"))).toBe(false);

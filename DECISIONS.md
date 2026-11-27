@@ -143,11 +143,12 @@ These follow from the spec and the approved changes. None of them changes the sp
 - The panel fetches `/transcript/<id>` when it opens and again on each `activity` message for its piece, with at most one fetch in flight and one start per 750 ms, plus one more fetch 2 s after each, because `UserPromptSubmit` runs before Claude Code writes the prompt to the transcript. It needs no watcher of its own. A refresh that fails keeps the messages already on show and adds a small notice above them; the next good refresh clears it.
 - Each node carries the fixed card size as `initialWidth` and `initialHeight`. Without it React Flow hides a node it is given anew until it measures it again, so the click that follows the hover re-render landed on the pane.
 
+- Measured with the real plugin (`--plugin-dir`, haiku, interactive tmux session, 2026-11-27): after the parent's turn ended, `mark needs_you` and `await-rollup` both ran from Stop; `atree done` on its child woke the idle session about 2 s later. The thread showed `building` during the woken turn and `needs_you` after it, so a woken turn does update the status. The waiter removed its file, `told` held the child, and no waiter was left. With a bare report the woken session acknowledged it and stopped, so the wake text now ends with an instruction to carry on with the piece; with it, the session wrote the result into its work and raised a question the child's summary left open.
+
 ## Open items
 
 - A build piece holds its slot while it is `needs_you`, as the build queue sketch asks. A `--bg` session that ends its turn without running `atree done`, to ask a question or after an error, keeps the queue waiting until someone answers it or runs `done`.
 
-- A woken turn may not fire `UserPromptSubmit`, so a thread could stay `needs_you` while it works on a wake. The spike did not check this.
 - If Claude Code leaves an `await-rollup` running after its session exits, the waiter could record a roll-up as told that no session heard. The docs do not say, and no real session has tested it. A later session in the thread starts its own waiter, which replaces the old one.
 - `Notification` cannot be captured headlessly. The spike drives an interactive session in tmux to capture it, so the fixtures are real but the capture step is not a pure `claude -p` script.
 - A repo must be trusted in Claude Code before `launch` can start a `--bg` session. `launch` reports Claude's error as it is. It does not accept the trust prompt for the user. The plan-feature skill tells the user how to accept it.

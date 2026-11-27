@@ -40,7 +40,8 @@ export async function awaitRollUp(root: string, payload: HookPayload): Promise<s
       const graph = store.load(root);
       if (isDone(graph, thread.id)) return null;
       const text = rollUp(root, payload);
-      if (text !== "") return text;
+      // Woken with a bare report, a session acknowledged it and stopped (measured with a real session); it needs the ask.
+      if (text !== "") return `${text}\nThis woke you; nobody sent a message. Carry on with ${thread.id} using it: fold it into your work, or ask the user what it leaves open. Do not just acknowledge it.\n`;
       if (upstream(graph, thread.id).every((t) => t.status === "done") || Date.now() > giveUpAt) return null;
       await new Promise((r) => setTimeout(r, POLL_MS));
     }

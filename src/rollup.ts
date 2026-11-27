@@ -1,5 +1,5 @@
 import { type HookPayload, findThread } from "./hooks.js";
-import { isDone, upstream } from "./schema.js";
+import { type NodeId, isDone, upstream } from "./schema.js";
 import * as store from "./store.js";
 
 /**
@@ -24,30 +24,54 @@ const POLL_MS = 2000;
 /** Just under the await-rollup hook's timeout in plugin/hooks/hooks.json, so the waiter gives up before Claude Code kills it. */
 const GIVE_UP_MS = (86_400 - 60) * 1000;
 
+/** One look at the graph: wake the session with `text`, stop waiting, or look again after the next poll. */
+type Look = { kind: "wake"; text: string } | { kind: "stop" } | { kind: "wait" };
+
 /**
  * Waits until something the payload's thread waits on finishes, then returns `rollUp`'s text for it. Null when there is
- * nothing to wait for: no thread, the thread is done, nothing upstream is open, a newer waiter replaced this one, or time ran out.
+ * nothing to wait for: no thread, the thread is done or gone, nothing upstream is open, a newer waiter replaced this one,
+ * a signal ended it, or time ran out.
  */
 export async function awaitRollUp(root: string, payload: HookPayload): Promise<string | null> {
   const thread = findThread(store.load(root), root, payload);
   if (!thread) return null;
+  const release = () => store.releaseWaiter(root, thread.id, process.pid);
+  const quit = () => {
+    release();
+    process.exit(0);
+  };
+  process.once("SIGTERM", quit);
+  process.once("SIGHUP", quit);
   store.claimWaiter(root, thread.id, { pid: process.pid, session_id: payload.session_id, at: new Date().toISOString() });
   const giveUpAt = Date.now() + GIVE_UP_MS;
   try {
     for (;;) {
-      if (store.waiterPid(root, thread.id) !== process.pid) return null;
-      const graph = store.load(root);
-      if (isDone(graph, thread.id)) return null;
-      const text = rollUp(root, payload);
-      // Woken with a bare report, a session acknowledged it and stopped (measured with a real session); it needs the ask.
-      // A waiter from an earlier Stop can fire mid-turn, so the text does not say the session was idle.
-      if (text !== "") {
-        return `${text}\nA piece ${thread.id} waits on has finished. Carry on with ${thread.id} using it: fold it into your work, or ask the user what it leaves open. Do not just acknowledge it.\n`;
-      }
-      if (upstream(graph, thread.id).every((t) => t.status === "done") || Date.now() > giveUpAt) return null;
+      const look = lookOnce(root, payload, thread.id);
+      if (look.kind === "wake") return look.text;
+      if (look.kind === "stop" || Date.now() > giveUpAt) return null;
       await new Promise((r) => setTimeout(r, POLL_MS));
     }
   } finally {
-    store.releaseWaiter(root, thread.id, process.pid);
+    process.off("SIGTERM", quit);
+    process.off("SIGHUP", quit);
+    release();
+  }
+}
+
+/** A graph that cannot be read right now, or a lock that times out, is worth another look; a graph that is gone is not. */
+function lookOnce(root: string, payload: HookPayload, id: NodeId): Look {
+  try {
+    if (store.waiterPid(root, id) !== process.pid) return { kind: "stop" };
+    const graph = store.load(root);
+    if (!graph.nodes.some((n) => n.id === id) || isDone(graph, id)) return { kind: "stop" };
+    const text = rollUp(root, payload);
+    // Woken with a bare report, a session acknowledged it and stopped (measured with a real session); it needs the ask.
+    // A waiter from an earlier Stop can fire mid-turn, so the text does not say the session was idle.
+    if (text !== "") {
+      return { kind: "wake", text: `${text}\nA piece ${id} waits on has finished. Carry on with ${id} using it: fold it into your work, or ask the user what it leaves open. Do not just acknowledge it.\n` };
+    }
+    return upstream(graph, id).every((t) => t.status === "done") ? { kind: "stop" } : { kind: "wait" };
+  } catch (err) {
+    return err instanceof store.NoGraph ? { kind: "stop" } : { kind: "wait" };
   }
 }

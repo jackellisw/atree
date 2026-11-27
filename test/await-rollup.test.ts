@@ -1,8 +1,8 @@
 import type { ChildProcess } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
-import { type Result, cli, hookArgs, ok, payload, pluginHooks, startCli, tempDir, tempRepo, worktreeDir } from "./helpers.js";
+import { type Result, cli, graphPath, graphText, hookArgs, ok, payload, pluginHooks, startCli, tempDir, tempRepo, worktreeDir } from "./helpers.js";
 
 const S1 = "11111111-1111-4111-8111-111111111111";
 const S2 = "22222222-2222-4222-8222-222222222222";
@@ -130,6 +130,31 @@ describe("await-rollup wakes a session when a piece it waits on finishes", () =>
     await waiting(root, "worker", waiter.pid);
     await ok(root, ["done", "worker"]);
     expectQuietSuccess(await within(waiter.result, 8_000, "the waiter's exit"));
+  });
+});
+
+describe("await-rollup copes with what happens while it waits", () => {
+  test("keeps waiting through a graph.json that is broken for a poll, and still wakes after", async () => {
+    const root = await splitPiece();
+    const waiter = startWaiter(root);
+    await waiting(root, "policy", waiter.pid);
+    const good = graphText(root);
+    writeFileSync(graphPath(root), "{ not json");
+    await new Promise((r) => setTimeout(r, 2_500));
+    writeFileSync(graphPath(root), good);
+    await ok(root, ["done", "backoff", "--summary", "Decided after the glitch."]);
+    const r = await within(waiter.result, 8_000, "the wake");
+    expect(r.code).toBe(2);
+    expect(r.stderr).toContain("Decided after the glitch.");
+  });
+
+  test.each(["SIGTERM", "SIGHUP"] as const)("%s ends a waiting await-rollup with exit 0 and removes its record", async (signal) => {
+    const root = await splitPiece();
+    const waiter = startWaiter(root);
+    await waiting(root, "policy", waiter.pid);
+    process.kill(waiter.pid, signal);
+    expectQuietSuccess(await within(waiter.result, 8_000, "the waiter's exit"));
+    expect(existsSync(join(root, ".atree", "waiters", "policy.json"))).toBe(false);
   });
 });
 

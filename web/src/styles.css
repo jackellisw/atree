@@ -1,8 +1,3 @@
-/*
- * The plan as one quiet structure. Only what needs you is bright: amber outlines on the pieces
- * waiting on you and amber links along everything they block. Dependencies are dashed magenta.
- * Green and cyan appear only in status marks and words. Light is the paper chart, dark the display.
- */
 :root {
   color-scheme: light;
   --canvas: #f4f6f8;
@@ -100,8 +95,6 @@ code {
   height: 100%;
 }
 
-/* Top bar */
-
 .bar {
   display: flex;
   flex-wrap: wrap;
@@ -173,8 +166,6 @@ h1 {
   border-bottom: 1px solid var(--amber);
   color: var(--title);
 }
-
-/* Filter row: the tree to show, then the queues ranked by unblocks. */
 
 .filters {
   display: flex;
@@ -278,8 +269,6 @@ h1 {
   color: var(--title);
 }
 
-/* Status marks */
-
 .glyph {
   flex: none;
   width: 12px;
@@ -326,8 +315,6 @@ h1 {
   color: var(--ink);
 }
 
-/* Map */
-
 .map {
   position: relative;
   flex: 1;
@@ -366,7 +353,6 @@ h1 {
   stroke: var(--link-done);
 }
 
-/* A dependency that is already met is history: it stays visible but steps back. */
 .link--depends.link--done path {
   stroke: color-mix(in srgb, var(--plan) 30%, var(--canvas));
 }
@@ -395,8 +381,6 @@ h1 {
 .placeholder p {
   color: var(--muted);
 }
-
-/* Cards: small and outlined, so the plan reads as one structure. */
 
 .card {
   position: relative;
@@ -475,8 +459,6 @@ h1 {
 .card.tone--done .card__title {
   color: var(--muted);
 }
-
-/* The one unprompted motion: a piece whose state just changed flashes once. */
 
 .flash {
   position: absolute;

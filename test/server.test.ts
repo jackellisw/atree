@@ -28,9 +28,7 @@ afterEach(async () => {
   for (const pid of detachedPids.splice(0)) {
     try {
       process.kill(pid);
-    } catch {
-      // already gone
-    }
+    } catch {}
   }
 });
 
@@ -47,7 +45,6 @@ async function repoWithGraph(): Promise<string> {
   return root;
 }
 
-/** Reads server-sent events from /events, one parsed `data:` payload at a time. */
 async function subscribe(port: number) {
   const controller = new AbortController();
   const res = await fetch(`http://127.0.0.1:${port}/events`, { signal: controller.signal });
@@ -181,7 +178,6 @@ describe("serve", () => {
   });
 });
 
-/** A stand-in browser: `open` runs $BROWSER <url>, and this records the url instead of opening a window. */
 function stubBrowser(): { env: Record<string, string>; opened: () => string | null } {
   const dir = tempDir();
   const log = join(dir, "opened.txt");
@@ -210,7 +206,6 @@ describe("open", () => {
     const h = await health(port);
     if (h) detachedPids.push(h.pid);
     expect(r.code).toBe(0);
-    // The server outlives the `open` process that started it.
     expect(h).toMatchObject({ ok: true, root });
     expect(await waitFor(browser.opened)).toBe(`http://127.0.0.1:${port}/`);
   });

@@ -3,18 +3,13 @@ import { spawnSync } from "node:child_process";
 import { type Graph, GraphError, type NodeId, SessionId, type Thread, isDone, isReady, replaceNode } from "./schema.js";
 import * as store from "./store.js";
 
-/** How one ready thread starts. Discuss sessions get a session id we choose; `--bg` picks its own. */
+/** Discuss sessions get a session id we choose; `--bg` picks its own. */
 export type Launch =
   | { mode: "discuss"; id: NodeId; sessionId: SessionId; claudeArgs: string[] }
   | { mode: "build"; id: NodeId; claudeArgs: string[] };
 
-/** The tmux session discuss pieces open in when `launch` runs outside tmux. */
 const TMUX_SESSION = "atree";
 
-/**
- * Plans the launch of `id` and returns the graph to save before spawning: a discuss thread gets
- * `sessionId` recorded on it. Refuses anything but a ready thread. Pure.
- */
 export function planLaunch(
   graph: Graph,
   id: NodeId,
@@ -59,11 +54,7 @@ function launchPrompt(feature: string, n: Thread, brief: string | null): string 
   ].join("\n\n");
 }
 
-/**
- * The tmux command that runs claude in a new window named after the piece, without selecting it:
- * in the current tmux session, else in the `atree` session, which is created when missing.
- * With several arguments after `--`, tmux runs claude directly, so the prompt needs no quoting.
- */
+/** With several arguments after `--`, tmux runs claude directly, so the prompt needs no quoting. */
 function tmuxArgs(where: "current" | "existing" | "new", id: NodeId, root: string, claudeArgs: string[]): string[] {
   const run = ["-n", id, "-c", root, "--", "claude", ...claudeArgs];
   if (where === "current") return ["new-window", "-d", ...run];
@@ -71,7 +62,6 @@ function tmuxArgs(where: "current" | "existing" | "new", id: NodeId, root: strin
   return ["new-session", "-d", "-s", TMUX_SESSION, ...run];
 }
 
-/** Records the session id under the lock, then starts the session from the repo root. Returns what to print. */
 export function launch(root: string, id: NodeId, env: NodeJS.ProcessEnv): string {
   const brief = store.readBrief(root, id);
   const sessionId = SessionId.parse(randomUUID());

@@ -16,11 +16,6 @@ type Stubs = {
   calls: (tool: "claude" | "tmux") => Call[];
 };
 
-/**
- * A folder of stub `claude` and `tmux` executables, first on PATH, plus an `atree` that runs
- * the built CLI. Each stub appends its argv and cwd as one JSON line to <tool>.log and runs nothing.
- * `tmux` is the TMUX variable the CLI sees; "" means outside tmux.
- */
 function stubs(opts: { tmux?: string; tmuxHasSession?: boolean; claudeExit?: number } = {}): Stubs {
   const dir = tempDir();
   const log = (tool: string) => join(dir, `${tool}.log`);
@@ -37,7 +32,6 @@ process.exit(${exit});
     chmodSync(file, 0o755);
   };
   stub("claude", String(opts.claudeExit ?? 0));
-  // has-session answers whether an "atree" tmux session exists; every other call succeeds.
   stub("tmux", `argv[0] === "has-session" ? ${opts.tmuxHasSession ? 0 : 1} : 0`);
   const shim = join(dir, "atree");
   writeFileSync(shim, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(CLI)} "$@"\n`);
@@ -47,7 +41,6 @@ process.exit(${exit});
     PATH: `${dir}${delimiter}${process.env.PATH ?? ""}`,
     TMUX: opts.tmux ?? "/tmp/tmux-test/default,1,0",
   };
-  // Fail loudly, before anything runs, if a real claude or tmux would win over the stubs.
   const resolved = execFileSync("sh", ["-c", "command -v claude; command -v tmux; command -v atree"], {
     env: { ...ENV, ...env },
     encoding: "utf8",
@@ -65,14 +58,12 @@ process.exit(${exit});
   return { env, calls };
 }
 
-/** The one fenced ```sh block in plan-feature/SKILL.md: the worked example. */
 function workedExample(): string {
   const blocks = [...readFileSync(SKILL, "utf8").matchAll(/^```sh\n([\s\S]*?)^```$/gm)].map((m) => m[1] ?? "");
   expect(blocks, "plan-feature/SKILL.md has exactly one ```sh block").toHaveLength(1);
   return blocks[0]!;
 }
 
-/** Runs the worked example in a fresh repo with the stubs on PATH, as the planning session would. */
 function runExample(s: Stubs): { root: string; status: string } {
   const root = tempRepo();
   const r = spawnSync("sh", ["-e", "-c", workedExample()], { cwd: root, env: { ...ENV, ...s.env }, encoding: "utf8" });
@@ -80,7 +71,6 @@ function runExample(s: Stubs): { root: string; status: string } {
   return { root, status: r.stdout };
 }
 
-/** The ids that `atree status` marks ready: what the skill tells the session to launch. */
 function readyIds(status: string): string[] {
   return status
     .split("\n")
@@ -92,7 +82,6 @@ function launch(root: string, id: string, s: Stubs) {
   return cli(root, ["launch", id], undefined, s.env);
 }
 
-/** `atree depends a b` lines in the worked example, as [a, b] pairs. */
 function exampleDepends(): [string, string][] {
   return [...workedExample().matchAll(/^atree depends (\S+) (\S+)\s*$/gm)].map((m) => [m[1]!, m[2]!]);
 }
@@ -114,7 +103,6 @@ describe("phase 3: the planning skill's worked example", () => {
     const ready = readyIds(status);
     expect(ready).toHaveLength(2);
     expect(ready.map((id) => node(root, id).mode).sort()).toEqual(["build", "discuss"]);
-    // Writing the plan runs nothing.
     expect(s.calls("claude")).toEqual([]);
     expect(s.calls("tmux")).toEqual([]);
   });
@@ -145,7 +133,6 @@ describe("phase 3: the planning skill's worked example", () => {
     expect(claude[0]!.argv).not.toContain("--session-id");
     expect(claude[0]!.cwd).toBe(root);
 
-    // Status stays queued until the session's first prompt fires the UserPromptSubmit hook.
     expect(node(root, discuss).status).toBe("queued");
     expect(node(root, build)).toMatchObject({ status: "queued", session_id: null });
   });
@@ -172,7 +159,6 @@ describe("phase 3: the planning skill's worked example", () => {
     const unknown = await launch(root, "no-such-piece", s);
     expect(unknown.code).toBe(1);
     expect(unknown.stderr).toMatch(/unknown id "no-such-piece"/);
-    // A refused launch saves no session id.
     expect(graphText(root)).toBe(before);
 
     await ok(root, ["done", ready[0]!]);

@@ -1,11 +1,8 @@
-// The phase 2 check: serve, load the page, mark from real hook fixtures, and watch the page follow
-// along without a reload. The Needs-you queue is sorted by unblocks.
 import type { ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { expect, test } from "@playwright/test";
 import { freePort, hookMarkArgs, ok, startServe, stopServe, tempRepo, worktreeDir } from "../helpers.js";
 
-/** A real phase 0 payload with its cwd pointed at node `id`'s worktree, and the mark args hooks.json runs for it. */
 function fixture(file: string, root: string, id: string): { args: string[]; input: string } {
   const raw = JSON.parse(readFileSync(new URL(`../fixtures/hooks/${file}`, import.meta.url), "utf8"));
   const args = hookMarkArgs(raw);
@@ -20,8 +17,6 @@ test.afterEach(async () => {
 });
 
 test("statuses update live and the Needs-you queue is sorted by unblocks", async ({ page }) => {
-  // schema unblocks 2 (worker waits on it, and the head waits on both); api unblocks 1 (the head).
-  // By id, api sorts first; by unblocks, schema does.
   const root = tempRepo();
   await ok(root, ["init", "Webhook delivery"]);
   await ok(root, ["add", "webhooks", "--kind", "head", "--title", "Webhooks"]);
@@ -39,7 +34,6 @@ test("statuses update live and the Needs-you queue is sorted by unblocks", async
   await expect(page.getByTestId("status-webhooks")).toHaveText("Waiting 0/2");
   await expect(page.getByTestId("needs-you").getByRole("listitem")).toHaveCount(0);
 
-  // A reload would drop this marker.
   await page.evaluate(() => ((window as unknown as { marker: string }).marker = "same page"));
 
   const prompt = fixture("p-worktree.UserPromptSubmit.2026-11-27T13-28-09-539Z.json", root, "api");

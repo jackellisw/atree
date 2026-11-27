@@ -1,6 +1,3 @@
-// Writes SCHEMA.md: the graph format for other harnesses, with the JSON Schema generated from
-// the zod schema in src/schema.ts. `npm run schema` runs it; test/package.test.ts fails when
-// SCHEMA.md differs from its output.
 import { writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";

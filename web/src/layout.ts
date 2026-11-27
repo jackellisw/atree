@@ -2,15 +2,12 @@ import type { Graph, Node, NodeId } from "../../src/schema.js";
 
 export const NODE = { width: 208, height: 76 };
 const GAP = { x: 18, y: 56, tree: 72 };
-/** The width a link reserves in each row it passes through, so it never runs behind a card. */
 const LANE = 10;
 
 export type Point = { x: number; y: number };
 export type Link = { id: string; source: NodeId; target: NodeId; kind: "parent" | "depends" };
-/** Where each card's top-left corner sits, and the points each link passes through. */
 export type Plan = { positions: Map<NodeId, Point>; paths: Map<string, Point[]> };
 
-/** The top of a node's parent chain. */
 export function rootOf(graph: Graph, id: NodeId): NodeId {
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
   let n = byId.get(id)!;
@@ -18,24 +15,12 @@ export function rootOf(graph: Graph, id: NodeId): NodeId {
   return n.id;
 }
 
-/** Nodes with no parent, in plan order. Each one tops a tree. */
 export function roots(graph: Graph): Node[] {
   return graph.nodes.filter((n) => n.parent === null);
 }
 
-/** A card, or a lane: the slot that one source's longer links of one kind share in a row they cross. */
 type Item = { id: string; width: number; above: Set<string>; below: Set<string> };
 
-/**
- * Top-down trees, one per root, side by side in plan order. A node sits one row below its parent,
- * and a thread also sits below everything it depends on, so each tree reads in work order. Heads
- * place by their parent only: a head may depend on a node below one of its own children, and
- * placing it below that node would put it below itself.
- *
- * Within a tree, links that span rows run through lanes, so they never pass behind a card, and
- * rows are ordered by where each item's neighbours sit: sweeping down, then up, then down again
- * weighing both sides, which pulls a lane toward where its link is going as well as where it began.
- */
 export function layout(graph: Graph): Plan {
   const byId = new Map(graph.nodes.map((n) => [n.id, n]));
   const depth = new Map<NodeId, number>();
@@ -50,7 +35,7 @@ export function layout(graph: Graph): Plan {
   };
   const all = links(graph);
   const row = new Map<string, number>(graph.nodes.map((n) => [n.id, depthOf(n.id)]));
-  const lanes = new Map<string, string[]>(); // link id -> the lanes it runs through, top to bottom
+  const lanes = new Map<string, string[]>();
   const centre = new Map<string, number>();
   let left = 0;
 
@@ -122,7 +107,6 @@ export function layout(graph: Graph): Plan {
   return { positions, paths };
 }
 
-/** A smooth SVG path through the points: straight down through each lane, curved between rows. */
 export function curve(points: Point[]): string {
   let d = `M ${points[0]!.x} ${points[0]!.y}`;
   for (let i = 1; i < points.length; i++) {
@@ -133,7 +117,6 @@ export function curve(points: Point[]): string {
   return d;
 }
 
-/** Solid links from a head down to each child, dashed links from a dependency to the node that waits on it. */
 export function links(graph: Graph): Link[] {
   return graph.nodes.flatMap((n) => [
     ...(n.parent === null ? [] : [{ id: `parent:${n.id}`, source: n.parent, target: n.id, kind: "parent" as const }]),

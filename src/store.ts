@@ -1,4 +1,3 @@
-// The only module that writes under .atree/: graph.json and the piece briefs.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -61,10 +60,6 @@ export function init(root: string, feature: string): Graph {
   });
 }
 
-/**
- * Lock, load, apply fn, validate, write to a temp file and rename it over graph.json.
- * When fn returns the graph it was given, nothing is written.
- */
 export function update(root: string, fn: (graph: Graph) => Graph): Graph {
   if (!existsSync(graphFile(root))) throw new NoGraph(`no graph at ${graphFile(root)}; run atree init first`);
   return withLock(root, () => {
@@ -81,7 +76,6 @@ function write(root: string, graph: Graph): void {
   writeThenRename(graphFile(root), JSON.stringify(graph, null, 2) + "\n");
 }
 
-/** A piece's brief: what it does and which files it owns. Kept beside graph.json, not in it. */
 export function writeBrief(root: string, id: NodeId, text: string): void {
   mkdirSync(dirname(briefFile(root, id)), { recursive: true });
   writeThenRename(briefFile(root, id), text.trim() + "\n");

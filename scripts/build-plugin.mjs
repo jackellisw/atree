@@ -1,9 +1,3 @@
-// Builds the CLI the plugin ships: <out>/atree, one file with every dependency inlined, and
-// <out>/web, the viewer, which `atree serve` finds next to the bundle. The plugin is installed
-// from git with nothing else, so `npm run build:plugin` writes plugin/bin and it is committed.
-// test/package.test.ts builds into a temp dir and fails when plugin/bin differs.
-//
-// Usage: node scripts/build-plugin.mjs <out>. Needs dist/web, so run `npm run build:dist` first.
 import { chmodSync, cpSync, existsSync, renameSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";

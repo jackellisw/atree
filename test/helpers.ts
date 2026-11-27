@@ -7,7 +7,6 @@ import { fileURLToPath } from "node:url";
 
 export const CLI = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 
-// Keep the user's git config (hooks, signing, templates) out of the temp repos.
 export const ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 
 export type Result = { code: number | null; stdout: string; stderr: string };
@@ -24,7 +23,6 @@ export function git(cwd: string, ...args: string[]): string {
   });
 }
 
-/** A fresh git repo with one commit, so `git worktree add` works in it. */
 export function tempRepo(): string {
   const root = tempDir();
   git(root, "init", "-q", "-b", "main");
@@ -32,7 +30,6 @@ export function tempRepo(): string {
   return root;
 }
 
-/** Runs the built CLI as a real child process. `env` adds to the test environment. */
 export function cli(cwd: string, args: string[], input?: string, env: Record<string, string> = {}): Promise<Result> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [CLI, ...args], { cwd, env: { ...ENV, ...env } });
@@ -46,7 +43,6 @@ export function cli(cwd: string, args: string[], input?: string, env: Record<str
   });
 }
 
-/** Runs the CLI and fails the test unless it exits 0. */
 export async function ok(cwd: string, args: string[], input?: string): Promise<Result> {
   const r = await cli(cwd, args, input);
   if (r.code !== 0) throw new Error(`atree ${args.join(" ")} exited ${r.code}: ${r.stderr}`);
@@ -94,13 +90,8 @@ const hooksJson: { hooks: Record<string, HookEntry[]> } = JSON.parse(
   readFileSync(fileURLToPath(new URL("../plugin/hooks/hooks.json", import.meta.url)), "utf8"),
 );
 
-/** How every hooks.json command starts: the plugin's bundled CLI, found through CLAUDE_PLUGIN_ROOT. */
 const PLUGIN_CLI = 'node "${CLAUDE_PLUGIN_ROOT}/bin/atree" ';
 
-/**
- * The CLI arguments plugin/hooks/hooks.json runs for a hook payload, or null when no entry
- * matches (an event it does not wire, or a Notification type its matcher leaves out).
- */
 export function hookMarkArgs(raw: { hook_event_name: string; notification_type?: string }): string[] | null {
   const entry = (hooksJson.hooks[raw.hook_event_name] ?? []).find(
     (e) => e.matcher === undefined || new RegExp(`^(${e.matcher})$`).test(raw.notification_type ?? ""),
@@ -111,7 +102,6 @@ export function hookMarkArgs(raw: { hook_event_name: string; notification_type?:
   return command.slice(PLUGIN_CLI.length).split(" ");
 }
 
-/** A port nothing listens on right now, so tests never use 4317 or each other's servers. */
 export function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const srv = createServer();
@@ -125,7 +115,6 @@ export function freePort(): Promise<number> {
 
 export type Health = { ok: true; root: string; pid: number };
 
-/** GET /health, or null when nothing answers. */
 export async function health(port: number): Promise<Health | null> {
   try {
     const res = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) });
@@ -145,7 +134,6 @@ export async function waitForHealth(port: number, timeoutMs = 10_000): Promise<H
   }
 }
 
-/** Starts `atree serve` on `port` in `cwd` and waits until /health answers. Stop it with stopServe. */
 export async function startServe(cwd: string, port: number): Promise<ChildProcess> {
   const child = spawn(process.execPath, [CLI, "serve"], {
     cwd,
@@ -161,7 +149,6 @@ export async function startServe(cwd: string, port: number): Promise<ChildProces
   return child;
 }
 
-/** Kills a server process and waits for it to exit. */
 export function stopServe(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
   return new Promise((resolve) => {

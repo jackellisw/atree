@@ -5,7 +5,6 @@ import { cli, git, graphPath, node, ok, payload, readGraph, tempRepo, worktreeDi
 
 const S1 = "33333333-3333-4333-8333-333333333333";
 
-/** A repo with a real git worktree for node `id` at .claude/worktrees/<id>. */
 function repoWithWorktree(id: string): { root: string; wt: string } {
   const root = tempRepo();
   const wt = worktreeDir(root, id);

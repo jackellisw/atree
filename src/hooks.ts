@@ -3,7 +3,6 @@ import { relative, sep } from "node:path";
 import { z } from "zod";
 import { type Graph, type MarkStatus, NodeId, SessionId, replaceNode } from "./schema.js";
 
-/** The fields atree reads from a Claude Code hook payload on stdin. Other fields are ignored. */
 export const HookPayload = z.object({
   session_id: SessionId,
   cwd: z.string(),
@@ -11,7 +10,6 @@ export const HookPayload = z.object({
 });
 export type HookPayload = z.infer<typeof HookPayload>;
 
-/** `<id>` when cwd is <root>/.claude/worktrees/<id> or a folder inside it. */
 function worktreeNodeId(root: string, cwd: string): NodeId | null {
   const real = existsSync(cwd) ? realpathSync(cwd) : cwd;
   const [a, b, id] = relative(root, real).split(sep);
@@ -21,9 +19,8 @@ function worktreeNodeId(root: string, cwd: string): NodeId | null {
 }
 
 /**
- * Applies a hook event. Finds the thread by session_id, or else by the worktree name in cwd and
+ * Finds the thread by session_id, or else by the worktree name in cwd and
  * records the session on it (DECISIONS.md change 1). A done node never changes (change 2).
- * Returns the same graph when nothing changes.
  */
 export function applyMark(graph: Graph, root: string, payload: HookPayload, status: MarkStatus, now: string): Graph {
   const threads = graph.nodes.filter((n) => n.kind === "thread");

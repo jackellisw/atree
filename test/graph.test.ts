@@ -171,7 +171,6 @@ describe("done", () => {
 });
 
 describe("derived values on a small graph", () => {
-  // api (head) has children schema and routes; routes depends on schema; ui depends on api.
   async function smallGraph(): Promise<string> {
     const root = await repoWithGraph();
     await ok(root, ["add", "api", "--title", "API", "--kind", "head"]);
@@ -187,9 +186,9 @@ describe("derived values on a small graph", () => {
 
   test("unblocks counts every node that waits on this one, directly or through others", async () => {
     const g = load(await smallGraph());
-    expect(unblocks(g, id("schema"))).toBe(3); // routes, api, ui
-    expect(unblocks(g, id("routes"))).toBe(2); // api, ui
-    expect(unblocks(g, id("api"))).toBe(1); // ui
+    expect(unblocks(g, id("schema"))).toBe(3);
+    expect(unblocks(g, id("routes"))).toBe(2);
+    expect(unblocks(g, id("api"))).toBe(1);
     expect(unblocks(g, id("ui"))).toBe(0);
   });
 

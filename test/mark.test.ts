@@ -145,7 +145,6 @@ describe("concurrency", () => {
 });
 
 describe("every phase 0 fixture maps to the right status", () => {
-  // From the spec's status table: UserPromptSubmit -> building; Notification and Stop -> needs_you.
   const EXPECTED: Record<string, string> = {
     UserPromptSubmit: "building",
     Notification: "needs_you",
@@ -159,11 +158,9 @@ describe("every phase 0 fixture maps to the right status", () => {
     expect([...events].sort()).toEqual(Object.keys(EXPECTED).sort());
   });
 
-  // Each fixture goes through the real wiring: the mark arguments plugin/hooks/hooks.json runs for it.
   test.each(fixtures)("%s", async (file) => {
     const raw = JSON.parse(readFileSync(join(dir, file), "utf8"));
     const root = await repoWithThreads("piece");
-    // The captured cwd pointed at a deleted temp repo; point it at this repo's worktree for "piece".
     const input = JSON.stringify({ ...raw, cwd: worktreeDir(root, "piece") });
     const args = hookMarkArgs(raw);
     expect(args).not.toBeNull();

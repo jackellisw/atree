@@ -1,6 +1,3 @@
-// Phase 4: what ships. The npm tarball, the plugin as `claude plugin install` lays it out, and
-// SCHEMA.md. Nothing here starts a Claude session: the only claude calls are `claude plugin`
-// management subcommands, run with no credentials and no route to anything but 127.0.0.1.
 import { type ChildProcess, execFile, execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -39,8 +36,6 @@ describe("the npm package", () => {
     const repo = tempRepo();
     const port = await freePort();
     const browser = stubBrowser();
-    // A cache of its own, so npx installs atree-cli and its dependencies from scratch and the
-    // user's ~/.npm is never read or written.
     const env = { ...ENV, npm_config_cache: tempDir(), npm_config_update_notifier: "false", ATREE_PORT: String(port), ...browser.env };
     const npx = async (...args: string[]) =>
       (await run("npx", ["--yes", "--package", tgz, "atree", ...args], { cwd: repo, env, encoding: "utf8" })).stdout;
@@ -75,8 +70,6 @@ describe.skipIf(CLAUDE === null)("the plugin as claude plugin install lays it ou
   test("validates, installs from a git marketplace, and its hooks and bin/atree work with no atree on PATH", async () => {
     const claude = isolatedClaude(CLAUDE!);
 
-    // This checkout's marketplace and plugin, as a git repo that claude clones over HTTP, the way
-    // it clones github.com/<owner>/atree. Install then copies plugin/ into the cache.
     const source = tempRepo();
     for (const dir of [".claude-plugin", "plugin"]) cpSync(join(ROOT, dir), join(source, dir), { recursive: true });
     git(source, "add", "-A");
@@ -131,22 +124,17 @@ describe.skipIf(CLAUDE === null)("the plugin as claude plugin install lays it ou
   }, 120_000);
 });
 
-// ---- helpers ----
-
 const stopAfterAll: (() => Promise<void>)[] = [];
 afterAll(async () => {
   await Promise.all(stopAfterAll.map((stop) => stop()));
 });
 
-/** Packs this checkout as npm would publish it and returns the tarball's path. */
 function npmPack(): string {
   const dest = tempDir();
-  // dist/ is already built by test/global-setup.ts; --ignore-scripts skips the prepack rebuild.
   execFileSync("npm", ["pack", "--ignore-scripts", "--pack-destination", dest], { cwd: ROOT, env: ENV, stdio: "ignore" });
   return join(dest, `${pkg.name}-${pkg.version}.tgz`);
 }
 
-/** /health answers for `repo`, the viewer and its fonts load, and then the server is stopped. */
 async function expectViewer(port: number, repo: string): Promise<void> {
   const h = await health(port);
   expect(h).toMatchObject({ ok: true, root: repo });
@@ -164,13 +152,12 @@ async function stopPid(pid: number, port: number): Promise<void> {
   try {
     process.kill(pid);
   } catch {
-    return; // already gone
+    return;
   }
   const deadline = Date.now() + 5000;
   while ((await health(port)) !== null && Date.now() < deadline) await new Promise((r) => setTimeout(r, 50));
 }
 
-/** A stand-in browser that records the url instead of opening a window. */
 function stubBrowser(): { env: { BROWSER: string }; opened: () => string | null } {
   const dir = tempDir();
   const log = join(dir, "opened.txt");
@@ -180,7 +167,6 @@ function stubBrowser(): { env: { BROWSER: string }; opened: () => string | null 
   return { env: { BROWSER: script }, opened: () => (existsSync(log) ? readFileSync(log, "utf8") : null) };
 }
 
-/** Each file under `dir` by relative path, with its sha256 and whether it is executable. */
 function tree(dir: string): Record<string, string> {
   const out: Record<string, string> = {};
   const walk = (d: string) => {
@@ -198,8 +184,8 @@ function tree(dir: string): Record<string, string> {
 }
 
 /**
- * The real claude executable, or null when there is none. mise's command wrapper resolves the
- * tool from the config under HOME, so it fails under the temp HOME; ask mise for the binary instead.
+ * mise's command wrapper resolves the tool from the config under HOME, so it fails under the temp
+ * HOME; ask mise for the binary instead.
  */
 function claudeBinary(): string | null {
   if (process.env.ATREE_TEST_CLAUDE) return process.env.ATREE_TEST_CLAUDE;
@@ -207,21 +193,13 @@ function claudeBinary(): string | null {
     try {
       const found = execFileSync("sh", ["-c", cmd], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
       if (found) return realpathSync(found);
-    } catch {
-      // try the next way
-    }
+    } catch {}
   }
   return null;
 }
 
 type Claude = ((...args: string[]) => Promise<string>) & { configDir: string };
 
-/**
- * Runs `claude` with a temp HOME and CLAUDE_CONFIG_DIR, so the user's ~/.claude is never read or
- * written. The environment is built from nothing: no credentials and no CLAUDE_* variables from a
- * parent session. Every proxy points at a closed port, so only 127.0.0.1 is reachable: a command
- * that tried to call a model would fail instead of spending tokens.
- */
 function isolatedClaude(bin: string): Claude {
   const home = tempDir();
   const configDir = join(home, ".claude");
@@ -250,10 +228,7 @@ function isolatedClaude(bin: string): Claude {
   return Object.assign(claude, { configDir });
 }
 
-/**
- * Serves the bare repos under `root` over git's smart HTTP protocol (git http-backend as CGI).
- * claude clones marketplaces shallow, which the dumb HTTP protocol cannot do.
- */
+/** claude clones marketplaces shallow, which the dumb HTTP protocol cannot do. */
 async function serveGit(root: string): Promise<{ port: number }> {
   const server: Server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://127.0.0.1");
@@ -292,10 +267,6 @@ async function serveGit(root: string): Promise<{ port: number }> {
   return { port };
 }
 
-/**
- * PATH with every folder that holds an `atree` removed, plus a folder that holds only `node`,
- * so the hooks can run node and nothing can fall back to an installed atree.
- */
 function pathWithoutAtree(): string {
   const nodeDir = tempDir();
   symlinkSync(process.execPath, join(nodeDir, "node"));
@@ -317,7 +288,6 @@ function fixture(prefix: string): HookPayload {
   return JSON.parse(readFileSync(join(dir, file), "utf8"));
 }
 
-/** The command hooks.json runs for this payload, matching Notification types the way Claude Code does. */
 function hookCommand(hooks: HooksFile["hooks"], raw: HookPayload): string {
   const entry = (hooks[raw.hook_event_name] ?? []).find(
     (e) => e.matcher === undefined || new RegExp(`^(${e.matcher})$`).test(raw.notification_type ?? ""),

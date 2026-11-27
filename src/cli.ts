@@ -27,7 +27,6 @@ import * as store from "./store.js";
 const now = () => new Date().toISOString();
 const repo = () => store.findRepoRoot(process.cwd());
 
-/** Runs a command: any refusal becomes one line on stderr and exit 1. */
 function command<A extends unknown[]>(fn: (...args: A) => void | Promise<void>): (...args: A) => Promise<void> {
   return async (...args) => {
     try {
@@ -119,7 +118,6 @@ program
 
 const Health = z.object({ ok: z.literal(true), root: z.string() });
 
-/** What answers on the port: nothing, an atree server for some repo, or something else. */
 async function probe(url: string): Promise<{ state: "down" } | { state: "up"; root: string } | { state: "foreign" }> {
   let body: unknown;
   try {
@@ -150,7 +148,6 @@ async function openViewer(): Promise<void> {
   if (found.root !== root) {
     throw new Error(`port ${port} is serving ${found.root}, not ${root}; stop that server or set ATREE_PORT`);
   }
-  // $BROWSER, when set, names the browser to use. Tests point it at a stub.
   const browser = process.env.BROWSER;
   await openBrowser(url, browser ? { app: { name: browser } } : {});
   console.log(url);
@@ -164,13 +161,9 @@ program
   .allowExcessArguments()
   .allowUnknownOption()
   .action(async (status?: string) => {
-    // Hooks fire in every session, in the graph or not. mark always exits 0 and is silent
-    // unless the hook wiring itself is wrong.
     try {
       await mark(status);
-    } catch {
-      // no repo, no graph, bad payload, lock timeout: none of these may break a session
-    }
+    } catch {}
     process.exitCode = 0;
   });
 

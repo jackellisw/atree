@@ -16,10 +16,8 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { type Graph, type Node, type NodeId, type Status, headStatus, isDone, isReady, parseGraph, waiters } from "../../src/schema.js";
 import { NODE, type Plan, type Point, curve, layout, links, rootOf, roots } from "./layout.js";
 
-/** How a piece reads at a glance. `ready` is a queued thread whose dependencies are done; `waiting` is an unfinished head. */
 type Tone = "queued" | "ready" | "building" | "needs_you" | "done" | "waiting";
 
-/** Everything the page shows about one node, derived from the stored graph. `label` is the status copy. */
 type Piece = { node: Node; tone: Tone; label: string; unblocks: number };
 
 const STATUS_LABEL: Record<Status, string> = { queued: "Queued", building: "Building", needs_you: "Needs you", done: "Done" };
@@ -35,12 +33,11 @@ function toPiece(graph: Graph, node: Node): Piece {
   return { node, tone: "waiting", label: `Waiting ${done}/${total}`, unblocks };
 }
 
-/** Most unblocking first; ties by id so the order is stable. */
 const byUnblocks = (a: Piece, b: Piece) => b.unblocks - a.unblocks || a.node.id.localeCompare(b.node.id);
 
 type Connection = "connecting" | "live" | "lost";
 
-/** The graph as /events last sent it. EventSource reconnects on its own after a drop. */
+/** EventSource reconnects on its own after a drop. */
 function useGraph(): { graph: Graph | null; connection: Connection } {
   const [graph, setGraph] = useState<Graph | null>(null);
   const [connection, setConnection] = useState<Connection>("connecting");
@@ -51,19 +48,13 @@ function useGraph(): { graph: Graph | null; connection: Connection } {
     source.onmessage = (event: MessageEvent<string>) => {
       try {
         setGraph(parseGraph(JSON.parse(event.data)));
-      } catch {
-        // The server only sends validated graphs; keep the last good one if this ever fails.
-      }
+      } catch {}
     };
     return () => source.close();
   }, []);
   return { graph, connection };
 }
 
-/**
- * How many times each piece has changed state since the page loaded. A piece keys its flash on
- * this count, so every change plays the flash once and the first load plays none.
- */
 function useChangeCounts(pieces: Piece[]): Map<NodeId, number> {
   const seen = useRef<{ states: Map<NodeId, string>; counts: Map<NodeId, number> } | null>(null);
   return useMemo(() => {
@@ -81,7 +72,6 @@ function useChangeCounts(pieces: Piece[]): Map<NodeId, number> {
 
 const reducedMotion = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-/** The status mark. Each tone has its own shape, so status reads without color. */
 function Glyph({ tone, head = false }: { tone: Tone; head?: boolean }) {
   const shape = (() => {
     if (head && tone === "done") {
@@ -119,7 +109,6 @@ function Glyph({ tone, head = false }: { tone: Tone; head?: boolean }) {
   );
 }
 
-/** `route` marks a piece an answer would unblock; `pointed` is the piece the person is pointing at. */
 type CardData = { piece: Piece; route: boolean; pointed: boolean; changes: number };
 type CardNode = FlowNode<CardData, "card">;
 
@@ -153,7 +142,6 @@ const nodeTypes = { card: CardView };
 
 type LinkEdge = FlowEdge<{ points: Point[] }, "link">;
 
-/** Draws the path the layout planned, through the lanes it reserved, not one derived from the handles. */
 function LinkView({ data }: EdgeProps<LinkEdge>) {
   return data ? <path className="react-flow__edge-path" d={curve(data.points)} /> : null;
 }
@@ -179,7 +167,6 @@ function Canvas(props: View & { changes: Map<NodeId, number>; onPoint: (id: Node
         }),
     [pieces, plan, visible, route, pointed, changes],
   );
-  // Links on a route go last, so they draw over the quiet links they cross.
   const edges = useMemo<LinkEdge[]>(() => {
     const shown = links(graph).filter((l) => visible.has(l.source) && visible.has(l.target));
     const lit = (l: (typeof shown)[number]) => route.has(l.source) && route.has(l.target);
@@ -216,7 +203,6 @@ function Canvas(props: View & { changes: Map<NodeId, number>; onPoint: (id: Node
 
 const ALL = "all";
 
-/** The slim row under the title: which tree to show, then what needs you and what is ready, ranked by unblocks. */
 function Filters(props: {
   graph: Graph;
   root: string;
@@ -283,7 +269,6 @@ function Filters(props: {
   );
 }
 
-/** Thread counts by status. Its marks double as the map's key. */
 function Tally({ pieces }: { pieces: Piece[] }) {
   const threads = pieces.filter((p) => p.node.kind === "thread");
   const n = (tone: Tone) => threads.filter((p) => p.tone === tone).length;
@@ -332,8 +317,6 @@ export function App() {
     [graph, shownRoot],
   );
 
-  // Amber marks what is blocked on you: every Needs-you piece and all it unblocks, or, while one of
-  // them is pointed at, only that one's.
   const [pointed, setPointed] = useState<NodeId | null>(null);
   const route = useMemo(() => {
     const from = needsYou.some((p) => p.node.id === pointed) ? [pointed!] : needsYou.map((p) => p.node.id);

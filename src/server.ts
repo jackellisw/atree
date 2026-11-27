@@ -1,4 +1,3 @@
-// Serves the viewer, /graph, /events and /health. Read-only: only store.ts writes graph.json.
 import { createReadStream, statSync } from "node:fs";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
 import { extname, join, resolve, sep } from "node:path";
@@ -7,7 +6,6 @@ import * as store from "./store.js";
 
 export const DEFAULT_PORT = 4317;
 
-/** The port to serve on: 4317, or ATREE_PORT when set (tests use it to stay off 4317). */
 export function serverPort(): number {
   const raw = process.env.ATREE_PORT;
   if (raw === undefined || raw === "") return DEFAULT_PORT;
@@ -18,7 +16,6 @@ export function serverPort(): number {
 
 export const serverUrl = (port: number) => `http://127.0.0.1:${port}/`;
 
-/** graph.json as the client sees it: the stored graph, or why there is none. */
 type Snapshot = { ok: true; json: string } | { ok: false; status: 404 | 500; message: string };
 
 function snapshot(root: string): Snapshot {
@@ -42,7 +39,6 @@ const TYPES: Record<string, string> = {
   ".woff2": "font/woff2",
 };
 
-/** Serves `root`'s graph and the built viewer in `webDir` until the process exits. Resolves to the URL. */
 export async function startServer(opts: { root: string; port: number; webDir: string }): Promise<string> {
   const { root, port } = opts;
   const webDir = resolve(opts.webDir);
@@ -51,20 +47,16 @@ export async function startServer(opts: { root: string; port: number; webDir: st
 
   const send = (res: ServerResponse, json: string) => res.write(`data: ${json}\n\n`);
 
-  // Writes rename a temp file over graph.json, so watch the folder, which may not exist yet.
   const graphFile = join(root, ".atree", "graph.json");
   const watcher = watch(join(root, ".atree"), { ignoreInitial: true, depth: 1 });
   watcher.on("all", (_event, path) => {
     if (resolve(path) !== graphFile) return;
     const next = snapshot(root);
-    // An unreadable graph keeps the last good one on screen; /graph reports the error.
     if (!next.ok || next.json === lastSent) return;
     lastSent = next.json;
     for (const res of clients) send(res, next.json);
   });
-  watcher.on("error", () => {
-    // Not fatal: the viewer keeps the last graph it was sent.
-  });
+  watcher.on("error", () => {});
 
   const heartbeat = setInterval(() => {
     for (const res of clients) res.write(": ping\n\n");
@@ -98,7 +90,6 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     }
     const inside = target === webDir || target.startsWith(webDir + sep);
     const isFile = inside && statSync(target, { throwIfNoEntry: false })?.isFile() === true;
-    // Page paths (no extension) fall back to the viewer's index.html; missing assets are 404.
     const path = isFile ? target : inside && extname(target) === "" ? join(webDir, "index.html") : null;
     if (path === null) return json(res, 404, { error: `not found: ${pathname}` });
     if (!statSync(path, { throwIfNoEntry: false })?.isFile()) {

@@ -191,6 +191,25 @@ export function isDone(graph: Graph, id: NodeId): boolean {
   return total > 0 && done === total;
 }
 
+/** The threads whose results reach `id`: each thread it waits on, and what each head it waits on waits on, through nested heads. */
+export function upstream(graph: Graph, id: NodeId): Thread[] {
+  const edges = waitsOnMap(graph);
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+  const seen = new Set<NodeId>();
+  const found: Thread[] = [];
+  const open = (from: NodeId) => {
+    for (const to of edges.get(from) ?? []) {
+      const n = byId.get(to);
+      if (n === undefined || seen.has(to)) continue;
+      seen.add(to);
+      if (n.kind === "head") open(to);
+      else found.push(n);
+    }
+  };
+  open(findNode(graph, id).id);
+  return found;
+}
+
 /** What a node waits on and is not done yet: its dependencies and, for a parent, its children. */
 export function blockers(graph: Graph, id: NodeId): NodeId[] {
   return (waitsOnMap(graph).get(findNode(graph, id).id) ?? []).filter((w) => !isDone(graph, w));

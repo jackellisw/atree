@@ -36,7 +36,9 @@ When the user confirms, run `atree launch <id>` for each ready piece:
 - A discuss piece opens in a new tmux window, because it needs the user.
 - A build piece runs in the background with `claude --bg`.
 
-Each session runs `atree done <id>` when its piece is finished. After that, run `atree status` again and launch the pieces that became ready. The user can watch the graph with `/atree`.
+Each session runs `atree done <id> --summary "<text>"` when its piece is finished, and the summary reaches the pieces that wait on it. After that, run `atree status` again and launch the pieces that became ready. The user can watch the graph with `/atree`.
+
+A session whose piece is too big splits it with `atree add <child-id> --parent <id>`, then launches the children that are ready. The piece waits on its children.
 
 If `launch` fails with `Workspace not trusted`, ask the user to run `claude` once in the repo and accept the trust prompt. Then launch again.
 

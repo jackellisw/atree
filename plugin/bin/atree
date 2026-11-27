@@ -25514,6 +25514,23 @@ function isDone(graph, id) {
   const { done, total } = headStatus(graph, id);
   return total > 0 && done === total;
 }
+function upstream(graph, id) {
+  const edges = waitsOnMap(graph);
+  const byId = new Map(graph.nodes.map((n) => [n.id, n]));
+  const seen = /* @__PURE__ */ new Set();
+  const found = [];
+  const open4 = (from) => {
+    for (const to of edges.get(from) ?? []) {
+      const n = byId.get(to);
+      if (n === void 0 || seen.has(to)) continue;
+      seen.add(to);
+      if (n.kind === "head") open4(to);
+      else found.push(n);
+    }
+  };
+  open4(findNode(graph, id).id);
+  return found;
+}
 function blockers(graph, id) {
   return (waitsOnMap(graph).get(findNode(graph, id).id) ?? []).filter((w) => !isDone(graph, w));
 }
@@ -25676,7 +25693,7 @@ function findRepoRoot(cwd) {
 }
 var dir = (root) => join2(root, ".atree");
 var graphFile = (root) => join2(dir(root), "graph.json");
-var briefFile = (root, id) => join2(dir(root), "briefs", `${id}.md`);
+var noteFile = (root, note, id) => join2(dir(root), note, `${id}.md`);
 function load(root) {
   let text;
   try {
@@ -25714,13 +25731,17 @@ function update(root, fn) {
 function write(root, graph) {
   writeThenRename(graphFile(root), JSON.stringify(graph, null, 2) + "\n");
 }
-function writeBrief(root, id, text) {
-  mkdirSync(dirname(briefFile(root, id)), { recursive: true });
-  writeThenRename(briefFile(root, id), text.trim() + "\n");
+function writeNote(root, note, id, text) {
+  mkdirSync(dirname(noteFile(root, note, id)), { recursive: true });
+  writeThenRename(noteFile(root, note, id), text.trim() + "\n");
 }
-function readBrief(root, id) {
-  return existsSync2(briefFile(root, id)) ? readFileSync(briefFile(root, id), "utf8").trim() : null;
+function readNote(root, note, id) {
+  return existsSync2(noteFile(root, note, id)) ? readFileSync(noteFile(root, note, id), "utf8").trim() : null;
 }
+var writeBrief = (root, id, text) => writeNote(root, "briefs", id, text);
+var readBrief = (root, id) => readNote(root, "briefs", id);
+var writeSummary = (root, id, text) => writeNote(root, "summaries", id, text);
+var readSummary = (root, id) => readNote(root, "summaries", id);
 var activityDir = (root) => join2(dir(root), "activity");
 var activityFile = (root, id) => join2(activityDir(root), `${id}.json`);
 function writeActivity(root, id, activity2) {
@@ -25994,7 +26015,7 @@ function planCommands(plan) {
 import { randomUUID } from "crypto";
 import { spawnSync } from "child_process";
 var TMUX_SESSION = "atree";
-function planLaunch(graph, id, brief, sessionId, now2) {
+function planLaunch(graph, id, brief, readSummary2, sessionId, now2) {
   const n = graph.nodes.find((x) => x.id === id);
   if (!n) throw new GraphError(`unknown id "${id}"`);
   if (n.kind === "head") throw new GraphError(`"${id}" is a head; launch its threads instead`);
@@ -26002,7 +26023,12 @@ function planLaunch(graph, id, brief, sessionId, now2) {
     if (n.status !== "queued") throw new GraphError(`"${id}" is ${n.status}; only a queued thread can be launched`);
     throw new GraphError(`"${id}" waits on ${blockers(graph, id).join(", ")}, not done yet`);
   }
-  const prompt = launchPrompt(graph.feature, n, brief);
+  const decided = upstream(graph, id).flatMap((t) => {
+    const summary = readSummary2(t.id);
+    return summary === null ? [] : [`${t.id} (${t.title}):
+${summary}`];
+  });
+  const prompt = launchPrompt(graph.feature, n, brief, decided);
   const named = ["-w", id, "-n", id];
   if (n.mode === "build") return { graph, launch: { mode: "build", id, claudeArgs: ["--bg", ...named, prompt] } };
   return {
@@ -26014,18 +26040,20 @@ var MODE_TEXT = {
   discuss: "This is a discuss piece. Talk it through with the user and settle its open questions. Do not write code unless the user asks.",
   build: "This is a build piece. Implement it and test it."
 };
-function launchPrompt(feature, n, brief) {
+function launchPrompt(feature, n, brief, decided) {
   return [
     `You are working on one piece of the feature "${feature}", tracked by atree.`,
     `Piece: ${n.id} (${n.title})`,
     MODE_TEXT[n.mode],
     `Brief:
 ${brief ?? "No brief was written for this piece. Ask the user which files it owns before you change any."}`,
+    ...decided.length > 0 ? [["What earlier pieces decided:", ...decided].join("\n\n")] : [],
     [
       "Rules:",
       "- Keep to the files and modules the brief names. Other pieces run in parallel and own the rest.",
       "- Use one branch and one PR for this piece, straight to main.",
-      `- When the piece is finished, run \`atree done ${n.id}\`.`
+      `- If this piece is too big for one session, split it into child pieces, each owning files of its own inside this piece's files. For each child run \`atree add <child-id> --parent ${n.id} --mode discuss|build --title "<title>" --brief "<what it does and the files it owns>"\`. Run \`atree depends <child-id> <other-child-id>\` where one child needs another's result, then \`atree launch <child-id>\` for each child that \`atree status\` marks ready. This piece waits on its children.`,
+      `- When the piece is finished, run \`atree done ${n.id} --summary "<what you decided or built, and what the next pieces must know, in a few lines>"\`.`
     ].join("\n")
   ].join("\n\n");
 }
@@ -26040,7 +26068,7 @@ function launch(root, id, env) {
   const sessionId = SessionId.parse(randomUUID());
   let plan;
   update(root, (g) => {
-    const next = planLaunch(g, id, brief, sessionId, (/* @__PURE__ */ new Date()).toISOString());
+    const next = planLaunch(g, id, brief, (t) => readSummary(root, t), sessionId, (/* @__PURE__ */ new Date()).toISOString());
     plan = next.launch;
     return next.graph;
   });
@@ -29846,10 +29874,16 @@ program2.command("goto").argument("<id>", "a thread whose session is running").o
     process.exitCode = 2;
   })
 );
-program2.command("done").argument("<id>").description("mark a thread done").action(
-  command((id) => {
+program2.command("done").argument("<id>").option("--summary <text>", "what the piece decided or built; it reaches the pieces that wait on this one").description("mark a thread done").action(
+  command((id, opts) => {
     const nodeId = parseNodeId(id);
-    update(repo(), (g) => markDone(g, nodeId, now()));
+    if (opts.summary !== void 0 && opts.summary.trim() === "") throw new GraphError("--summary needs text");
+    const root = repo();
+    if (opts.summary !== void 0) {
+      markDone(load(root), nodeId, now());
+      writeSummary(root, nodeId, opts.summary);
+    }
+    update(root, (g) => markDone(g, nodeId, now()));
   })
 );
 program2.command("status").description("print the graph").action(command(() => void process.stdout.write(render(load(repo())))));

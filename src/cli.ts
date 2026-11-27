@@ -121,11 +121,20 @@ program
 program
   .command("done")
   .argument("<id>")
+  .option("--summary <text>", "what the piece decided or built; it reaches the pieces that wait on this one")
   .description("mark a thread done")
   .action(
-    command((id: string) => {
+    command((id: string, opts: { summary?: string }) => {
       const nodeId = parseNodeId(id);
-      store.update(repo(), (g) => markDone(g, nodeId, now()));
+      if (opts.summary !== undefined && opts.summary.trim() === "") throw new GraphError("--summary needs text");
+      const root = repo();
+      if (opts.summary !== undefined) {
+        // Checked first so a refused done writes no summary. The summary goes in before the piece turns done,
+        // so whoever sees it done can also read what it decided.
+        markDone(store.load(root), nodeId, now());
+        store.writeSummary(root, nodeId, opts.summary);
+      }
+      store.update(root, (g) => markDone(g, nodeId, now()));
     }),
   );
 

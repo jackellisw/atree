@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { type Graph, GraphError, type NodeId, SessionId, type Thread, blockers, isReady, replaceNode } from "./schema.js";
+import { type Graph, GraphError, type NodeId, SessionId, type Thread, blockers, isReady, replaceNode, upstream } from "./schema.js";
 import * as store from "./store.js";
 
 /** Discuss sessions get a session id we choose; `--bg` picks its own. */
@@ -14,6 +14,7 @@ export function planLaunch(
   graph: Graph,
   id: NodeId,
   brief: string | null,
+  readSummary: (id: NodeId) => string | null,
   sessionId: SessionId,
   now: string,
 ): { graph: Graph; launch: Launch } {
@@ -24,7 +25,11 @@ export function planLaunch(
     if (n.status !== "queued") throw new GraphError(`"${id}" is ${n.status}; only a queued thread can be launched`);
     throw new GraphError(`"${id}" waits on ${blockers(graph, id).join(", ")}, not done yet`);
   }
-  const prompt = launchPrompt(graph.feature, n, brief);
+  const decided = upstream(graph, id).flatMap((t) => {
+    const summary = readSummary(t.id);
+    return summary === null ? [] : [`${t.id} (${t.title}):\n${summary}`];
+  });
+  const prompt = launchPrompt(graph.feature, n, brief, decided);
   const named = ["-w", id, "-n", id];
   if (n.mode === "build") return { graph, launch: { mode: "build", id, claudeArgs: ["--bg", ...named, prompt] } };
   return {
@@ -38,17 +43,19 @@ const MODE_TEXT = {
   build: "This is a build piece. Implement it and test it.",
 } as const;
 
-function launchPrompt(feature: string, n: Thread, brief: string | null): string {
+function launchPrompt(feature: string, n: Thread, brief: string | null, decided: string[]): string {
   return [
     `You are working on one piece of the feature "${feature}", tracked by atree.`,
     `Piece: ${n.id} (${n.title})`,
     MODE_TEXT[n.mode],
     `Brief:\n${brief ?? "No brief was written for this piece. Ask the user which files it owns before you change any."}`,
+    ...(decided.length > 0 ? [["What earlier pieces decided:", ...decided].join("\n\n")] : []),
     [
       "Rules:",
       "- Keep to the files and modules the brief names. Other pieces run in parallel and own the rest.",
       "- Use one branch and one PR for this piece, straight to main.",
-      `- When the piece is finished, run \`atree done ${n.id}\`.`,
+      `- If this piece is too big for one session, split it into child pieces, each owning files of its own inside this piece's files. For each child run \`atree add <child-id> --parent ${n.id} --mode discuss|build --title "<title>" --brief "<what it does and the files it owns>"\`. Run \`atree depends <child-id> <other-child-id>\` where one child needs another's result, then \`atree launch <child-id>\` for each child that \`atree status\` marks ready. This piece waits on its children.`,
+      `- When the piece is finished, run \`atree done ${n.id} --summary "<what you decided or built, and what the next pieces must know, in a few lines>"\`.`,
     ].join("\n"),
   ].join("\n\n");
 }
@@ -66,7 +73,7 @@ export function launch(root: string, id: NodeId, env: NodeJS.ProcessEnv): string
   const sessionId = SessionId.parse(randomUUID());
   let plan!: Launch;
   store.update(root, (g) => {
-    const next = planLaunch(g, id, brief, sessionId, new Date().toISOString());
+    const next = planLaunch(g, id, brief, (t) => store.readSummary(root, t), sessionId, new Date().toISOString());
     plan = next.launch;
     return next.graph;
   });

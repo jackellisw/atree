@@ -14,7 +14,7 @@ The `atree` CLI is the only writer that atree ships. A harness that calls these 
 | `atree add <id> --title <title> [--kind head\|thread] [--mode discuss\|build] [--parent <id>] [--brief <text>]` | Adds a node. Threads start `queued` |
 | `atree depends <id> <on-id>` | Makes `<id>` wait on `<on-id>`. Refuses cycles |
 | `atree mark building\|needs_you` | Reads a hook payload (`session_id`, `cwd`) on stdin and updates the matching thread |
-| `atree done <id>` | Marks a thread done |
+| `atree done <id> [--summary <text>]` | Marks a thread done. The summary is kept in `.atree/summaries/<id>.md`, not in the graph |
 
 A harness that writes the file itself must follow the same rules as the CLI:
 

@@ -32,7 +32,9 @@ export function findRepoRoot(cwd: string): string {
 
 const dir = (root: string) => join(root, ".atree");
 const graphFile = (root: string) => join(dir(root), "graph.json");
-const briefFile = (root: string, id: NodeId) => join(dir(root), "briefs", `${id}.md`);
+/** A piece's brief, written when it is added, and its summary, written when its session finishes it. */
+type Note = "briefs" | "summaries";
+const noteFile = (root: string, note: Note, id: NodeId) => join(dir(root), note, `${id}.md`);
 
 export function load(root: string): Graph {
   let text: string;
@@ -75,14 +77,19 @@ function write(root: string, graph: Graph): void {
   writeThenRename(graphFile(root), JSON.stringify(graph, null, 2) + "\n");
 }
 
-export function writeBrief(root: string, id: NodeId, text: string): void {
-  mkdirSync(dirname(briefFile(root, id)), { recursive: true });
-  writeThenRename(briefFile(root, id), text.trim() + "\n");
+function writeNote(root: string, note: Note, id: NodeId, text: string): void {
+  mkdirSync(dirname(noteFile(root, note, id)), { recursive: true });
+  writeThenRename(noteFile(root, note, id), text.trim() + "\n");
 }
 
-export function readBrief(root: string, id: NodeId): string | null {
-  return existsSync(briefFile(root, id)) ? readFileSync(briefFile(root, id), "utf8").trim() : null;
+function readNote(root: string, note: Note, id: NodeId): string | null {
+  return existsSync(noteFile(root, note, id)) ? readFileSync(noteFile(root, note, id), "utf8").trim() : null;
 }
+
+export const writeBrief = (root: string, id: NodeId, text: string) => writeNote(root, "briefs", id, text);
+export const readBrief = (root: string, id: NodeId) => readNote(root, "briefs", id);
+export const writeSummary = (root: string, id: NodeId, text: string) => writeNote(root, "summaries", id, text);
+export const readSummary = (root: string, id: NodeId) => readNote(root, "summaries", id);
 
 const activityDir = (root: string) => join(dir(root), "activity");
 const activityFile = (root: string, id: NodeId) => join(activityDir(root), `${id}.json`);

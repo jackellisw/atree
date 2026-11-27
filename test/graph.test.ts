@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { headStatus, isReady, parseGraph, unblocks, type NodeId } from "../src/schema.js";
 import { cli, graphText, node, ok, readGraph, tempRepo } from "./helpers.js";
@@ -176,6 +178,47 @@ describe("done", () => {
     const r = await cli(root, ["done", "h"]);
     expect(r.code).toBe(1);
     expect(r.stderr).toMatch(/head/);
+  });
+
+  const summaryFile = (root: string, id: string) => join(root, ".atree", "summaries", `${id}.md`);
+
+  test("--summary writes .atree/summaries/<id>.md and leaves graph.json's schema alone", async () => {
+    const root = await repoWithGraph();
+    await ok(root, ["add", "a", "--title", "A", "--mode", "discuss"]);
+    await ok(root, ["done", "a", "--summary", "  Three retries, then drop.\nBackoff doubles from 1s.  "]);
+    expect(node(root, "a").status).toBe("done");
+    expect(readFileSync(summaryFile(root, "a"), "utf8")).toBe("Three retries, then drop.\nBackoff doubles from 1s.\n");
+    expect(Object.keys(node(root, "a")).sort()).toEqual(
+      ["depends_on", "id", "kind", "mode", "parent", "session_id", "status", "title", "updated_at"],
+    );
+  });
+
+  test("without --summary, done writes no summary", async () => {
+    const root = await repoWithGraph();
+    await ok(root, ["add", "a", "--title", "A", "--mode", "build"]);
+    await ok(root, ["done", "a"]);
+    expect(node(root, "a").status).toBe("done");
+    expect(existsSync(summaryFile(root, "a"))).toBe(false);
+  });
+
+  test("refuses an empty summary and changes nothing", async () => {
+    const root = await repoWithGraph();
+    await ok(root, ["add", "a", "--title", "A", "--mode", "build"]);
+    const before = graphText(root);
+    const r = await cli(root, ["done", "a", "--summary", "  "]);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toMatch(/--summary/);
+    expect(graphText(root)).toBe(before);
+    expect(existsSync(summaryFile(root, "a"))).toBe(false);
+  });
+
+  test("a refused done writes no summary", async () => {
+    const root = await repoWithGraph();
+    await ok(root, ["add", "h", "--title", "H", "--kind", "head"]);
+    for (const id of ["h", "ghost"]) {
+      expect((await cli(root, ["done", id, "--summary", "Decided."])).code).toBe(1);
+      expect(existsSync(summaryFile(root, id)), id).toBe(false);
+    }
   });
 });
 

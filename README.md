@@ -40,7 +40,7 @@ In a Claude Code session in your repo:
 | `atree depends <id> <on-id>` | Makes `<id>` wait on `<on-id>` |
 | `atree launch <id>` | Starts the session for a ready piece. Discuss pieces open in a tmux window. Build pieces run with `claude --bg` |
 | `atree goto <id> [--print]` | Brings up a piece's live session: focuses the window it runs in, or opens it in a new terminal (`$ATREE_TERMINAL`, else `xdg-terminal-exec`). Clicking a card in the viewer does the same |
-| `atree done <id>` | Marks a piece done |
+| `atree done <id> [--summary <text>]` | Marks a piece done. The summary reaches the pieces that wait on it |
 | `atree status` | Prints the graph |
 | `atree open` | Opens the viewer, and starts its server if it is not running |
 | `atree serve` | Runs the viewer's server on port 4317, or on `ATREE_PORT` |

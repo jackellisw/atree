@@ -261,6 +261,65 @@ describe("launch", () => {
   });
 });
 
+describe("what earlier pieces decided reaches the prompt", () => {
+  /**
+   * `target` waits on `dep` (a thread), on head `group` (whose children are `g1` and `g2`), and on its own child `part`.
+   * `other` is done too but `target` does not wait on it.
+   */
+  async function plan(): Promise<string> {
+    const root = tempRepo();
+    await ok(root, ["init", "Feature"]);
+    await ok(root, ["add", "group", "--kind", "head", "--title", "Group"]);
+    for (const [id, parent] of [["dep"], ["g1", "group"], ["g2", "group"], ["other"], ["target"], ["part", "target"]] as const) {
+      await ok(root, ["add", id, "--title", `Title of ${id}`, "--mode", "build", ...(parent ? ["--parent", parent] : [])]);
+    }
+    await ok(root, ["depends", "target", "dep"]);
+    await ok(root, ["depends", "target", "group"]);
+    for (const id of ["dep", "g1", "other", "part"]) await ok(root, ["done", id, "--summary", `${id} decided this.`]);
+    await ok(root, ["done", "g2"]);
+    return root;
+  }
+
+  test("the summary of each done piece it waits on: dependencies, children, and a head's children", async () => {
+    const s = stubs();
+    const root = await plan();
+    const r = await launch(root, "target", s);
+    expect(r.code, r.stderr).toBe(0);
+    const prompt = s.calls("claude")[0]!.argv.at(-1)!;
+    expect(prompt).toContain("What earlier pieces decided");
+    for (const id of ["dep", "g1", "part"]) {
+      expect(prompt).toContain(`${id} (Title of ${id})`);
+      expect(prompt).toContain(`${id} decided this.`);
+    }
+    expect(prompt).not.toContain("other decided this.");
+    expect(prompt).not.toContain("g2 (");
+  });
+
+  test("a piece with nothing decided before it gets no such section", async () => {
+    const s = stubs();
+    const root = tempRepo();
+    await ok(root, ["init", "Feature"]);
+    await ok(root, ["add", "piece", "--title", "P", "--mode", "build"]);
+    expect((await launch(root, "piece", s)).code).toBe(0);
+    expect(s.calls("claude")[0]!.argv.at(-1)).not.toContain("What earlier pieces decided");
+  });
+
+  test("the prompt says how to finish with a summary and how to split the piece", async () => {
+    for (const mode of ["build", "discuss"] as const) {
+      const s = stubs();
+      const root = tempRepo();
+      await ok(root, ["init", "Feature"]);
+      await ok(root, ["add", "piece", "--title", "P", "--mode", mode]);
+      expect((await launch(root, "piece", s)).code).toBe(0);
+      const prompt = (mode === "build" ? s.calls("claude") : s.calls("tmux"))[0]!.argv.at(-1)!;
+      expect(prompt).toContain('atree done piece --summary "');
+      expect(prompt).toMatch(/atree add <child-id> --parent piece --mode discuss\|build --title .* --brief /);
+      expect(prompt).toContain("atree depends");
+      expect(prompt).toContain("atree launch");
+    }
+  });
+});
+
 describe("plugin", () => {
   test("plugin.json names the plugin and every skill has name and description frontmatter", () => {
     const manifest = JSON.parse(readFileSync(join(PLUGIN, ".claude-plugin", "plugin.json"), "utf8"));

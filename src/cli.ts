@@ -33,18 +33,18 @@ function command<A extends unknown[]>(fn: (...args: A) => void | Promise<void>):
     try {
       await fn(...args);
     } catch (err) {
-      console.error(`agent-tree: ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`atree: ${err instanceof Error ? err.message : String(err)}`);
       process.exitCode = 1;
     }
   };
 }
 
-const program = new Command("agent-tree").description("A live graph of a feature's planned work.");
+const program = new Command("atree").description("A live graph of a feature's planned work.");
 
 program
   .command("init")
   .argument("<feature>", "the feature this graph plans")
-  .description("create .agent-tree/graph.json")
+  .description("create .atree/graph.json")
   .action(command((feature: string) => void store.init(repo(), feature)));
 
 program
@@ -108,7 +108,7 @@ program
     command(async () => {
       const root = repo();
       const url = await startServer({ root, port: serverPort(), webDir: fileURLToPath(new URL("./web/", import.meta.url)) });
-      console.log(`agent-tree: serving ${root} at ${url}`);
+      console.log(`atree: serving ${root} at ${url}`);
     }),
   );
 
@@ -119,7 +119,7 @@ program
 
 const Health = z.object({ ok: z.literal(true), root: z.string() });
 
-/** What answers on the port: nothing, an agent-tree server for some repo, or something else. */
+/** What answers on the port: nothing, an atree server for some repo, or something else. */
 async function probe(url: string): Promise<{ state: "down" } | { state: "up"; root: string } | { state: "foreign" }> {
   let body: unknown;
   try {
@@ -145,10 +145,10 @@ async function openViewer(): Promise<void> {
       found = await probe(url);
     }
   }
-  if (found.state === "down") throw new Error(`agent-tree serve did not start on port ${port}`);
-  if (found.state === "foreign") throw new Error(`port ${port} is in use by something else; set AGENT_TREE_PORT to use another port`);
+  if (found.state === "down") throw new Error(`atree serve did not start on port ${port}`);
+  if (found.state === "foreign") throw new Error(`port ${port} is in use by something else; set ATREE_PORT to use another port`);
   if (found.root !== root) {
-    throw new Error(`port ${port} is serving ${found.root}, not ${root}; stop that server or set AGENT_TREE_PORT`);
+    throw new Error(`port ${port} is serving ${found.root}, not ${root}; stop that server or set ATREE_PORT`);
   }
   // $BROWSER, when set, names the browser to use. Tests point it at a stub.
   const browser = process.env.BROWSER;
@@ -177,7 +177,7 @@ program
 async function mark(statusArg: string | undefined): Promise<void> {
   const status = MarkStatus.safeParse(statusArg);
   if (!status.success) {
-    console.error(`agent-tree mark: expected building or needs_you, got ${statusArg ?? "nothing"}`);
+    console.error(`atree mark: expected building or needs_you, got ${statusArg ?? "nothing"}`);
     return;
   }
   if (process.stdin.isTTY) return;

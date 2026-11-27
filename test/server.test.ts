@@ -112,7 +112,7 @@ describe("serve", () => {
     const port = await serve(root);
     const res = await fetch(`http://127.0.0.1:${port}/graph`);
     expect(res.status).toBe(404);
-    expect(await res.text()).toMatch(/agent-tree init/);
+    expect(await res.text()).toMatch(/atree init/);
   });
 
   test("/events sends the graph on connect and again after a CLI write", async () => {
@@ -175,7 +175,7 @@ describe("serve", () => {
   test("exits 1 with a clear message when the port is taken", async () => {
     const root = await repoWithGraph();
     const port = await serve(root);
-    const r = await cli(root, ["serve"], "", { AGENT_TREE_PORT: String(port) });
+    const r = await cli(root, ["serve"], "", { ATREE_PORT: String(port) });
     expect(r.code).toBe(1);
     expect(r.stderr).toMatch(new RegExp(`port ${port}`));
   });
@@ -206,7 +206,7 @@ describe("open", () => {
     const root = await repoWithGraph();
     const port = await freePort();
     const browser = stubBrowser();
-    const r = await cli(root, ["open"], "", { AGENT_TREE_PORT: String(port), ...browser.env });
+    const r = await cli(root, ["open"], "", { ATREE_PORT: String(port), ...browser.env });
     const h = await health(port);
     if (h) detachedPids.push(h.pid);
     expect(r.code).toBe(0);
@@ -219,7 +219,7 @@ describe("open", () => {
     const root = await repoWithGraph();
     const port = await serve(root);
     const browser = stubBrowser();
-    const r = await cli(root, ["open"], "", { AGENT_TREE_PORT: String(port), ...browser.env });
+    const r = await cli(root, ["open"], "", { ATREE_PORT: String(port), ...browser.env });
     expect(r.code).toBe(0);
     expect((await waitForHealth(port)).pid).toBe(servers[0]!.pid);
     expect(await waitFor(browser.opened)).toBe(`http://127.0.0.1:${port}/`);
@@ -230,10 +230,10 @@ describe("open", () => {
     const port = await serve(other);
     const root = await repoWithGraph();
     const browser = stubBrowser();
-    const r = await cli(root, ["open"], "", { AGENT_TREE_PORT: String(port), ...browser.env });
+    const r = await cli(root, ["open"], "", { ATREE_PORT: String(port), ...browser.env });
     expect(r.code).toBe(1);
     expect(r.stderr).toContain(other);
-    expect(r.stderr).toMatch(/AGENT_TREE_PORT/);
+    expect(r.stderr).toMatch(/ATREE_PORT/);
     await new Promise((res) => setTimeout(res, 200));
     expect(browser.opened()).toBeNull();
   });

@@ -7,12 +7,12 @@ import * as store from "./store.js";
 
 export const DEFAULT_PORT = 4317;
 
-/** The port to serve on: 4317, or AGENT_TREE_PORT when set (tests use it to stay off 4317). */
+/** The port to serve on: 4317, or ATREE_PORT when set (tests use it to stay off 4317). */
 export function serverPort(): number {
-  const raw = process.env.AGENT_TREE_PORT;
+  const raw = process.env.ATREE_PORT;
   if (raw === undefined || raw === "") return DEFAULT_PORT;
   const port = Number(raw);
-  if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error(`AGENT_TREE_PORT is not a port: ${raw}`);
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error(`ATREE_PORT is not a port: ${raw}`);
   return port;
 }
 
@@ -52,8 +52,8 @@ export async function startServer(opts: { root: string; port: number; webDir: st
   const send = (res: ServerResponse, json: string) => res.write(`data: ${json}\n\n`);
 
   // Writes rename a temp file over graph.json, so watch the folder, which may not exist yet.
-  const graphFile = join(root, ".agent-tree", "graph.json");
-  const watcher = watch(join(root, ".agent-tree"), { ignoreInitial: true, depth: 1 });
+  const graphFile = join(root, ".atree", "graph.json");
+  const watcher = watch(join(root, ".atree"), { ignoreInitial: true, depth: 1 });
   watcher.on("all", (_event, path) => {
     if (resolve(path) !== graphFile) return;
     const next = snapshot(root);
@@ -133,7 +133,7 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     clearInterval(heartbeat);
     await watcher.close();
     if ((err as NodeJS.ErrnoException).code === "EADDRINUSE") {
-      throw new Error(`port ${port} is in use; set AGENT_TREE_PORT to serve on another port`);
+      throw new Error(`port ${port} is in use; set ATREE_PORT to serve on another port`);
     }
     throw err;
   }

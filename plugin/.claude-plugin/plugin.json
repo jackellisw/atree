@@ -1,5 +1,5 @@
 {
-  "name": "agent-tree",
+  "name": "atree",
   "version": "0.1.0",
   "description": "Plan a feature as a graph of pieces, start one Claude Code session per piece, and watch what blocks what in a live viewer."
 }

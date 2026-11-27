@@ -1,7 +1,7 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
-// `vite build web` writes the viewer to dist/web, which `agent-tree serve` serves.
+// `vite build web` writes the viewer to dist/web, which `atree serve` serves.
 // `vite web` runs it in dev against a `serve` on the default port.
 export default defineConfig({
   root: import.meta.dirname,

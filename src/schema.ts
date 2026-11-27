@@ -12,7 +12,7 @@ export type SessionId = z.infer<typeof SessionId>;
 export const Status = z.enum(["queued", "building", "needs_you", "done"]);
 export type Status = z.infer<typeof Status>;
 
-/** The statuses a hook may set. Only `agent-tree done` finishes a node. */
+/** The statuses a hook may set. Only `atree done` finishes a node. */
 export const MarkStatus = Status.extract(["building", "needs_you"]);
 export type MarkStatus = z.infer<typeof MarkStatus>;
 

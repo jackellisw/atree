@@ -19,7 +19,7 @@ describe("worktree paths resolve to the main repo", () => {
     await ok(wt, ["init", "Feature"]);
     await ok(wt, ["add", "piece", "--title", "Piece", "--mode", "build"]);
     expect(existsSync(graphPath(root))).toBe(true);
-    expect(existsSync(join(wt, ".agent-tree"))).toBe(false);
+    expect(existsSync(join(wt, ".atree"))).toBe(false);
     expect(readGraph(root).nodes.map((n) => n.id)).toEqual(["piece"]);
     expect((await ok(wt, ["status"])).stdout).toMatch(/piece/);
   });

@@ -13,7 +13,7 @@ export const ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_
 export type Result = { code: number | null; stdout: string; stderr: string };
 
 export function tempDir(): string {
-  return realpathSync(mkdtempSync(join(tmpdir(), "agent-tree-")));
+  return realpathSync(mkdtempSync(join(tmpdir(), "atree-")));
 }
 
 export function git(cwd: string, ...args: string[]): string {
@@ -49,12 +49,12 @@ export function cli(cwd: string, args: string[], input?: string, env: Record<str
 /** Runs the CLI and fails the test unless it exits 0. */
 export async function ok(cwd: string, args: string[], input?: string): Promise<Result> {
   const r = await cli(cwd, args, input);
-  if (r.code !== 0) throw new Error(`agent-tree ${args.join(" ")} exited ${r.code}: ${r.stderr}`);
+  if (r.code !== 0) throw new Error(`atree ${args.join(" ")} exited ${r.code}: ${r.stderr}`);
   return r;
 }
 
 export function graphPath(root: string): string {
-  return join(root, ".agent-tree", "graph.json");
+  return join(root, ".atree", "graph.json");
 }
 
 export function graphText(root: string): string {
@@ -140,11 +140,11 @@ export async function waitForHealth(port: number, timeoutMs = 10_000): Promise<H
   }
 }
 
-/** Starts `agent-tree serve` on `port` in `cwd` and waits until /health answers. Stop it with stopServe. */
+/** Starts `atree serve` on `port` in `cwd` and waits until /health answers. Stop it with stopServe. */
 export async function startServe(cwd: string, port: number): Promise<ChildProcess> {
   const child = spawn(process.execPath, [CLI, "serve"], {
     cwd,
-    env: { ...ENV, AGENT_TREE_PORT: String(port) },
+    env: { ...ENV, ATREE_PORT: String(port) },
     stdio: "ignore",
   });
   try {

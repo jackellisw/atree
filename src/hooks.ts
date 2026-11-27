@@ -3,7 +3,7 @@ import { relative, sep } from "node:path";
 import { z } from "zod";
 import { type Graph, type MarkStatus, NodeId, SessionId, replaceNode } from "./schema.js";
 
-/** The fields agent-tree reads from a Claude Code hook payload on stdin. Other fields are ignored. */
+/** The fields atree reads from a Claude Code hook payload on stdin. Other fields are ignored. */
 export const HookPayload = z.object({
   session_id: SessionId,
   cwd: z.string(),

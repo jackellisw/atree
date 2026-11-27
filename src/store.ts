@@ -1,4 +1,4 @@
-// The only module that writes under .agent-tree/: graph.json and the piece briefs.
+// The only module that writes under .atree/: graph.json and the piece briefs.
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -31,7 +31,7 @@ export function findRepoRoot(cwd: string): string {
   return realpathSync(dirname(commonDir));
 }
 
-const dir = (root: string) => join(root, ".agent-tree");
+const dir = (root: string) => join(root, ".atree");
 const graphFile = (root: string) => join(dir(root), "graph.json");
 const briefFile = (root: string, id: NodeId) => join(dir(root), "briefs", `${id}.md`);
 
@@ -40,7 +40,7 @@ export function load(root: string): Graph {
   try {
     text = readFileSync(graphFile(root), "utf8");
   } catch {
-    throw new NoGraph(`no graph at ${graphFile(root)}; run agent-tree init first`);
+    throw new NoGraph(`no graph at ${graphFile(root)}; run atree init first`);
   }
   let raw: unknown;
   try {
@@ -66,7 +66,7 @@ export function init(root: string, feature: string): Graph {
  * When fn returns the graph it was given, nothing is written.
  */
 export function update(root: string, fn: (graph: Graph) => Graph): Graph {
-  if (!existsSync(graphFile(root))) throw new NoGraph(`no graph at ${graphFile(root)}; run agent-tree init first`);
+  if (!existsSync(graphFile(root))) throw new NoGraph(`no graph at ${graphFile(root)}; run atree init first`);
   return withLock(root, () => {
     const before = load(root);
     const after = fn(before);

@@ -9,7 +9,7 @@ export type Launch =
   | { mode: "build"; id: NodeId; claudeArgs: string[] };
 
 /** The tmux session discuss pieces open in when `launch` runs outside tmux. */
-const TMUX_SESSION = "agent-tree";
+const TMUX_SESSION = "atree";
 
 /**
  * Plans the launch of `id` and returns the graph to save before spawning: a discuss thread gets
@@ -46,7 +46,7 @@ const MODE_TEXT = {
 
 function launchPrompt(feature: string, n: Thread, brief: string | null): string {
   return [
-    `You are working on one piece of the feature "${feature}", tracked by agent-tree.`,
+    `You are working on one piece of the feature "${feature}", tracked by atree.`,
     `Piece: ${n.id} (${n.title})`,
     MODE_TEXT[n.mode],
     `Brief:\n${brief ?? "No brief was written for this piece. Ask the user which files it owns before you change any."}`,
@@ -54,14 +54,14 @@ function launchPrompt(feature: string, n: Thread, brief: string | null): string 
       "Rules:",
       "- Keep to the files and modules the brief names. Other pieces run in parallel and own the rest.",
       "- Use one branch and one PR for this piece, straight to main.",
-      `- When the piece is finished, run \`agent-tree done ${n.id}\`.`,
+      `- When the piece is finished, run \`atree done ${n.id}\`.`,
     ].join("\n"),
   ].join("\n\n");
 }
 
 /**
  * The tmux command that runs claude in a new window named after the piece, without selecting it:
- * in the current tmux session, else in the `agent-tree` session, which is created when missing.
+ * in the current tmux session, else in the `atree` session, which is created when missing.
  * With several arguments after `--`, tmux runs claude directly, so the prompt needs no quoting.
  */
 function tmuxArgs(where: "current" | "existing" | "new", id: NodeId, root: string, claudeArgs: string[]): string[] {
@@ -86,15 +86,15 @@ export function launch(root: string, id: NodeId, env: NodeJS.ProcessEnv): string
 
   if (plan.mode === "build") {
     run("claude", plan.claudeArgs, root);
-    return `agent-tree: started ${id} with claude --bg`;
+    return `atree: started ${id} with claude --bg`;
   }
   if (env.TMUX) {
     run("tmux", tmuxArgs("current", id, root, plan.claudeArgs), root);
-    return `agent-tree: started ${id} in tmux window ${id} (session ${plan.sessionId})`;
+    return `atree: started ${id} in tmux window ${id} (session ${plan.sessionId})`;
   }
   const exists = spawnSync("tmux", ["has-session", "-t", `=${TMUX_SESSION}`], { cwd: root, stdio: "ignore" }).status === 0;
   run("tmux", tmuxArgs(exists ? "existing" : "new", id, root, plan.claudeArgs), root);
-  return `agent-tree: started ${id} in tmux window ${TMUX_SESSION}:${id} (session ${plan.sessionId}); attach with: tmux attach -t ${TMUX_SESSION}`;
+  return `atree: started ${id} in tmux window ${TMUX_SESSION}:${id} (session ${plan.sessionId}); attach with: tmux attach -t ${TMUX_SESSION}`;
 }
 
 function run(file: string, args: string[], cwd: string): void {

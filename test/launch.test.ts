@@ -17,7 +17,7 @@ type Stubs = {
 };
 
 /**
- * A folder of stub `claude` and `tmux` executables, first on PATH, plus an `agent-tree` that runs
+ * A folder of stub `claude` and `tmux` executables, first on PATH, plus an `atree` that runs
  * the built CLI. Each stub appends its argv and cwd as one JSON line to <tool>.log and runs nothing.
  * `tmux` is the TMUX variable the CLI sees; "" means outside tmux.
  */
@@ -37,9 +37,9 @@ process.exit(${exit});
     chmodSync(file, 0o755);
   };
   stub("claude", String(opts.claudeExit ?? 0));
-  // has-session answers whether an "agent-tree" tmux session exists; every other call succeeds.
+  // has-session answers whether an "atree" tmux session exists; every other call succeeds.
   stub("tmux", `argv[0] === "has-session" ? ${opts.tmuxHasSession ? 0 : 1} : 0`);
-  const shim = join(dir, "agent-tree");
+  const shim = join(dir, "atree");
   writeFileSync(shim, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(CLI)} "$@"\n`);
   chmodSync(shim, 0o755);
 
@@ -48,11 +48,11 @@ process.exit(${exit});
     TMUX: opts.tmux ?? "/tmp/tmux-test/default,1,0",
   };
   // Fail loudly, before anything runs, if a real claude or tmux would win over the stubs.
-  const resolved = execFileSync("sh", ["-c", "command -v claude; command -v tmux; command -v agent-tree"], {
+  const resolved = execFileSync("sh", ["-c", "command -v claude; command -v tmux; command -v atree"], {
     env: { ...ENV, ...env },
     encoding: "utf8",
   }).trim();
-  const expected = ["claude", "tmux", "agent-tree"].map((t) => join(dir, t)).join("\n");
+  const expected = ["claude", "tmux", "atree"].map((t) => join(dir, t)).join("\n");
   if (resolved !== expected) throw new Error(`stubs are not first on PATH:\n${resolved}\nexpected:\n${expected}`);
 
   const calls = (tool: string): Call[] =>
@@ -80,7 +80,7 @@ function runExample(s: Stubs): { root: string; status: string } {
   return { root, status: r.stdout };
 }
 
-/** The ids that `agent-tree status` marks ready: what the skill tells the session to launch. */
+/** The ids that `atree status` marks ready: what the skill tells the session to launch. */
 function readyIds(status: string): string[] {
   return status
     .split("\n")
@@ -92,9 +92,9 @@ function launch(root: string, id: string, s: Stubs) {
   return cli(root, ["launch", id], undefined, s.env);
 }
 
-/** `agent-tree depends a b` lines in the worked example, as [a, b] pairs. */
+/** `atree depends a b` lines in the worked example, as [a, b] pairs. */
 function exampleDepends(): [string, string][] {
-  return [...workedExample().matchAll(/^agent-tree depends (\S+) (\S+)\s*$/gm)].map((m) => [m[1]!, m[2]!]);
+  return [...workedExample().matchAll(/^atree depends (\S+) (\S+)\s*$/gm)].map((m) => [m[1]!, m[2]!]);
 }
 
 describe("phase 3: the planning skill's worked example", () => {
@@ -108,7 +108,7 @@ describe("phase 3: the planning skill's worked example", () => {
     expect(deps.length).toBeGreaterThan(0);
     for (const t of threads) {
       expect(t.depends_on.sort(), `depends_on of ${t.id}`).toEqual(deps.filter(([a]) => a === t.id).map(([, b]) => b).sort());
-      expect(existsSync(join(root, ".agent-tree", "briefs", `${t.id}.md`)), `brief for ${t.id}`).toBe(true);
+      expect(existsSync(join(root, ".atree", "briefs", `${t.id}.md`)), `brief for ${t.id}`).toBe(true);
     }
 
     const ready = readyIds(status);
@@ -193,9 +193,9 @@ describe("launch", () => {
     return root;
   }
 
-  test("add --brief writes .agent-tree/briefs/<id>.md and leaves graph.json's schema alone", async () => {
+  test("add --brief writes .atree/briefs/<id>.md and leaves graph.json's schema alone", async () => {
     const root = await onePiece("build", "Owns src/queue.ts and test/queue.test.ts.");
-    expect(readFileSync(join(root, ".agent-tree", "briefs", "piece.md"), "utf8")).toBe("Owns src/queue.ts and test/queue.test.ts.\n");
+    expect(readFileSync(join(root, ".atree", "briefs", "piece.md"), "utf8")).toBe("Owns src/queue.ts and test/queue.test.ts.\n");
     expect(Object.keys(node(root, "piece")).sort()).toEqual(
       ["depends_on", "id", "kind", "mode", "parent", "session_id", "status", "title", "updated_at"],
     );
@@ -222,36 +222,36 @@ describe("launch", () => {
       expect(prompt).toContain("The piece");
       expect(prompt).toMatch(/files .*brief names/);
       expect(prompt).toMatch(/one branch and one PR .*main/);
-      expect(prompt).toContain("agent-tree done piece");
+      expect(prompt).toContain("atree done piece");
     }
   });
 
-  test("outside tmux, a discuss piece starts in a detached agent-tree session", async () => {
+  test("outside tmux, a discuss piece starts in a detached atree session", async () => {
     const s = stubs({ tmux: "" });
     const root = await onePiece("discuss");
     const r = await launch(root, "piece", s);
     expect(r.code, r.stderr).toBe(0);
-    expect(r.stdout).toMatch(/tmux attach -t agent-tree/);
+    expect(r.stdout).toMatch(/tmux attach -t atree/);
     const sessionId = node(root, "piece").session_id!;
     const calls = s.calls("tmux");
     expect(calls).toHaveLength(2);
-    expect(calls[0]!.argv).toEqual(["has-session", "-t", "=agent-tree"]);
+    expect(calls[0]!.argv).toEqual(["has-session", "-t", "=atree"]);
     expect(calls[1]!.argv.slice(0, -1)).toEqual([
-      "new-session", "-d", "-s", "agent-tree", "-n", "piece", "-c", root, "--",
+      "new-session", "-d", "-s", "atree", "-n", "piece", "-c", root, "--",
       "claude", "-w", "piece", "-n", "piece", "--session-id", sessionId,
     ]);
   });
 
-  test("outside tmux, a discuss piece opens a window in the existing agent-tree session", async () => {
+  test("outside tmux, a discuss piece opens a window in the existing atree session", async () => {
     const s = stubs({ tmux: "", tmuxHasSession: true });
     const root = await onePiece("discuss");
     expect((await launch(root, "piece", s)).code).toBe(0);
     const sessionId = node(root, "piece").session_id!;
     const calls = s.calls("tmux");
     expect(calls).toHaveLength(2);
-    expect(calls[0]!.argv).toEqual(["has-session", "-t", "=agent-tree"]);
+    expect(calls[0]!.argv).toEqual(["has-session", "-t", "=atree"]);
     expect(calls[1]!.argv.slice(0, -1)).toEqual([
-      "new-window", "-d", "-t", "=agent-tree:", "-n", "piece", "-c", root, "--",
+      "new-window", "-d", "-t", "=atree:", "-n", "piece", "-c", root, "--",
       "claude", "-w", "piece", "-n", "piece", "--session-id", sessionId,
     ]);
   });
@@ -278,9 +278,9 @@ describe("launch", () => {
 describe("plugin", () => {
   test("plugin.json names the plugin and every skill has name and description frontmatter", () => {
     const manifest = JSON.parse(readFileSync(join(PLUGIN, ".claude-plugin", "plugin.json"), "utf8"));
-    expect(manifest).toMatchObject({ name: "agent-tree" });
+    expect(manifest).toMatchObject({ name: "atree" });
     expect(typeof manifest.description).toBe("string");
-    for (const name of ["plan-feature", "agent-tree"]) {
+    for (const name of ["plan-feature", "atree"]) {
       const text = readFileSync(join(PLUGIN, "skills", name, "SKILL.md"), "utf8");
       const front = /^---\n([\s\S]*?)\n---\n/.exec(text)?.[1] ?? "";
       expect(front, name).toMatch(new RegExp(`^name: ${name}$`, "m"));
@@ -288,7 +288,7 @@ describe("plugin", () => {
     }
   });
 
-  test("the /agent-tree skill runs agent-tree open", () => {
-    expect(readFileSync(join(PLUGIN, "skills", "agent-tree", "SKILL.md"), "utf8")).toMatch(/`agent-tree open`/);
+  test("the /atree skill runs atree open", () => {
+    expect(readFileSync(join(PLUGIN, "skills", "atree", "SKILL.md"), "utf8")).toMatch(/`atree open`/);
   });
 });

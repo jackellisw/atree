@@ -69,7 +69,7 @@ describe("init and add", () => {
     const root = tempRepo();
     const r = await cli(root, ["add", "a", "--title", "A", "--mode", "build"]);
     expect(r.code).toBe(1);
-    expect(r.stderr).toMatch(/agent-tree init/);
+    expect(r.stderr).toMatch(/atree init/);
   });
 });
 

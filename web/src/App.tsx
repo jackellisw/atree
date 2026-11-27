@@ -341,20 +341,20 @@ export function App() {
   }, [graph, pointed, needsYou]);
 
   useEffect(() => {
-    document.title = graph ? `${needsYou.length > 0 ? `(${needsYou.length}) ` : ""}${graph.feature}` : "agent-tree";
+    document.title = graph ? `${needsYou.length > 0 ? `(${needsYou.length}) ` : ""}${graph.feature}` : "atree";
   }, [graph, needsYou.length]);
 
   return (
     <ReactFlowProvider>
       <div className="app">
         <header className="bar">
-          <svg className="mark" viewBox="0 0 24 24" role="img" aria-label="agent-tree">
+          <svg className="mark" viewBox="0 0 24 24" role="img" aria-label="atree">
             <path d="M12 5v4.5M12 9.5c0 3-6 2-6 6V19M12 9.5c0 3 6 2 6 6V19" className="mark__line" />
             <rect x="9.4" y="2.4" width="5.2" height="5.2" rx="1.2" className="mark__dot" />
             <circle cx="6" cy="19" r="2.6" className="mark__dot" />
             <path d="M18 16.2l3 5.2h-6z" className="mark__dot mark__dot--attention" />
           </svg>
-          <h1>{graph?.feature ?? "agent-tree"}</h1>
+          <h1>{graph?.feature ?? "atree"}</h1>
           {graph && <Tally pieces={pieces} />}
           <span className={`connection connection--${connection}`}>{CONNECTION_LABEL[connection]}</span>
         </header>
@@ -373,7 +373,7 @@ export function App() {
         )}
         {connection === "lost" && graph && (
           <p className="banner" role="status">
-            Lost the connection to <code>agent-tree serve</code>, so this plan may be out of date. Run <code>agent-tree open</code> to restart it. This
+            Lost the connection to <code>atree serve</code>, so this plan may be out of date. Run <code>atree open</code> to restart it. This
             page reconnects on its own.
           </p>
         )}
@@ -392,18 +392,18 @@ export function App() {
             />
           ) : graph ? (
             <Placeholder title="This plan has no pieces yet">
-              Add one with <code>agent-tree add &lt;id&gt; --kind thread --mode build --title "…"</code>.
+              Add one with <code>atree add &lt;id&gt; --kind thread --mode build --title "…"</code>.
             </Placeholder>
           ) : connection === "live" ? (
             <Placeholder title="No plan in this repo yet">
-              Start one with <code>agent-tree init "Feature name"</code>, then add pieces with <code>agent-tree add</code>.
+              Start one with <code>atree init "Feature name"</code>, then add pieces with <code>atree add</code>.
             </Placeholder>
           ) : connection === "lost" ? (
-            <Placeholder title="Can't reach agent-tree serve">
-              Run <code>agent-tree open</code> in this repo. This page reconnects on its own.
+            <Placeholder title="Can't reach atree serve">
+              Run <code>atree open</code> in this repo. This page reconnects on its own.
             </Placeholder>
           ) : (
-            <Placeholder title="Connecting to agent-tree serve" />
+            <Placeholder title="Connecting to atree serve" />
           )}
         </main>
       </div>

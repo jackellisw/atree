@@ -1,26 +1,26 @@
-# agent-tree: project plan
+# atree: project plan
 
 Nov 27, 2026 · @Jack William Ellis
 
 ## Summary
 
-agent-tree shows a feature's planned pieces of work as a live graph: which Claude Code session owns each piece, what is blocked on what, and which "Needs you" item unblocks the most work. Existing tools (claude-session-visualizer, agents-tree, SessionDeck, Claude Code's own `claude agents`) show sessions and their history. None of them hold the plan's dependencies, and that is the gap.
+atree shows a feature's planned pieces of work as a live graph: which Claude Code session owns each piece, what is blocked on what, and which "Needs you" item unblocks the most work. Existing tools (claude-session-visualizer, agents-tree, SessionDeck, Claude Code's own `claude agents`) show sessions and their history. None of them hold the plan's dependencies, and that is the gap.
 
 This doc is the build spec for a coding agent, not a plan for doing the work by hand. It fixes the stack, the file format, the commands and the order of work. Every phase ends in checks the agent can run itself.
 
 v1 is done when every check below passes:
 
-- `agent-tree init`, `add`, `depends` and `launch` turn a plan into a graph and start one session per piece.
+- `atree init`, `add`, `depends` and `launch` turn a plan into a graph and start one session per piece.
 - Hook events change node statuses within a second, with no manual edits.
-- `/agent-tree` opens the viewer, which ranks Needs-you nodes by how much they unblock.
-- `npm test` passes, and the package installs into a clean repo as a Claude Code plugin plus `npx agent-tree`.
+- `/atree` opens the viewer, which ranks Needs-you nodes by how much they unblock.
+- `npm test` passes, and the package installs into a clean repo as a Claude Code plugin plus `npx atree-cli`.
 - `SCHEMA.md` documents the graph format so other harnesses can write to it.
 
 ## How it works
 
-Five parts you build, connected through one file. The planning skill, the hooks and `/agent-tree` all call the CLI; only the CLI writes `graph.json`; the server watches that file and pushes changes to the browser.
+Five parts you build, connected through one file. The planning skill, the hooks and `/atree` all call the CLI; only the CLI writes `graph.json`; the server watches that file and pushes changes to the browser.
 
-&#91;embedded content: agent-tree architecture · 7 parts around one CLI\]
+&#91;embedded content: atree architecture · 7 parts around one CLI\]
 
 One TypeScript codebase covers the CLI, server and viewer. The skills and hook wiring ship as a Claude Code plugin; the CLI and viewer ship on npm.
 
@@ -42,7 +42,7 @@ These are decided. The agent uses them as given and records any change it wants 
 | Build | tsup for the CLI and server, Vite for the viewer |
 
 ```text
-agent-tree/
+atree/
   src/
     schema.ts        zod schema, types, derived values (unblocks, head status)
     store.ts         load, lock, validate, write-then-rename
@@ -53,9 +53,9 @@ agent-tree/
   web/               Vite + React Flow viewer
   plugin/
     .claude-plugin/plugin.json
-    skills/agent-tree/SKILL.md      /agent-tree: opens the viewer
+    skills/atree/SKILL.md      /atree: opens the viewer
     skills/plan-feature/SKILL.md    planning skill: writes the graph, launches sessions
-    hooks/hooks.json                UserPromptSubmit, Notification, Stop -> agent-tree mark
+    hooks/hooks.json                UserPromptSubmit, Notification, Stop -> atree mark
   test/
   SCHEMA.md
   DECISIONS.md
@@ -63,7 +63,7 @@ agent-tree/
 
 ## graph.json schema
 
-One file per repo at `.agent-tree/graph.json`. It stores only what can't be worked out; the viewer derives everything else.
+One file per repo at `.atree/graph.json`. It stores only what can't be worked out; the viewer derives everything else.
 
 ```json
 {
@@ -110,7 +110,7 @@ Status rules (hooks call the CLI; the CLI applies these):
 | `UserPromptSubmit` | `building` |
 | `Notification` (question or permission prompt) | `needs_you` |
 | `Stop` (end of a turn) | `needs_you` |
-| `agent-tree done <id>` | `done` |
+| `atree done <id>` | `done` |
 
 No hook event changes a `done` node (DECISIONS.md, change 2). `Stop` fires at the end of every turn, so on its own it means "idle, waiting for you", never "finished". Only an explicit `done` finishes a node. A build session that stops without calling it shows up as Needs you, which is right: you check it and confirm.
 
@@ -120,22 +120,22 @@ The CLI is the only thing that writes `graph.json`. Its commands are effectively
 
 | Command | Called by | What it does |
 | --- | --- | --- |
-| `agent-tree init "<feature>"` | Planning skill | Creates `.agent-tree/graph.json` |
-| `agent-tree add <id> --title --kind --mode --parent` | Planning skill | Adds a node as `queued` |
-| `agent-tree depends <id> <on-id>` | Planning skill | Adds a dependency; refuses cycles |
-| `agent-tree launch <id>` | Planning skill or you | Refuses if dependencies aren't done. Discuss: generates a UUID, saves it, then runs `claude -w <id> -n <id> --session-id <uuid> "<prompt>"` in a new tmux window. Build: runs `claude --bg -w <id> -n <id> "<prompt>"`, because `--bg` ignores `--session-id` (DECISIONS.md, change 1) |
-| `agent-tree mark <status>` | Hooks | Reads the hook payload from stdin and updates the matching node: by `session_id`, or else by the worktree name in `cwd`, saving that `session_id` on the node |
-| `agent-tree done <id>` | The session itself | Marks the node done |
-| `agent-tree status` | You | Prints the graph in the terminal |
-| `agent-tree serve` | `open` | Serves the viewer on a fixed port (4317) and pushes changes over server-sent events |
-| `agent-tree open` | `/agent-tree` skill | Starts `serve` detached if `/health` doesn't answer, then opens the browser |
+| `atree init "<feature>"` | Planning skill | Creates `.atree/graph.json` |
+| `atree add <id> --title --kind --mode --parent` | Planning skill | Adds a node as `queued` |
+| `atree depends <id> <on-id>` | Planning skill | Adds a dependency; refuses cycles |
+| `atree launch <id>` | Planning skill or you | Refuses if dependencies aren't done. Discuss: generates a UUID, saves it, then runs `claude -w <id> -n <id> --session-id <uuid> "<prompt>"` in a new tmux window. Build: runs `claude --bg -w <id> -n <id> "<prompt>"`, because `--bg` ignores `--session-id` (DECISIONS.md, change 1) |
+| `atree mark <status>` | Hooks | Reads the hook payload from stdin and updates the matching node: by `session_id`, or else by the worktree name in `cwd`, saving that `session_id` on the node |
+| `atree done <id>` | The session itself | Marks the node done |
+| `atree status` | You | Prints the graph in the terminal |
+| `atree serve` | `open` | Serves the viewer on a fixed port (4317) and pushes changes over server-sent events |
+| `atree open` | `/atree` skill | Starts `serve` detached if `/health` doesn't answer, then opens the browser |
 
 Rules every write follows:
 
-- **Lock, then rename.** Take `.agent-tree/graph.lock`, write to a temp file, rename it over `graph.json`. Several hooks can fire at once; this stops lost updates and half-written files.
+- **Lock, then rename.** Take `.atree/graph.lock`, write to a temp file, rename it over `graph.json`. Several hooks can fire at once; this stops lost updates and half-written files.
 - **Validate.** Check the whole graph against one zod schema before writing: unknown ids, cycles and bad statuses are refused with a clear error.
 - **Hooks never break a session.** `mark` exits 0 quietly when there is no graph or no node for that session, and finishes fast. The hooks fire in every session, not just ones in the graph.
-- **Find the real repo from a worktree.** Sessions run in `.claude/worktrees/<id>`, so the CLI locates the main repo's `.agent-tree/` through `git rev-parse --git-common-dir`.
+- **Find the real repo from a worktree.** Sessions run in `.claude/worktrees/<id>`, so the CLI locates the main repo's `.atree/` through `git rev-parse --git-common-dir`.
 
 ## Milestones
 
@@ -147,9 +147,9 @@ Exact checks per phase:
 
 1. **Hook spike.** A logging hook writes every raw `UserPromptSubmit`, `Notification` and `Stop` payload to `test/fixtures/hooks/`. Scripted `claude -p` runs produce at least one of each event the scripts can trigger. Anything it can't capture headlessly goes in `DECISIONS.md` as an open item.
 2. **CLI and schema.** vitest covers: cycles refused, unknown ids refused, 20 parallel `mark` calls with no lost update, `mark` exits 0 with no graph, worktree paths resolve to the main repo, and every fixture maps to the right status.
-3. **Viewer.** A Playwright test starts `serve`, loads the page, runs `agent-tree mark` from a fixture, and sees the node's status change without a reload. The Needs-you queue is sorted by unblocks.
+3. **Viewer.** A Playwright test starts `serve`, loads the page, runs `atree mark` from a fixture, and sees the node's status change without a reload. The Needs-you queue is sorted by unblocks.
 4. **Planning and launch.** On a sample repo, the planning skill turns a 4-piece plan into a graph, and `launch` starts the two ready pieces with the right `-w`, `-n` and `--session-id`. Tests stub `claude` so the check runs without spending tokens.
-5. **Package and publish.** In a fresh temp repo, installing the plugin and running `npx agent-tree open` works with nothing else set up. `SCHEMA.md` is generated from the zod schema, not written by hand.
+5. **Package and publish.** In a fresh temp repo, installing the plugin and running `npx atree-cli open` works with nothing else set up. `SCHEMA.md` is generated from the zod schema, not written by hand.
 
 Replay, cost per branch, forking from a node and a terminal view are out of scope for v1.
 
@@ -178,7 +178,7 @@ Decisions for v1 (the agent follows these; change them here, not in code):
 Export this doc as Markdown into a new repo at `docs/agent-tree-spec.md`, then start a Claude Code session there with the prompt below. Your part is reviewing each phase's commit and answering when it stops to ask.
 
 ```text
-Read docs/agent-tree-spec.md and build agent-tree exactly as specified.
+Read docs/agent-tree-spec.md and build atree exactly as specified.
 
 - Work phase by phase. Start a phase only when the previous phase's check passes.
 - For each phase, write the tests for its check first, then the code.

@@ -1,5 +1,5 @@
 {
-  "name": "agent-tree",
+  "name": "atree-cli",
   "version": "0.1.0",
   "description": "A live graph of a feature's planned work, the Claude Code session that owns each piece, and what blocks what.",
   "type": "module",
@@ -8,7 +8,7 @@
     "node": ">=22"
   },
   "bin": {
-    "agent-tree": "dist/cli.js"
+    "atree": "dist/cli.js"
   },
   "files": [
     "dist"

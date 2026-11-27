@@ -1,5 +1,6 @@
-import { execFileSync, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, realpathSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,10 +32,10 @@ export function tempRepo(): string {
   return root;
 }
 
-/** Runs the built CLI as a real child process. */
-export function cli(cwd: string, args: string[], input?: string): Promise<Result> {
+/** Runs the built CLI as a real child process. `env` adds to the test environment. */
+export function cli(cwd: string, args: string[], input?: string, env: Record<string, string> = {}): Promise<Result> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [CLI, ...args], { cwd, env: ENV });
+    const child = spawn(process.execPath, [CLI, ...args], { cwd, env: { ...ENV, ...env } });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (d: Buffer) => (stdout += d.toString()));
@@ -103,4 +104,63 @@ export function hookMarkArgs(raw: { hook_event_name: string; notification_type?:
   );
   const command = entry?.hooks[0]?.command;
   return command ? command.split(" ").slice(1) : null;
+}
+
+/** A port nothing listens on right now, so tests never use 4317 or each other's servers. */
+export function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const srv = createServer();
+    srv.on("error", reject);
+    srv.listen(0, "127.0.0.1", () => {
+      const { port } = srv.address() as { port: number };
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+export type Health = { ok: true; root: string; pid: number };
+
+/** GET /health, or null when nothing answers. */
+export async function health(port: number): Promise<Health | null> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) });
+    return (await res.json()) as Health;
+  } catch {
+    return null;
+  }
+}
+
+export async function waitForHealth(port: number, timeoutMs = 10_000): Promise<Health> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const h = await health(port);
+    if (h) return h;
+    if (Date.now() > deadline) throw new Error(`nothing answered /health on port ${port}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
+
+/** Starts `agent-tree serve` on `port` in `cwd` and waits until /health answers. Stop it with stopServe. */
+export async function startServe(cwd: string, port: number): Promise<ChildProcess> {
+  const child = spawn(process.execPath, [CLI, "serve"], {
+    cwd,
+    env: { ...ENV, AGENT_TREE_PORT: String(port) },
+    stdio: "ignore",
+  });
+  try {
+    await waitForHealth(port);
+  } catch (err) {
+    child.kill();
+    throw err;
+  }
+  return child;
+}
+
+/** Kills a server process and waits for it to exit. */
+export function stopServe(child: ChildProcess): Promise<void> {
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    child.once("exit", () => resolve());
+    child.kill();
+  });
 }

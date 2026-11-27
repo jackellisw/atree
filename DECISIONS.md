@@ -45,6 +45,11 @@ These follow from the spec and the approved changes. None of them changes the sp
 - When a session with a new id fires in a node's worktree, it takes over the node and its `session_id` is replaced. The newest session in a worktree is the one doing the work.
 - Two threads cannot share a `session_id`, and a parent must be a head.
 - A head with nothing under it shows `Waiting 0/0`, not `Done`.
+- The server listens on 127.0.0.1 only. `AGENT_TREE_PORT` overrides port 4317, so tests never touch a real server.
+- `/health` returns `{ ok, root, pid }`. `open` uses `root` to refuse a server that belongs to another repo; tests use `pid` to stop the server that `open` started detached.
+- `open` honours `$BROWSER` and passes it to the `open` package as the app. Tests point it at a stub script, so no window opens.
+- The viewer lays the graph out left to right: each node sits one column right of the furthest node it waits on, so heads sit right of their children. Solid lines are parent links and dashed lines are `depends_on`.
+- The Playwright check runs with `npm run test:e2e`, not `npm test`, because it needs a downloaded browser (`npx playwright install chromium`).
 
 ## Open items
 

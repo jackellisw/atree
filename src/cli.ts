@@ -1,5 +1,9 @@
 #!/usr/bin/env node
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { Command } from "commander";
+import openBrowser from "open";
+import { z } from "zod";
 import { HookPayload, applyMark } from "./hooks.js";
 import {
   type Graph,
@@ -15,16 +19,17 @@ import {
   parseNodeId,
   unblocks,
 } from "./schema.js";
+import { serverPort, serverUrl, startServer } from "./server.js";
 import * as store from "./store.js";
 
 const now = () => new Date().toISOString();
 const repo = () => store.findRepoRoot(process.cwd());
 
-/** Runs a graph command: any refusal becomes one line on stderr and exit 1. */
-function command<A extends unknown[]>(fn: (...args: A) => void): (...args: A) => void {
-  return (...args) => {
+/** Runs a command: any refusal becomes one line on stderr and exit 1. */
+function command<A extends unknown[]>(fn: (...args: A) => void | Promise<void>): (...args: A) => Promise<void> {
+  return async (...args) => {
     try {
-      fn(...args);
+      await fn(...args);
     } catch (err) {
       console.error(`agent-tree: ${err instanceof Error ? err.message : String(err)}`);
       process.exitCode = 1;
@@ -82,6 +87,61 @@ program
   .command("status")
   .description("print the graph")
   .action(command(() => void process.stdout.write(render(store.load(repo())))));
+
+program
+  .command("serve")
+  .description("serve the viewer for this repo's graph and push changes as they happen")
+  .action(
+    command(async () => {
+      const root = repo();
+      const url = await startServer({ root, port: serverPort(), webDir: fileURLToPath(new URL("./web/", import.meta.url)) });
+      console.log(`agent-tree: serving ${root} at ${url}`);
+    }),
+  );
+
+program
+  .command("open")
+  .description("open the viewer, starting serve in the background if it is not running")
+  .action(command(openViewer));
+
+const Health = z.object({ ok: z.literal(true), root: z.string() });
+
+/** What answers on the port: nothing, an agent-tree server for some repo, or something else. */
+async function probe(url: string): Promise<{ state: "down" } | { state: "up"; root: string } | { state: "foreign" }> {
+  let body: unknown;
+  try {
+    const res = await fetch(new URL("health", url), { signal: AbortSignal.timeout(500) });
+    body = await res.json();
+  } catch (err) {
+    return err instanceof SyntaxError ? { state: "foreign" } : { state: "down" };
+  }
+  const health = Health.safeParse(body);
+  return health.success ? { state: "up", root: health.data.root } : { state: "foreign" };
+}
+
+async function openViewer(): Promise<void> {
+  const root = repo();
+  const port = serverPort();
+  const url = serverUrl(port);
+  let found = await probe(url);
+  if (found.state === "down") {
+    spawn(process.execPath, [fileURLToPath(import.meta.url), "serve"], { cwd: root, detached: true, stdio: "ignore" }).unref();
+    const deadline = Date.now() + 5000;
+    while (found.state === "down" && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 100));
+      found = await probe(url);
+    }
+  }
+  if (found.state === "down") throw new Error(`agent-tree serve did not start on port ${port}`);
+  if (found.state === "foreign") throw new Error(`port ${port} is in use by something else; set AGENT_TREE_PORT to use another port`);
+  if (found.root !== root) {
+    throw new Error(`port ${port} is serving ${found.root}, not ${root}; stop that server or set AGENT_TREE_PORT`);
+  }
+  // $BROWSER, when set, names the browser to use. Tests point it at a stub.
+  const browser = process.env.BROWSER;
+  await openBrowser(url, browser ? { app: { name: browser } } : {});
+  console.log(url);
+}
 
 program
   .command("mark")

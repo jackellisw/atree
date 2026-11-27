@@ -108,7 +108,7 @@ function graphProblems(graph: { nodes: Node[] }): string[] {
  * The "waits on" edges: a node waits on each of its depends_on, and a parent waits on each child.
  * Unknown ids are dropped, so this is safe to call before validation.
  */
-function waitsOnMap(graph: { nodes: Node[] }): Map<NodeId, NodeId[]> {
+export function waitsOnMap(graph: { nodes: Node[] }): Map<NodeId, NodeId[]> {
   const edges = new Map<NodeId, NodeId[]>(graph.nodes.map((n) => [n.id, [...n.depends_on]]));
   for (const n of graph.nodes) if (n.parent !== null) edges.get(n.parent)?.push(n.id);
   for (const [id, targets] of edges) edges.set(id, targets.filter((t) => edges.has(t)));

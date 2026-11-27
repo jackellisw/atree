@@ -1,27 +1,38 @@
 :root {
   color-scheme: dark;
-  --canvas: #10161c;
-  --dots: #26303a;
-  --card: #151c23;
-  --outline: #29333d;
-  --rule: #222b34;
-  --title: #d4dce3;
-  --ink: #aab5bf;
-  --muted: #7d8995;
-  --link: #3d4955;
-  --link-done: #262f38;
-  --amber: #ffb547;
-  --amber-ink: #ffb547;
-  --amber-line: #e3a03c;
-  --plan: #d977c9;
-  --green: #57c98a;
-  --cyan: #56c3e3;
-  --focus: #56c3e3;
+  --black: #0a0908;
+  --night-bordeaux: #49111c;
+  --white-smoke: #f2f4f3;
+  --dusty-taupe: #a9927d;
+  --stone-brown: #5e503f;
+
+  --canvas: var(--black);
+  --dots: color-mix(in srgb, var(--stone-brown) 40%, var(--black));
+  --card: color-mix(in srgb, var(--stone-brown) 18%, var(--black));
+  --raised: color-mix(in srgb, var(--stone-brown) 30%, var(--black));
+  --outline: color-mix(in srgb, var(--stone-brown) 70%, var(--black));
+  --rule: color-mix(in srgb, var(--stone-brown) 35%, var(--black));
+  --title: var(--white-smoke);
+  --ink: color-mix(in srgb, var(--white-smoke) 45%, var(--dusty-taupe));
+  --muted: var(--dusty-taupe);
+  --quiet: color-mix(in srgb, var(--dusty-taupe) 50%, var(--stone-brown));
+  --link: var(--stone-brown);
+  --link-done: color-mix(in srgb, var(--stone-brown) 45%, var(--black));
+  --plan: color-mix(in srgb, var(--stone-brown) 60%, var(--dusty-taupe));
+  --route: var(--dusty-taupe);
+  --alarm: var(--night-bordeaux);
+  --focus: var(--white-smoke);
 
   font-family: "B612", ui-sans-serif, system-ui, sans-serif;
   font-size: 13px;
   line-height: 1.35;
   font-variant-numeric: tabular-nums;
+  scrollbar-color: var(--outline) var(--canvas);
+}
+
+::selection {
+  background: var(--alarm);
+  color: var(--title);
 }
 
 * {
@@ -100,7 +111,9 @@ code {
 }
 
 .mark__dot--attention {
-  fill: var(--amber);
+  fill: var(--alarm);
+  stroke: var(--title);
+  stroke-width: 1.25;
 }
 
 h1 {
@@ -134,13 +147,14 @@ h1 {
 }
 
 .connection--lost {
-  color: var(--amber-ink);
+  color: var(--title);
   font-weight: 700;
 }
 
 .banner {
   padding: 8px 16px;
-  border-bottom: 1px solid var(--amber);
+  border-bottom: 1px solid var(--title);
+  background: var(--alarm);
   color: var(--title);
 }
 
@@ -169,6 +183,15 @@ h1 {
   font: inherit;
   font-weight: 700;
   cursor: pointer;
+}
+
+.select select:hover {
+  border-color: var(--muted);
+}
+
+.select option {
+  background: var(--card);
+  color: var(--title);
 }
 
 .select::after {
@@ -229,8 +252,17 @@ h1 {
   border-color: var(--muted);
 }
 
+.chip:active {
+  background: var(--raised);
+}
+
 .chip.tone--needs_you {
-  border-color: var(--amber);
+  border-color: var(--title);
+  background: var(--alarm);
+}
+
+.chip.tone--needs_you:hover {
+  box-shadow: 0 0 0 1px var(--title);
 }
 
 .chip__title {
@@ -273,19 +305,16 @@ h1 {
 
 .glyph.tone--queued,
 .glyph.tone--done {
-  color: var(--muted);
+  color: var(--quiet);
 }
 
 .glyph.tone--ready {
-  color: var(--cyan);
+  color: var(--muted);
 }
 
-.glyph.tone--building {
-  color: var(--green);
-}
-
+.glyph.tone--building,
 .glyph.tone--needs_you {
-  color: var(--amber);
+  color: var(--title);
 }
 
 .glyph.tone--waiting {
@@ -310,6 +339,24 @@ h1 {
   --xy-controls-button-border-color: var(--outline);
   --xy-controls-box-shadow: 0 0 0 1px var(--outline);
   --xy-attribution-background-color: transparent;
+  --xy-edge-stroke-selected: var(--muted);
+  --xy-edge-label-background-color: var(--card);
+  --xy-edge-label-color: var(--ink);
+  --xy-connectionline-stroke: var(--muted);
+  --xy-handle-background-color: var(--muted);
+  --xy-handle-border-color: var(--canvas);
+  --xy-node-color: var(--ink);
+  --xy-node-border: 1px solid var(--outline);
+  --xy-node-background-color: var(--card);
+  --xy-node-group-background-color: var(--card);
+  --xy-node-boxshadow-hover: 0 0 0 1px var(--muted);
+  --xy-node-boxshadow-selected: 0 0 0 1px var(--title);
+  --xy-selection-background-color: color-mix(in srgb, var(--dusty-taupe) 10%, transparent);
+  --xy-selection-border: 1px dotted var(--muted);
+  --xy-minimap-background-color: var(--canvas);
+  --xy-minimap-mask-background-color: color-mix(in srgb, var(--black) 60%, transparent);
+  --xy-minimap-node-background-color: var(--outline);
+  --xy-resize-background-color: var(--muted);
 }
 
 .react-flow__attribution a {
@@ -335,7 +382,7 @@ h1 {
 }
 
 .link--route path {
-  stroke: var(--amber-line);
+  stroke: var(--route);
   stroke-width: 1.75;
 }
 
@@ -408,7 +455,7 @@ h1 {
 }
 
 .card.on-route {
-  border-color: color-mix(in srgb, var(--amber) 45%, var(--outline));
+  border-color: color-mix(in srgb, var(--route) 55%, var(--outline));
 }
 
 .card.is-pointed {
@@ -416,21 +463,22 @@ h1 {
 }
 
 .card.tone--needs_you {
-  border-color: var(--amber);
-  box-shadow: 0 0 0 0.5px var(--amber);
+  border-color: var(--title);
+  background: var(--alarm);
+  box-shadow: 0 0 0 0.5px var(--title);
 }
 
 .tone--needs_you .card__status {
-  color: var(--amber-ink);
+  color: var(--title);
   font-weight: 700;
 }
 
 .tone--building .card__status {
-  color: var(--green);
+  color: var(--title);
 }
 
 .tone--ready .card__status {
-  color: var(--cyan);
+  color: var(--muted);
 }
 
 .card.tone--done .card__title {
@@ -445,10 +493,6 @@ h1 {
   pointer-events: none;
   opacity: 0;
   animation: flash 2.4s ease-out;
-}
-
-.tone--needs_you > .flash {
-  border-color: var(--amber);
 }
 
 @keyframes flash {

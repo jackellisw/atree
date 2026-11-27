@@ -87,6 +87,7 @@ These follow from the spec and the approved changes. None of them changes the sp
 - The npx check packs the package with `npm pack`, then runs `npx --package <tarball> atree` with an empty npm cache. It needs the npm registry.
 
 - The viewer is dark only, whatever the system theme, as the operator's style reference is. The light palette was removed.
+- The viewer draws every colour from the operator's five-colour palette: black `#0a0908`, night bordeaux `#49111c`, white smoke `#f2f4f3`, dusty taupe `#a9927d` and stone brown `#5e503f`. Steps such as the card surface, dots and faded links are `color-mix()` blends of two palette colours. A card that needs you has a bordeaux fill and a white-smoke outline, and the routes into what it blocks are taupe. Queued and done marks use a 50/50 taupe and stone blend, because stone alone is 2.55:1 on black, under the 3:1 a status mark needs. `test/palette.test.ts` fails on any other colour literal in `web/src`, `web/index.html` or `assets/`.
 
 ## Open items
 

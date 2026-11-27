@@ -37,7 +37,17 @@ Proposal: `mark` leaves a `done` node unchanged for every hook event.
 
 Status: approved 2026-11-27.
 
+## Implementation notes
+
+These follow from the spec and the approved changes. None of them changes the spec.
+
+- `plugin/hooks/hooks.json` is the one table from hook event to status. The fixture tests run every phase 0 payload through the `mark` arguments it wires. Its `Notification` matcher takes `permission_prompt`, `idle_prompt` and `elicitation_dialog`.
+- When a session with a new id fires in a node's worktree, it takes over the node and its `session_id` is replaced. The newest session in a worktree is the one doing the work.
+- Two threads cannot share a `session_id`, and a parent must be a head.
+- A head with nothing under it shows `Waiting 0/0`, not `Done`.
+
 ## Open items
 
 - `Notification` cannot be captured headlessly. The spike drives an interactive session in tmux to capture it, so the fixtures are real but the capture step is not a pure `claude -p` script.
+- The hook commands call `agent-tree` from `PATH`. Phase 4 decides how the plugin finds the CLI.
 - A repo must be trusted in Claude Code before `launch` can start a `--bg` session. `launch` reports Claude's error as it is. It does not accept the trust prompt for the user.

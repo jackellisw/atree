@@ -30,11 +30,12 @@ import {
   parseGraph,
   waiters,
 } from "../../src/schema.js";
+import { Finder, type FinderItem } from "./Finder.js";
 import { CARD, type Link, type Plan, layout, rootOf, roots } from "./layout.js";
 
 /** Head: a goal. Draft: a planned thread no session has started. Thread: a thread a session has started. */
-type Kind = "head" | "draft" | "thread";
-type Tone = "waiting" | "blocked" | "ready" | "building" | "needs_you" | "done";
+export type Kind = "head" | "draft" | "thread";
+export type Tone = "waiting" | "blocked" | "ready" | "building" | "needs_you" | "done";
 
 /** `doing`: what the session is doing right now, kept only on a thread that is building or needs you. */
 type Piece = { node: Node; kind: Kind; tone: Tone; label: string; unblocks: number; doing: Activity | null };
@@ -592,6 +593,24 @@ export function App() {
     const piece = pieces.find((p) => p.node.id === id);
     if (piece && canOpen(piece)) open(piece);
   };
+  const finderItems = useMemo(
+    () =>
+      pieces.map((p): FinderItem => {
+        const seen = activity.get(p.node.id)?.at;
+        return {
+          id: p.node.id,
+          title: p.node.title,
+          at: Math.max(Date.parse(p.node.updated_at), seen === undefined ? 0 : Date.parse(seen)),
+          kind: p.kind,
+          kindLabel: KIND_LABEL[p.kind],
+          tone: p.tone,
+          status: p.label,
+          icon: <Glyph tone={p.tone} head={p.kind === "head"} />,
+          openable: canOpen(p),
+        };
+      }),
+    [pieces, activity],
+  );
   const focus = useMemo(() => {
     const from = pointed !== null ? [pointed] : pieces.filter((p) => p.tone === "needs_you").map((p) => p.node.id);
     return graph ? focusOn(graph, plan, from, pointed) : { cards: new Set<NodeId>(), links: new Set<string>() };
@@ -677,6 +696,7 @@ export function App() {
             </p>
           )}
         </div>
+        <Finder items={finderItems} shown={visible} onShowAll={() => setRoot(ALL)} onOpen={openById} />
       </div>
     </ReactFlowProvider>
   );

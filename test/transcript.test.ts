@@ -101,6 +101,39 @@ describe("visibleMessages", () => {
     expect(visibleMessages(`${whole}\n${cut}`, WT)).toEqual([{ role: "assistant", text: "whole", at: AT }]);
   });
 
+  test("hides the text Claude Code puts in a user line itself, on its own or as a block", () => {
+    const tags = [
+      "task-notification",
+      "command-name",
+      "command-message",
+      "command-args",
+      "local-command-stdout",
+      "local-command-stderr",
+      "local-command-caveat",
+      "system-reminder",
+      "bash-input",
+      "bash-stdout",
+      "bash-stderr",
+      "user-prompt-submit-hook",
+    ];
+    const injected = tags.flatMap((tag) => [
+      user(`\n  <${tag}>from Claude Code</${tag}>`, { origin: { kind: "task-notification" } }),
+      user([text(`<${tag}>from Claude Code</${tag}>`), text("typed beside it")]),
+    ]);
+    expect(visibleMessages(jsonl(...injected), WT).map((m) => m.text)).toEqual(tags.map(() => "typed beside it"));
+  });
+
+  test("hides the summary a compaction writes as a user line", () => {
+    const summary = user("This session is being continued from a previous conversation.", { isCompactSummary: true });
+    expect(visibleMessages(jsonl(summary), WT)).toEqual([]);
+  });
+
+  test("keeps a typed prompt that carries an origin, or that names a tag after its start", () => {
+    const typed = user("Fix the retry cap.", { origin: { kind: "human" }, promptSource: "typed" });
+    const mentions = user("Why does <system-reminder> show up in the log?");
+    expect(visibleMessages(jsonl(typed, mentions), WT).map((m) => m.text)).toEqual(["Fix the retry cap.", "Why does <system-reminder> show up in the log?"]);
+  });
+
   test("keeps the latest 40 messages, oldest first", () => {
     const lines = Array.from({ length: 45 }, (_, i) => user(`message ${i}`));
     const messages = visibleMessages(jsonl(...lines), WT);
@@ -131,6 +164,29 @@ describe("readTranscript", () => {
     const kept = user("starts at the cut");
     writeFileSync(file, jsonl(user("before"), kept));
     expect(readTranscript(file, WT, Buffer.byteLength(kept) + 1).map((m) => m.text)).toEqual(["starts at the cut"]);
+  });
+
+  test("reads back past lines of several MB until it has the latest 40 messages", () => {
+    const file = join(tempDir(), "t.jsonl");
+    const mb = (n: number) => "x".repeat(n * 1024 * 1024);
+    const said = Array.from({ length: 45 }, (_, i) => user(`message ${i}`));
+    const blobs = [
+      JSON.stringify({ type: "api-request-blob", timestamp: AT, blob: mb(2.3) }),
+      user([{ type: "tool_result", tool_use_id: "toolu_1", content: [{ type: "image", source: { data: mb(2.1) } }] }]),
+      JSON.stringify({ type: "api-request-blob", timestamp: AT, blob: mb(1.3) }),
+    ];
+    writeFileSync(file, jsonl(...said.slice(0, 20), ...blobs, ...said.slice(20), ...blobs));
+    const texts = readTranscript(file, WT).map((m) => m.text);
+    expect(texts).toHaveLength(40);
+    expect(texts[0]).toBe("message 5");
+    expect(texts.at(-1)).toBe("message 44");
+  });
+
+  test("keeps each message whole when lines cross the chunks it reads", () => {
+    const file = join(tempDir(), "t.jsonl");
+    const said = Array.from({ length: 45 }, (_, i) => `message ${i} ${"y".repeat(300 * 1024)}`);
+    writeFileSync(file, jsonl(...said.map((t) => user(t))));
+    expect(readTranscript(file, WT)).toEqual(said.slice(5).map((t) => ({ role: "user", text: t, at: AT })));
   });
 
   test("throws for a file that does not exist", () => {

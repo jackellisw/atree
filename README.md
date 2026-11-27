@@ -16,7 +16,7 @@ Install the Claude Code plugin from your shell:
 claude plugin install atree --marketplace jackellisw/atree
 ```
 
-In a Claude Code session, run `/plugin install atree --marketplace jackellisw/atree`. On Claude Code before 2.1.292, add the marketplace first with `claude plugin marketplace add jackellisw/atree`, then run `claude plugin install atree@atree`.
+If your Claude Code has no `--marketplace` option, add the marketplace first with `claude plugin marketplace add jackellisw/atree`, then run `claude plugin install atree@atree`.
 
 The plugin includes the CLI, so its skills and hooks need nothing else. To run the CLI outside Claude Code, use npm:
 

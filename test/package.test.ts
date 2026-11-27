@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, describe, expect, test } from "vitest";
 import { schemaMarkdown } from "../scripts/schema.ts";
-import { ENV, type HooksFile, freePort, git, health, hookCommands, readActivity, tempDir, tempRepo, worktreeDir } from "./helpers.js";
+import { ENV, type HooksFile, freePort, git, health, hookCommands, readActivity, replayable, tempDir, tempRepo, worktreeDir } from "./helpers.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { name: string; version: string };
@@ -107,7 +107,7 @@ describe.skipIf(CLAUDE === null)("the plugin as claude plugin install lays it ou
     expect(status()).toBe("queued");
     const fire = async (name: string) => {
       const raw = fixture(name);
-      const commands = hookCommands(hooks, raw);
+      const commands = replayable(hookCommands(hooks, raw));
       expect(commands, name).not.toEqual([]);
       for (const { command } of commands) {
         const r = await runHook(command, { cwd: repo, path, pluginRoot }, { ...raw, cwd: worktreeDir(repo, "piece") });

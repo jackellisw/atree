@@ -92,7 +92,8 @@ export function worktreeDir(root: string, id: string): string {
 }
 
 export type HooksFile = { hooks: Record<string, { matcher?: string; hooks: { type: string; command: string; async?: boolean; asyncRewake?: boolean; timeout?: number }[] }[]> };
-export type HookCommand = { command: string; async: boolean };
+/** `async`: the hook runs in the background, as `async` and `asyncRewake` hooks do. `rewake`: it may run until it wakes the session. */
+export type HookCommand = { command: string; async: boolean; rewake: boolean };
 
 export const pluginHooks: HooksFile = JSON.parse(
   readFileSync(fileURLToPath(new URL("../plugin/hooks/hooks.json", import.meta.url)), "utf8"),
@@ -106,14 +107,19 @@ export function hookCommands(
   const target = raw.notification_type ?? raw.tool_name ?? "";
   return (file.hooks[raw.hook_event_name] ?? [])
     .filter((e) => e.matcher === undefined || new RegExp(`^(${e.matcher})$`).test(target))
-    .flatMap((e) => e.hooks.map((h) => ({ command: h.command, async: h.async === true })));
+    .flatMap((e) => e.hooks.map((h) => ({ command: h.command, async: h.async === true || h.asyncRewake === true, rewake: h.asyncRewake === true })));
 }
 
 const PLUGIN_CLI = 'node "${CLAUDE_PLUGIN_ROOT}/bin/atree" ';
 
-/** The CLI arguments of each plugin hook command, so tests can run them through the built CLI. */
+/** The hooks a replay runs to its end: a rewake hook waits for pieces to finish, so a replay that ran it could hang. */
+export function replayable(commands: HookCommand[]): HookCommand[] {
+  return commands.filter((c) => !c.rewake);
+}
+
+/** The CLI arguments of each plugin hook command a replay runs, so tests can run them through the built CLI. */
 export function hookArgs(raw: { hook_event_name: string; notification_type?: string; tool_name?: string }): string[][] {
-  return hookCommands(pluginHooks, raw).map(({ command }) => {
+  return replayable(hookCommands(pluginHooks, raw)).map(({ command }) => {
     if (!command.startsWith(PLUGIN_CLI)) throw new Error(`hooks.json command does not run the plugin's CLI: ${command}`);
     return command.slice(PLUGIN_CLI.length).split(" ");
   });

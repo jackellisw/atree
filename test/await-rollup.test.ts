@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
-import { CLI, ENV, type Result, cli, graphPath, graphText, hookArgs, ok, payload, pluginHooks, startCli, tempDir, tempRepo, worktreeDir } from "./helpers.js";
+import { CLI, ENV, type Result, cli, graphPath, graphText, hookArgs, hookCommands, ok, payload, pluginHooks, startCli, tempDir, tempRepo, worktreeDir } from "./helpers.js";
 
 const S1 = "11111111-1111-4111-8111-111111111111";
 const S2 = "22222222-2222-4222-8222-222222222222";
@@ -238,7 +238,10 @@ describe("hooks.json", () => {
     expect(waiters).toEqual([
       { event: "Stop", type: "command", command: 'node "${CLAUDE_PLUGIN_ROOT}/bin/atree" await-rollup', asyncRewake: true, timeout: 86400 },
     ]);
-    expect(hookArgs({ hook_event_name: "Stop" })).toContainEqual(["await-rollup"]);
+    expect(hookCommands(pluginHooks, { hook_event_name: "Stop" })).toContainEqual({ command: 'node "${CLAUDE_PLUGIN_ROOT}/bin/atree" await-rollup', async: true, rewake: true });
+    // It waits until a piece finishes, so a replay of the Stop hooks leaves it out rather than hang.
+    expect(hookArgs({ hook_event_name: "Stop" })).not.toContainEqual(["await-rollup"]);
+    expect(hookArgs({ hook_event_name: "Stop" })).toContainEqual(["mark", "needs_you"]);
   });
 
   test("Stop still marks the thread needs_you, blocking", () => {

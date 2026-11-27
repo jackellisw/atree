@@ -8,7 +8,7 @@ import { ActivityPayload, HookPayload, activityFor, applyMark, findThread } from
 import { findSession, goto, planCommands } from "./goto.js";
 import { launch } from "./launch.js";
 import { pump, queueBuilds, queueSummary, unqueueBuild } from "./queue.js";
-import { rollUp } from "./rollup.js";
+import { awaitRollUp, rollUp } from "./rollup.js";
 import {
   type Graph,
   GraphError,
@@ -42,12 +42,14 @@ function command<A extends unknown[]>(fn: (...args: A) => void | Promise<void>):
   };
 }
 
-function neverFailAHook<A extends unknown[]>(fn: (...args: A) => Promise<void>): (...args: A) => Promise<void> {
+/** Exits 0 on any error. A hook may return 2, which wakes the session when the hook runs with asyncRewake. */
+function neverFailAHook<A extends unknown[]>(fn: (...args: A) => Promise<void | 2>): (...args: A) => Promise<void> {
   return async (...args) => {
+    let code = 0;
     try {
-      await fn(...args);
+      code = (await fn(...args)) ?? 0;
     } catch {}
-    process.exitCode = 0;
+    process.exitCode = code;
   };
 }
 
@@ -309,6 +311,22 @@ program
     neverFailAHook(async () => {
       const payload = HookPayload.safeParse(JSON.parse(await readStdin()));
       if (payload.success) process.stdout.write(rollUp(repo(), payload.data));
+    }),
+  );
+
+program
+  .command("await-rollup")
+  .description("hook entry point: read a Stop payload on stdin, wait until a piece the session waits on finishes, then print it and exit 2")
+  .allowExcessArguments()
+  .allowUnknownOption()
+  .action(
+    neverFailAHook(async () => {
+      const payload = HookPayload.safeParse(JSON.parse(await readStdin()));
+      if (!payload.success) return;
+      const text = await awaitRollUp(repo(), payload.data);
+      if (text === null) return;
+      process.stderr.write(text);
+      return 2;
     }),
   );
 

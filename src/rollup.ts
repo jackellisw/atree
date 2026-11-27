@@ -1,5 +1,5 @@
 import { type HookPayload, findThread } from "./hooks.js";
-import { upstream } from "./schema.js";
+import { isDone, upstream } from "./schema.js";
 import * as store from "./store.js";
 
 /**
@@ -19,4 +19,32 @@ export function rollUp(root: string, payload: HookPayload): string {
     return summary === null ? `${t.id} (${t.title}) is done. It left no summary.` : `${t.id} (${t.title}) is done. Its summary:\n${summary}`;
   });
   return [`atree: pieces that ${thread.id} waits on finished since your last message.`, ...finished].join("\n\n") + "\n";
+}
+
+const POLL_MS = 2000;
+/** Just under the await-rollup hook's timeout in plugin/hooks/hooks.json, so the waiter gives up before Claude Code kills it. */
+const GIVE_UP_MS = (86_400 - 60) * 1000;
+
+/**
+ * Waits until something the payload's thread waits on finishes, then returns `rollUp`'s text for it. Null when there is
+ * nothing to wait for: no thread, the thread is done, nothing upstream is open, a newer waiter replaced this one, or time ran out.
+ */
+export async function awaitRollUp(root: string, payload: HookPayload): Promise<string | null> {
+  const thread = findThread(store.load(root), root, payload);
+  if (!thread) return null;
+  store.claimWaiter(root, thread.id, { pid: process.pid, session_id: payload.session_id, at: new Date().toISOString() });
+  const giveUpAt = Date.now() + GIVE_UP_MS;
+  try {
+    for (;;) {
+      if (store.waiterPid(root, thread.id) !== process.pid) return null;
+      const graph = store.load(root);
+      if (isDone(graph, thread.id)) return null;
+      const text = rollUp(root, payload);
+      if (text !== "") return text;
+      if (upstream(graph, thread.id).every((t) => t.status === "done") || Date.now() > giveUpAt) return null;
+      await new Promise((r) => setTimeout(r, POLL_MS));
+    }
+  } finally {
+    store.releaseWaiter(root, thread.id, process.pid);
+  }
 }

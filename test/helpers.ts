@@ -30,17 +30,23 @@ export function tempRepo(): string {
   return root;
 }
 
-export function cli(cwd: string, args: string[], input?: string, env: Record<string, string> = {}): Promise<Result> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [CLI, ...args], { cwd, env: { ...ENV, ...env } });
+/** Starts the CLI without waiting for it, for a command that keeps running. The caller must kill `child`. */
+export function startCli(cwd: string, args: string[], input?: string, env: Record<string, string> = {}): { child: ChildProcess; result: Promise<Result> } {
+  const child = spawn(process.execPath, [CLI, ...args], { cwd, env: { ...ENV, ...env } });
+  const result = new Promise<Result>((resolve, reject) => {
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (d: Buffer) => (stdout += d.toString()));
     child.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
     child.on("error", reject);
     child.on("close", (code) => resolve({ code, stdout, stderr }));
-    child.stdin.end(input ?? "");
   });
+  child.stdin.end(input ?? "");
+  return { child, result };
+}
+
+export function cli(cwd: string, args: string[], input?: string, env: Record<string, string> = {}): Promise<Result> {
+  return startCli(cwd, args, input, env).result;
 }
 
 export async function ok(cwd: string, args: string[], input?: string): Promise<Result> {
@@ -85,7 +91,7 @@ export function worktreeDir(root: string, id: string): string {
   return join(root, ".claude", "worktrees", id);
 }
 
-export type HooksFile = { hooks: Record<string, { matcher?: string; hooks: { type: string; command: string; async?: boolean }[] }[]> };
+export type HooksFile = { hooks: Record<string, { matcher?: string; hooks: { type: string; command: string; async?: boolean; asyncRewake?: boolean; timeout?: number }[] }[]> };
 export type HookCommand = { command: string; async: boolean };
 
 export const pluginHooks: HooksFile = JSON.parse(

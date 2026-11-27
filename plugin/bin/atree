@@ -25698,7 +25698,7 @@ import { basename as basename2, delimiter, join as join3 } from "path";
 // src/store.ts
 var import_proper_lockfile = __toESM(require_proper_lockfile(), 1);
 import { execFileSync as execFileSync2 } from "child_process";
-import { existsSync as existsSync2, mkdirSync, readFileSync, readdirSync, realpathSync as realpathSync2, renameSync, writeFileSync } from "fs";
+import { existsSync as existsSync2, mkdirSync, readFileSync, readdirSync, realpathSync as realpathSync2, renameSync, rmSync, writeFileSync } from "fs";
 import { basename, dirname, join as join2 } from "path";
 var NotARepo = class extends Error {
   name = "NotARepo";
@@ -25784,6 +25784,29 @@ function readTold(root, id) {
 function writeTold(root, id, told) {
   mkdirSync(dirname(toldFile(root, id)), { recursive: true });
   writeThenRename(toldFile(root, id), JSON.stringify(told) + "\n");
+}
+var waitersDir = (root) => join2(dir(root), "waiters");
+var waiterFile = (root, id) => join2(waitersDir(root), `${id}.json`);
+var waiterLock = (root, id) => join2(waitersDir(root), `${id}.lock`);
+function claimWaiter(root, id, waiter) {
+  mkdirSync(waitersDir(root), { recursive: true });
+  withLock(waiterLock(root, id), () => writeThenRename(waiterFile(root, id), JSON.stringify(waiter) + "\n"));
+}
+function waiterPid(root, id) {
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(waiterFile(root, id), "utf8"));
+  } catch {
+    return null;
+  }
+  const parsed = external_exports.object({ pid: external_exports.number().int() }).safeParse(raw);
+  return parsed.success ? parsed.data.pid : null;
+}
+function releaseWaiter(root, id, pid) {
+  if (!existsSync2(waiterFile(root, id))) return;
+  withLock(waiterLock(root, id), () => {
+    if (waiterPid(root, id) === pid) rmSync(waiterFile(root, id));
+  });
 }
 var activityDir = (root) => join2(dir(root), "activity");
 var activityFile = (root, id) => join2(activityDir(root), `${id}.json`);
@@ -26277,6 +26300,27 @@ function rollUp(root, payload) {
 ${summary}`;
   });
   return [`atree: pieces that ${thread.id} waits on finished since your last message.`, ...finished].join("\n\n") + "\n";
+}
+var POLL_MS = 2e3;
+var GIVE_UP_MS = (86400 - 60) * 1e3;
+async function awaitRollUp(root, payload) {
+  const thread = findThread(load(root), root, payload);
+  if (!thread) return null;
+  claimWaiter(root, thread.id, { pid: process.pid, session_id: payload.session_id, at: (/* @__PURE__ */ new Date()).toISOString() });
+  const giveUpAt = Date.now() + GIVE_UP_MS;
+  try {
+    for (; ; ) {
+      if (waiterPid(root, thread.id) !== process.pid) return null;
+      const graph = load(root);
+      if (isDone(graph, thread.id)) return null;
+      const text = rollUp(root, payload);
+      if (text !== "") return text;
+      if (upstream(graph, thread.id).every((t) => t.status === "done") || Date.now() > giveUpAt) return null;
+      await new Promise((r) => setTimeout(r, POLL_MS));
+    }
+  } finally {
+    releaseWaiter(root, thread.id, process.pid);
+  }
 }
 
 // src/server.ts
@@ -30121,11 +30165,12 @@ function command(fn) {
 }
 function neverFailAHook(fn) {
   return async (...args) => {
+    let code = 0;
     try {
-      await fn(...args);
+      code = await fn(...args) ?? 0;
     } catch {
     }
-    process.exitCode = 0;
+    process.exitCode = code;
   };
 }
 var program2 = new Command("atree").description("A live graph of a feature's planned work.");
@@ -30288,6 +30333,16 @@ program2.command("context").description("hook entry point: read a UserPromptSubm
   neverFailAHook(async () => {
     const payload = HookPayload.safeParse(JSON.parse(await readStdin()));
     if (payload.success) process.stdout.write(rollUp(repo(), payload.data));
+  })
+);
+program2.command("await-rollup").description("hook entry point: read a Stop payload on stdin, wait until a piece the session waits on finishes, then print it and exit 2").allowExcessArguments().allowUnknownOption().action(
+  neverFailAHook(async () => {
+    const payload = HookPayload.safeParse(JSON.parse(await readStdin()));
+    if (!payload.success) return;
+    const text = await awaitRollUp(repo(), payload.data);
+    if (text === null) return;
+    process.stderr.write(text);
+    return 2;
   })
 );
 async function readStdin() {

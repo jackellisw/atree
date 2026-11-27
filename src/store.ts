@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
-import { Activity, type Graph, GraphError, NodeId, parseGraph } from "./schema.js";
+import { z } from "zod";
+import { Activity, type Graph, GraphError, NodeId, type SessionId, parseGraph } from "./schema.js";
 
 export class NotARepo extends Error {
   override name = "NotARepo";
@@ -108,6 +109,38 @@ export function readTold(root: string, id: NodeId): NodeId[] {
 export function writeTold(root: string, id: NodeId, told: NodeId[]): void {
   mkdirSync(dirname(toldFile(root, id)), { recursive: true });
   writeThenRename(toldFile(root, id), JSON.stringify(told) + "\n");
+}
+
+const waitersDir = (root: string) => join(dir(root), "waiters");
+const waiterFile = (root: string, id: NodeId) => join(waitersDir(root), `${id}.json`);
+const waiterLock = (root: string, id: NodeId) => join(waitersDir(root), `${id}.lock`);
+
+/** The `await-rollup` process that waits for a thread's roll-up. Each Stop starts one, and the newest replaces the last. */
+export type Waiter = { pid: number; session_id: SessionId; at: string };
+
+export function claimWaiter(root: string, id: NodeId, waiter: Waiter): void {
+  mkdirSync(waitersDir(root), { recursive: true });
+  withLock(waiterLock(root, id), () => writeThenRename(waiterFile(root, id), JSON.stringify(waiter) + "\n"));
+}
+
+/** The pid of the thread's current waiter, or null when there is none. */
+export function waiterPid(root: string, id: NodeId): number | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(waiterFile(root, id), "utf8"));
+  } catch {
+    return null;
+  }
+  const parsed = z.object({ pid: z.number().int() }).safeParse(raw);
+  return parsed.success ? parsed.data.pid : null;
+}
+
+/** Removes the waiter record if `pid` still holds it. The lock keeps a release from removing a newer waiter's claim. */
+export function releaseWaiter(root: string, id: NodeId, pid: number): void {
+  if (!existsSync(waiterFile(root, id))) return;
+  withLock(waiterLock(root, id), () => {
+    if (waiterPid(root, id) === pid) rmSync(waiterFile(root, id));
+  });
 }
 
 const activityDir = (root: string) => join(dir(root), "activity");

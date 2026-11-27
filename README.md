@@ -49,6 +49,7 @@ In a Claude Code session in your repo:
 | `atree serve` | Runs the viewer's server on port 4317, or on `ATREE_PORT` |
 | `atree mark building\|needs_you` | Updates a piece from a hook payload on stdin. The plugin's hooks call it |
 | `atree context` | Prints, for a running session, what the pieces it waits on decided since its last message. The plugin's `UserPromptSubmit` hook calls it |
+| `atree await-rollup` | Waits until a piece a session waits on finishes, then wakes the session with what it decided, even when the session is idle. The plugin's `Stop` hook calls it |
 
 ## Try it without a project
 

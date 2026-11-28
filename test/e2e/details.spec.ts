@@ -157,7 +157,7 @@ test("Shift-Enter in the finder and the i key on a card open details; a draft sa
   await page.keyboard.press("Shift+Enter");
   const details = panel(page);
   await expect(details.getByRole("heading", { level: 2 })).toHaveText("Retry worker");
-  await expect(details).toContainText("No session yet. Launch it with atree launch worker or atree build worker.");
+  await expect(details).toContainText("No session yet. It can start once the pieces it waits on are done.");
   await page.keyboard.press("Escape");
   await expect(details).toHaveCount(0);
   await expect(page.getByTestId("rf__node-worker")).toBeFocused();

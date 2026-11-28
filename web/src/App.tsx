@@ -70,6 +70,9 @@ function toPiece(graph: Graph, node: Node, activity: Activity | undefined): Piec
 /** A thread a session has started can be opened. A done piece's session may have ended; the server says so. */
 const canOpen = (p: Piece) => p.kind === "thread";
 
+/** A draft whose blockers are all done; launch refuses the rest. */
+const canStart = (p: Piece) => p.kind === "draft" && p.tone === "ready";
+
 const ServerError = z.object({ error: z.string() });
 
 /** Asks the server to bring up the piece's session, and returns what to tell the user. */
@@ -103,12 +106,31 @@ async function openSession(piece: Piece): Promise<string> {
   }
 }
 
+/** Asks the server to start the piece's session. A discuss piece needs the user, so its session is brought up too. */
+async function startSession(piece: Piece): Promise<string> {
+  const { node } = piece;
+  let res: Response;
+  try {
+    res = await fetch(`/launch/${node.id}`, { method: "POST", headers: { "X-Atree": "launch" } });
+  } catch {
+    return "Couldn't reach atree serve.";
+  }
+  if (!res.ok) {
+    const body: unknown = await res.json().catch(() => null);
+    return `Couldn't start ${node.title}: ${ServerError.safeParse(body).data?.error ?? `HTTP ${res.status}`}`;
+  }
+  if (node.kind === "thread" && node.mode === "discuss") return `Started ${node.title}. ${await openSession(piece)}`;
+  return `Started ${node.title} in the background. Click its card to watch it.`;
+}
+
 const TOAST_MS = 6000;
 
 type Toast = { key: number; text: string };
 
-/** One open at a time; each answer replaces the last toast. */
-function useOpenSession(): { toast: Toast | null; open: (piece: Piece) => void } {
+type Sessions = { toast: Toast | null; open: (piece: Piece) => void; start: (piece: Piece) => void };
+
+/** One request at a time; each answer replaces the last toast. */
+function useSessions(): Sessions {
   const [toast, setToast] = useState<Toast | null>(null);
   const busy = useRef(false);
   useEffect(() => {
@@ -116,14 +138,14 @@ function useOpenSession(): { toast: Toast | null; open: (piece: Piece) => void }
     const timer = setTimeout(() => setToast(null), TOAST_MS);
     return () => clearTimeout(timer);
   }, [toast]);
-  const open = (piece: Piece) => {
+  const act = (ask: () => Promise<string>) => {
     if (busy.current) return;
     busy.current = true;
-    void openSession(piece)
+    void ask()
       .then((text) => setToast({ key: Date.now(), text }))
       .finally(() => (busy.current = false));
   };
-  return { toast, open };
+  return { toast, open: (piece) => act(() => openSession(piece)), start: (piece) => act(() => startSession(piece)) };
 }
 
 const byUnblocks = (a: Piece, b: Piece) => b.unblocks - a.unblocks || a.node.id.localeCompare(b.node.id);
@@ -205,11 +227,12 @@ type CardData = {
   /** Its details are open in the panel. */
   detailed: boolean;
   showDetails: (id: NodeId) => void;
+  start: (piece: Piece) => void;
 };
 type CardNode = FlowNode<CardData, "card">;
 
 function CardView({ data }: NodeProps<CardNode>) {
-  const { piece, progress, onRoute, pointed, changes, detailed, showDetails } = data;
+  const { piece, progress, onRoute, pointed, changes, detailed, showDetails, start } = data;
   const { node, kind, tone, label } = piece;
   const title = useRef<HTMLDivElement>(null);
   const titleLines = useLineCount(title);
@@ -217,7 +240,7 @@ function CardView({ data }: NodeProps<CardNode>) {
     <div
       className={cls("card", `card--${kind}`, `tone--${tone}`, onRoute && "on-route", pointed && "is-pointed", detailed && "is-detailed")}
       data-testid={`node-${node.id}`}
-      title={canOpen(piece) ? `Open this session (${node.id})` : node.id}
+      title={canOpen(piece) ? `Open this session (${node.id})` : `Details of ${node.id}`}
       style={CARD}
     >
       <Handle type="target" position={Position.Top} isConnectable={false} />
@@ -261,6 +284,21 @@ function CardView({ data }: NodeProps<CardNode>) {
           <span className="card__open" aria-hidden="true">
             Open session
           </span>
+        )}
+        {canStart(piece) && (
+          <button
+            type="button"
+            className="card__start nodrag nopan"
+            data-testid={`start-${node.id}`}
+            aria-label={`Start ${node.title}`}
+            title={node.kind === "thread" && node.mode === "discuss" ? "Start its session in a terminal" : "Start its session in the background"}
+            onClick={(event) => {
+              event.stopPropagation();
+              start(piece);
+            }}
+          >
+            Start
+          </button>
         )}
       </div>
       <Handle type="source" position={Position.Bottom} isConnectable={false} />
@@ -362,11 +400,12 @@ type CanvasProps = View & {
   detailed: NodeId | null;
   onPoint: (id: NodeId | null) => void;
   onOpen: (piece: Piece) => void;
+  onStart: (piece: Piece) => void;
   showDetails: (id: NodeId) => void;
 };
 
 function Canvas(props: CanvasProps) {
-  const { graph, pieces, plan, visible, focus, pointed, changes, detailed, onPoint, onOpen, showDetails } = props;
+  const { graph, pieces, plan, visible, focus, pointed, changes, detailed, onPoint, onOpen, onStart, showDetails } = props;
   const nodes = useMemo<CardNode[]>(
     () =>
       pieces
@@ -391,10 +430,11 @@ function Canvas(props: CanvasProps) {
               changes: changes.get(id) ?? 0,
               detailed: id === detailed,
               showDetails,
+              start: onStart,
             },
           };
         }),
-    [graph, pieces, plan, visible, focus, pointed, changes, detailed, showDetails],
+    [graph, pieces, plan, visible, focus, pointed, changes, detailed, showDetails, onStart],
   );
   const edges = useMemo<LinkEdge[]>(() => {
     const shown = plan.links.filter((l) => visible.has(l.source) && visible.has(l.target));
@@ -425,7 +465,7 @@ function Canvas(props: CanvasProps) {
       nodesDraggable={false}
       nodesConnectable={false}
       elementsSelectable={false}
-      onNodeClick={(_, n) => canOpen(n.data.piece) && onOpen(n.data.piece)}
+      onNodeClick={(_, n) => (canOpen(n.data.piece) ? onOpen(n.data.piece) : showDetails(n.data.piece.node.id))}
       onNodeMouseEnter={(_, n) => onPoint(n.data.piece.node.id)}
       onNodeMouseLeave={() => onPoint(null)}
       minZoom={MIN_ZOOM}
@@ -600,7 +640,7 @@ export function App() {
   );
 
   const [pointed, setPointed] = useState<NodeId | null>(null);
-  const { toast, open } = useOpenSession();
+  const { toast, open, start } = useSessions();
   const openById = (id: NodeId) => {
     const piece = pieces.find((p) => p.node.id === id);
     if (piece && canOpen(piece)) open(piece);
@@ -708,6 +748,7 @@ export function App() {
               detailed={detailed}
               onPoint={setPointed}
               onOpen={open}
+              onStart={start}
               showDetails={showDetails}
             />
           ) : graph ? (
@@ -734,8 +775,10 @@ export function App() {
               unblocks={links.unblocks}
               activity={activity.get(detailedPiece.node.id)}
               canOpen={canOpen(detailedPiece)}
+              canStart={canStart(detailedPiece)}
               onShow={setDetailed}
               onOpen={() => open(detailedPiece)}
+              onStart={() => start(detailedPiece)}
               onClose={closeDetails}
             />
           )}

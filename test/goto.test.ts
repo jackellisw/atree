@@ -1,5 +1,4 @@
 import type { ChildProcess } from "node:child_process";
-import { request } from "node:http";
 import { afterEach, describe, expect, test } from "vitest";
 import { type Facts, type Piece, type Proc, planGoto, shellCommand, terminalEnv, terminalFor } from "../src/goto.js";
 import type { NodeId } from "../src/schema.js";
@@ -12,6 +11,7 @@ import {
   interactiveAgent,
   ok,
   payload,
+  post,
   psReply,
   sessionStubs,
   startServe,
@@ -369,21 +369,6 @@ describe("atree goto", () => {
     expect(s.calls("xdg-terminal-exec").map((c) => c.argv)).toEqual([["tmux", "attach", "-t", "=atree:3"]]);
   });
 });
-
-type Reply = { status: number; body: unknown };
-
-/** A raw request, so the test controls Host and Origin as an attacker's page or a rebound DNS name would. */
-function post(port: number, path: string, headers: Record<string, string>, method = "POST"): Promise<Reply> {
-  return new Promise((resolve, reject) => {
-    const req = request({ host: "127.0.0.1", port, path, method, headers, setHost: false }, (res) => {
-      let text = "";
-      res.on("data", (d: Buffer) => (text += d.toString()));
-      res.on("end", () => resolve({ status: res.statusCode!, body: text ? JSON.parse(text) : null }));
-    });
-    req.on("error", reject);
-    req.end();
-  });
-}
 
 describe("POST /goto/<id>", () => {
   const servers: ChildProcess[] = [];

@@ -26203,9 +26203,11 @@ function release(root, plans, requeue) {
   return { graph, released };
 }
 function run(file2, args, cwd, env) {
-  const r = spawnSync(file2, args, { cwd, env, stdio: "inherit" });
+  const r = spawnSync(file2, args, { cwd, env, stdio: ["inherit", "inherit", "pipe"], encoding: "utf8" });
+  if (r.stderr) process.stderr.write(r.stderr);
   if (r.error) throw new Error(`could not run ${file2}: ${r.error.message}`);
-  if (r.status !== 0) throw new Error(`${file2} exited ${r.status ?? r.signal}`);
+  const why = (r.stderr ?? "").trim().split("\n").at(-1);
+  if (r.status !== 0) throw new Error(`${file2} exited ${r.status ?? r.signal}${why ? `: ${why}` : ""}`);
 }
 
 // src/queue.ts
@@ -30061,8 +30063,8 @@ function ownHost(req, port) {
   const host2 = req.headers.host;
   return host2 === `127.0.0.1:${port}` || host2 === `localhost:${port}`;
 }
-function sameServer(req, port) {
-  return ownHost(req, port) && req.headers.origin === `http://${req.headers.host}` && req.headers["x-atree"] === "goto";
+function sameServer(req, port, action) {
+  return ownHost(req, port) && req.headers.origin === `http://${req.headers.host}` && req.headers["x-atree"] === action;
 }
 function servedFile(webDir, target) {
   if (target !== webDir && !target.startsWith(webDir + sep4)) return null;
@@ -30145,7 +30147,7 @@ data: ${json3}
     createReadStream(path4).pipe(res);
   };
   const gotoRoute = async (req, res, rawId) => {
-    if (!sameServer(req, port)) return json2(res, 403, { error: "goto needs the X-Atree header from the viewer's own page" });
+    if (!sameServer(req, port, "goto")) return json2(res, 403, { error: "goto needs the X-Atree header from the viewer's own page" });
     const id = NodeId.safeParse(rawId);
     if (!id.success) return json2(res, 400, { error: `invalid id "${rawId}"` });
     try {
@@ -30153,6 +30155,18 @@ data: ${json3}
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (err instanceof GotoRefused) return json2(res, REFUSAL_STATUS[err.reason], { error: message });
+      return json2(res, err instanceof NoGraph ? 404 : 500, { error: message });
+    }
+  };
+  const launchRoute = (req, res, rawId) => {
+    if (!sameServer(req, port, "launch")) return json2(res, 403, { error: "launch needs the X-Atree header from the viewer's own page" });
+    const id = NodeId.safeParse(rawId);
+    if (!id.success) return json2(res, 400, { error: `invalid id "${rawId}"` });
+    try {
+      return json2(res, 200, { note: launch(root, id.data, process.env) });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (err instanceof GraphError) return json2(res, 409, { error: message });
       return json2(res, err instanceof NoGraph ? 404 : 500, { error: message });
     }
   };
@@ -30178,7 +30192,8 @@ data: ${json3}
   const server = createServer((req, res) => {
     const { pathname } = new URL(req.url ?? "/", "http://localhost");
     if (req.method === "POST" && pathname.startsWith("/goto/")) return void gotoRoute(req, res, pathname.slice("/goto/".length));
-    if (req.method !== "GET" && req.method !== "HEAD") return json2(res, 405, { error: "the only write is POST /goto/<id>" });
+    if (req.method === "POST" && pathname.startsWith("/launch/")) return launchRoute(req, res, pathname.slice("/launch/".length));
+    if (req.method !== "GET" && req.method !== "HEAD") return json2(res, 405, { error: "the only writes are POST /goto/<id> and POST /launch/<id>" });
     if (pathname === "/health") return json2(res, 200, { ok: true, root, pid: process.pid });
     if (pathname === "/graph") {
       const now2 = snapshot(root);

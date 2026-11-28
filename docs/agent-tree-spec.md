@@ -50,7 +50,7 @@ atree/
     launch.ts        builds and runs the claude command per node
     goto.ts          finds a thread's live session and brings it up
     hooks.ts         maps hook events to statuses
-    server.ts        static viewer, /graph, /events (SSE), /health, POST /goto/<id>
+    server.ts        static viewer, /graph, /events (SSE), /health, POST /goto/<id>, POST /launch/<id>
   web/               Vite + React Flow viewer
   plugin/
     .claude-plugin/plugin.json
@@ -124,7 +124,7 @@ The CLI is the only thing that writes `graph.json`. Its commands are effectively
 | `atree init "<feature>"` | Planning skill | Creates `.atree/graph.json` |
 | `atree add <id> --title --kind --mode --parent` | Planning skill | Adds a node as `queued` |
 | `atree depends <id> <on-id>` | Planning skill | Adds a dependency; refuses cycles |
-| `atree launch <id>` | Planning skill or you | Refuses if dependencies aren't done. Discuss: generates a UUID, saves it, then runs `claude -w <id> -n <id> --session-id <uuid> "<prompt>"` in a new tmux window. Build: runs `claude --bg -w <id> -n <id> "<prompt>"`, because `--bg` ignores `--session-id` (DECISIONS.md, change 1) |
+| `atree launch <id>` | The viewer's Start button, the planning skill or you | Refuses if dependencies aren't done. Discuss: generates a UUID, saves it, then runs `claude -w <id> -n <id> --session-id <uuid> "<prompt>"` in a new tmux window. Build: runs `claude --bg -w <id> -n <id> "<prompt>"`, because `--bg` ignores `--session-id` (DECISIONS.md, change 1) |
 | `atree mark <status>` | Hooks | Reads the hook payload from stdin and updates the matching node: by `session_id`, or else by the worktree name in `cwd`, saving that `session_id` on the node |
 | `atree done <id>` | The session itself | Marks the node done |
 | `atree goto <id>` | The viewer or you | Brings up the thread's live session: its tmux window, the window it runs in, or `claude attach` in a new terminal (DECISIONS.md, change 5) |

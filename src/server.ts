@@ -3,7 +3,8 @@ import { type IncomingMessage, type ServerResponse, createServer } from "node:ht
 import { extname, join, resolve, sep } from "node:path";
 import { watch } from "chokidar";
 import { GotoRefused, type Refusal, goto } from "./goto.js";
-import { type Activity, type ActivityMessage, NodeId, type Notes, type SentActivity, type Transcript } from "./schema.js";
+import { launch } from "./launch.js";
+import { type Activity, type ActivityMessage, GraphError, NodeId, type Notes, type SentActivity, type Transcript } from "./schema.js";
 import * as store from "./store.js";
 import { readTranscript } from "./transcript.js";
 
@@ -56,11 +57,11 @@ function ownHost(req: IncomingMessage, port: number): boolean {
 }
 
 /**
- * The one request that acts. A page on another site cannot send it: it has no way to set X-Atree without a CORS
+ * The requests that act. A page on another site cannot send them: it has no way to set X-Atree without a CORS
  * preflight, which this server never answers, and its Origin differs.
  */
-function sameServer(req: IncomingMessage, port: number): boolean {
-  return ownHost(req, port) && req.headers.origin === `http://${req.headers.host}` && req.headers["x-atree"] === "goto";
+function sameServer(req: IncomingMessage, port: number, action: "goto" | "launch"): boolean {
+  return ownHost(req, port) && req.headers.origin === `http://${req.headers.host}` && req.headers["x-atree"] === action;
 }
 
 function servedFile(webDir: string, target: string): string | null {
@@ -150,7 +151,7 @@ export async function startServer(opts: { root: string; port: number; webDir: st
   };
 
   const gotoRoute = async (req: IncomingMessage, res: ServerResponse, rawId: string) => {
-    if (!sameServer(req, port)) return json(res, 403, { error: "goto needs the X-Atree header from the viewer's own page" });
+    if (!sameServer(req, port, "goto")) return json(res, 403, { error: "goto needs the X-Atree header from the viewer's own page" });
     const id = NodeId.safeParse(rawId);
     if (!id.success) return json(res, 400, { error: `invalid id "${rawId}"` });
     try {
@@ -158,6 +159,20 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (err instanceof GotoRefused) return json(res, REFUSAL_STATUS[err.reason], { error: message });
+      return json(res, err instanceof store.NoGraph ? 404 : 500, { error: message });
+    }
+  };
+
+  /** Starts a session, so it spends the user's usage: only a Start button on the viewer's own page sends it. */
+  const launchRoute = (req: IncomingMessage, res: ServerResponse, rawId: string) => {
+    if (!sameServer(req, port, "launch")) return json(res, 403, { error: "launch needs the X-Atree header from the viewer's own page" });
+    const id = NodeId.safeParse(rawId);
+    if (!id.success) return json(res, 400, { error: `invalid id "${rawId}"` });
+    try {
+      return json(res, 200, { note: launch(root, id.data, process.env) });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (err instanceof GraphError) return json(res, 409, { error: message });
       return json(res, err instanceof store.NoGraph ? 404 : 500, { error: message });
     }
   };
@@ -190,7 +205,8 @@ export async function startServer(opts: { root: string; port: number; webDir: st
   const server = createServer((req, res) => {
     const { pathname } = new URL(req.url ?? "/", "http://localhost");
     if (req.method === "POST" && pathname.startsWith("/goto/")) return void gotoRoute(req, res, pathname.slice("/goto/".length));
-    if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "the only write is POST /goto/<id>" });
+    if (req.method === "POST" && pathname.startsWith("/launch/")) return launchRoute(req, res, pathname.slice("/launch/".length));
+    if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "the only writes are POST /goto/<id> and POST /launch/<id>" });
     if (pathname === "/health") return json(res, 200, { ok: true, root, pid: process.pid });
     if (pathname === "/graph") {
       const now = snapshot(root);

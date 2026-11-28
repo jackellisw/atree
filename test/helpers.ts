@@ -1,5 +1,6 @@
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { request } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -296,23 +297,27 @@ export type LaunchStubs = {
  * Stub claude and tmux, plus an `atree` shim, first on PATH, so launch and the build queue never start a real session
  * or touch the user's tmux server. Throws when any of them resolves elsewhere.
  */
-export function launchStubs(opts: { TMUX?: string; tmuxHasSession?: boolean; claudeExit?: number; claudeFailFor?: string; tmuxExit?: number } = {}): LaunchStubs {
+export function launchStubs(
+  opts: { TMUX?: string; tmuxHasSession?: boolean; claudeExit?: number; claudeFailFor?: string; claudeStderr?: string; tmuxExit?: number } = {},
+): LaunchStubs {
   const dir = tempDir();
   const log = (tool: string) => join(dir, `${tool}.log`);
-  const stub = (tool: string, exit: string) => {
+  const stub = (tool: string, exit: string, stderr = "") => {
     const file = join(dir, tool);
     writeFileSync(
       file,
       `#!${process.execPath}
 const argv = process.argv.slice(2);
 require("node:fs").appendFileSync(${JSON.stringify(log(tool))}, JSON.stringify({ argv, cwd: process.cwd(), envKeys: Object.keys(process.env) }) + "\\n");
-process.exit(${exit});
+const code = ${exit};
+if (code !== 0) process.stderr.write(${JSON.stringify(stderr)});
+process.exit(code);
 `,
     );
     chmodSync(file, 0o755);
   };
   const failFor = opts.claudeFailFor === undefined ? "false" : `argv[argv.indexOf("-n") + 1] === ${JSON.stringify(opts.claudeFailFor)}`;
-  stub("claude", `${failFor} ? 3 : ${opts.claudeExit ?? 0}`);
+  stub("claude", `${failFor} ? 3 : ${opts.claudeExit ?? 0}`, opts.claudeStderr);
   stub("tmux", `argv[0] === "has-session" ? ${opts.tmuxHasSession ? 0 : 1} : ${opts.tmuxExit ?? 0}`);
   const shim = join(dir, "atree");
   writeFileSync(shim, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(CLI)} "$@"\n`);
@@ -337,4 +342,19 @@ process.exit(${exit});
           .map((l) => JSON.parse(l) as LaunchCall)
       : [];
   return { env, calls };
+}
+
+export type Reply = { status: number; body: unknown };
+
+/** A raw request, so the test controls Host and Origin as an attacker's page or a rebound DNS name would. */
+export function post(port: number, path: string, headers: Record<string, string>, method = "POST"): Promise<Reply> {
+  return new Promise((resolve, reject) => {
+    const req = request({ host: "127.0.0.1", port, path, method, headers, setHost: false }, (res) => {
+      let text = "";
+      res.on("data", (d: Buffer) => (text += d.toString()));
+      res.on("end", () => resolve({ status: res.statusCode!, body: text ? JSON.parse(text) : null }));
+    });
+    req.on("error", reject);
+    req.end();
+  });
 }

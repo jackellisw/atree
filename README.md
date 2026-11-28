@@ -28,8 +28,8 @@ npx atree-cli open
 
 In a Claude Code session in your repo:
 
-- Ask Claude to plan a feature, or say "atree plan". The plan-feature skill splits the feature into pieces, writes the graph and queues the pieces. Each piece starts its own session as soon as the pieces it waits on are done, one build at a time.
-- Run `/atree` to open the viewer.
+- Ask Claude to plan a feature, or say "atree plan". The plan-feature skill splits the feature into pieces and writes the graph. Once you confirm the plan, it asks how to start the pieces: from the viewer one at a time, or all queued. Queued pieces each start their own session as soon as the pieces they wait on are done, one build at a time.
+- Run `/atree` to open the viewer. Each ready card has a **Start** button that starts its session, so you choose which pieces spend your usage. Clicking a running card brings up its session.
 
 ## Commands
 
@@ -38,7 +38,7 @@ In a Claude Code session in your repo:
 | `atree init "<feature>"` | Creates `.atree/graph.json` |
 | `atree add <id> --title <title> --mode discuss\|build [--parent <id>] [--brief <text>]` | Adds a piece. `--kind head` adds a grouping instead. `--parent` names a head or a thread; a thread with children waits on them |
 | `atree depends <id> <on-id>` | Makes `<id>` wait on `<on-id>` |
-| `atree launch <id>` | Starts the session for a ready piece. Discuss pieces open in a tmux window. Build pieces run with `claude --bg` |
+| `atree launch <id>` | Starts the session for a ready piece, as the viewer's Start button does. Discuss pieces open in a tmux window. Build pieces run with `claude --bg` |
 | `atree build <id>... \| --all [--max <n>]` | Queues pieces. Each starts as soon as the pieces it waits on are done and a build slot is free. `--max` sets how many build pieces run at once (default 1). Discuss pieces never wait for a slot |
 | `atree unbuild <id>` | Takes a piece out of the build queue |
 | `atree pump` | Starts what the build queue can start now. `build`, `unbuild` and `done` already do this |

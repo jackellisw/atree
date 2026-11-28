@@ -9,6 +9,8 @@ import {
   hookArgs,
   hyprReply,
   interactiveAgent,
+  launchStubs,
+  node,
   ok,
   payload,
   psReply,
@@ -252,4 +254,37 @@ test("a draft in the build queue shows its place, or what it waits on and that i
   await expect(page.getByTestId("status-worker")).toHaveText("Waiting on Retry policy · in queue");
   await expect(page.getByTestId("status-api")).toHaveText("In build queue · #2");
   await expect(page.getByTestId("status-policy")).toHaveText("Ready to launch");
+});
+
+test("Start on a ready card starts its session, a click on a draft only shows its details, and a blocked draft has no Start", async ({ page }) => {
+  const root = tempRepo();
+  await ok(root, ["init", "Webhook delivery"]);
+  await ok(root, ["add", "store", "--title", "Delivery store", "--mode", "build"]);
+  await ok(root, ["add", "policy", "--title", "Retry policy", "--mode", "discuss"]);
+  await ok(root, ["add", "worker", "--title", "Retry worker", "--mode", "build"]);
+  await ok(root, ["depends", "worker", "store"]);
+  const s = launchStubs({ TMUX: "" });
+  await page.goto(`http://127.0.0.1:${await serveWith(root, s.env)}/`);
+
+  await expect(page.getByTestId("start-store")).toBeVisible();
+  await expect(page.getByTestId("start-worker")).toHaveCount(0);
+
+  await page.getByTestId("rf__node-store").click({ position: { x: 20, y: 40 } });
+  await expect(page.getByTestId("details")).toContainText("Delivery store");
+  expect(s.calls("claude")).toEqual([]);
+
+  await page.getByTestId("start-store").click();
+  await expect(page.getByRole("status").filter({ hasText: "Started" })).toHaveText(
+    "Started Delivery store in the background. Click its card to watch it.",
+  );
+  await expect(page.getByTestId("status-store")).toHaveText("Building");
+  await expect(page.getByTestId("start-store")).toHaveCount(0);
+  expect(s.calls("claude").map((c) => c.argv.slice(0, 3))).toEqual([["--bg", "-w", "store"]]);
+  expect(node(root, "store").status).toBe("building");
+
+  await page.getByTestId("rf__node-policy").click({ position: { x: 20, y: 40 } });
+  await page.getByTestId("details-start").click();
+  await expect(page.getByRole("status").filter({ hasText: "Started Retry policy" })).toBeVisible();
+  expect(s.calls("tmux").some((c) => c.argv.includes("claude"))).toBe(true);
+  expect(node(root, "policy").status).toBe("building");
 });

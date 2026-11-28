@@ -200,14 +200,9 @@ function Empty({ children }: { children: ReactNode }) {
 }
 
 function ConversationView({ piece, conversation }: { piece: Piece; conversation: Conversation }) {
-  const id = piece.node.id;
   if (piece.kind === "head") return <Empty>A head has no session of its own. Each piece under it has one.</Empty>;
   if (piece.kind === "draft") {
-    return (
-      <Empty>
-        No session yet. Launch it with <code>atree launch {id}</code> or <code>atree build {id}</code>.
-      </Empty>
-    );
+    return <Empty>{piece.tone === "ready" ? "No session yet. Start it to begin." : "No session yet. It can start once the pieces it waits on are done."}</Empty>;
   }
   switch (conversation.state) {
     case "loading":
@@ -257,13 +252,15 @@ export type DetailsProps = {
   /** The piece's latest activity, whatever its status: each new one means the transcript may have grown. */
   activity: Activity | undefined;
   canOpen: boolean;
+  canStart: boolean;
   onShow: (id: NodeId) => void;
   onOpen: () => void;
+  onStart: () => void;
   onClose: () => void;
 };
 
 /** One piece's details beside the map. Mount it keyed by the piece, so switching pieces starts it afresh. */
-export function Details({ piece, waitsOn, unblocks, activity, canOpen, onShow, onOpen, onClose }: DetailsProps) {
+export function Details({ piece, waitsOn, unblocks, activity, canOpen, canStart, onShow, onOpen, onStart, onClose }: DetailsProps) {
   const { node, kind, tone, label } = piece;
   const panel = useRef<HTMLElement>(null);
   const notes = useNotes(node.id, node.updated_at);
@@ -302,6 +299,11 @@ export function Details({ piece, waitsOn, unblocks, activity, canOpen, onShow, o
           {canOpen && (
             <button type="button" className="details__open" onClick={onOpen}>
               Open session
+            </button>
+          )}
+          {canStart && (
+            <button type="button" className="details__open" data-testid="details-start" onClick={onStart}>
+              Start session
             </button>
           )}
         </div>

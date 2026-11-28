@@ -1,9 +1,25 @@
-import { spawnSync } from "node:child_process";
+import { type ChildProcess, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, test } from "vitest";
-import { ENV, type LaunchStubs, cli, graphText, launchStubs, node, ok, payload, readGraph, tempRepo, worktreeDir } from "./helpers.js";
+import { afterEach, describe, expect, test } from "vitest";
+import {
+  ENV,
+  type LaunchStubs,
+  cli,
+  freePort,
+  graphText,
+  launchStubs,
+  node,
+  ok,
+  payload,
+  post,
+  readGraph,
+  startServe,
+  stopServe,
+  tempRepo,
+  worktreeDir,
+} from "./helpers.js";
 
 const PLUGIN = fileURLToPath(new URL("../plugin/", import.meta.url));
 const SKILL = join(PLUGIN, "skills", "plan-feature", "SKILL.md");
@@ -90,7 +106,7 @@ describe("phase 3: the planning skill's worked example", () => {
     expect(node(root, build)).toMatchObject({ status: "building", session_id: null });
   });
 
-  test("the skill builds the confirmed plan with atree build --all: the ready pieces start and the others wait in the queue", async () => {
+  test("the skill can queue the confirmed plan with atree build --all: the ready pieces start and the others wait in the queue", async () => {
     const text = readFileSync(SKILL, "utf8");
     expect(text).toContain("atree build --all");
     expect(text).toContain("--max");
@@ -358,5 +374,72 @@ describe("plugin", () => {
 
   test("the /atree skill runs atree open", () => {
     expect(readFileSync(join(PLUGIN, "skills", "atree", "SKILL.md"), "utf8")).toMatch(/`atree open`/);
+  });
+});
+
+describe("POST /launch/<id>", () => {
+  const servers: ChildProcess[] = [];
+  afterEach(async () => {
+    await Promise.all(servers.splice(0).map(stopServe));
+  });
+
+  async function serve(opts: Parameters<typeof launchStubs>[0] = {}) {
+    const s = launchStubs(opts);
+    const { root } = runExample(s);
+    const port = await freePort();
+    servers.push(await startServe(root, port, s.env));
+    const good = { host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}`, "x-atree": "launch" };
+    return { root, s, port, good };
+  }
+
+  test("starts a ready build piece with claude --bg and a ready discuss piece in tmux, as atree launch does", async () => {
+    const { root, s, port, good } = await serve();
+    const build = await post(port, "/launch/delivery-store", good);
+    expect(build).toEqual({ status: 200, body: { note: "atree: started delivery-store with claude --bg" } });
+    expect(s.calls("claude").map((c) => c.argv.slice(0, 5))).toEqual([["--bg", "-w", "delivery-store", "-n", "delivery-store"]]);
+    expect(node(root, "delivery-store").status).toBe("building");
+
+    const discuss = await post(port, "/launch/retry-policy", good);
+    expect(discuss).toMatchObject({ status: 200, body: { note: expect.stringMatching(/^atree: started retry-policy in tmux window/) } });
+    expect(s.calls("tmux").at(-1)!.argv).toContain("claude");
+    expect(node(root, "retry-policy").status).toBe("building");
+  });
+
+  test("refuses a request without the launch header, from another origin or for another host, and starts nothing", async () => {
+    const { root, s, port, good } = await serve();
+    const { "x-atree": _, ...noHeader } = good;
+    const { origin: __, ...noOrigin } = good;
+    const refused: [string, Record<string, string>][] = [
+      ["no X-Atree header", noHeader],
+      ["goto's X-Atree value", { ...good, "x-atree": "goto" }],
+      ["no Origin", noOrigin],
+      ["another site's Origin", { ...good, origin: "https://evil.example" }],
+      ["a rebound DNS name as Host", { ...good, host: `evil.example:${port}`, origin: `http://evil.example:${port}` }],
+    ];
+    for (const [why, headers] of refused) expect((await post(port, "/launch/delivery-store", headers)).status, why).toBe(403);
+    expect(s.calls("claude")).toEqual([]);
+    expect(s.calls("tmux")).toEqual([]);
+    expect(node(root, "delivery-store").status).toBe("queued");
+  });
+
+  test("answers 409 with launch's reason for a piece that cannot start, and 400 for a bad id", async () => {
+    const { s, port, good } = await serve();
+    expect(await post(port, "/launch/delivery-worker", good)).toMatchObject({ status: 409, body: { error: expect.stringMatching(/waits on/) } });
+    expect(await post(port, "/launch/webhooks", good)).toMatchObject({ status: 409, body: { error: expect.stringMatching(/is a head/) } });
+    expect(await post(port, "/launch/missing", good)).toMatchObject({ status: 409, body: { error: expect.stringMatching(/unknown id/) } });
+    expect(await post(port, "/launch/Bad_Id", good)).toMatchObject({ status: 400 });
+    expect(s.calls("claude")).toEqual([]);
+    expect((await post(port, "/launch/delivery-store", good)).status).toBe(200);
+    expect(await post(port, "/launch/delivery-store", good)).toMatchObject({ status: 409, body: { error: expect.stringMatching(/is building/) } });
+    expect(s.calls("claude")).toHaveLength(1);
+  });
+
+  test("a start that fails answers 500 with what claude said, and the piece is queued again", async () => {
+    const { root, port, good } = await serve({ claudeExit: 1, claudeStderr: "Workspace not trusted. Run `claude` in the repo once.\n" });
+    expect(await post(port, "/launch/delivery-store", good)).toEqual({
+      status: 500,
+      body: { error: "claude exited 1: Workspace not trusted. Run `claude` in the repo once." },
+    });
+    expect(node(root, "delivery-store")).toMatchObject({ status: "queued", session_id: null });
   });
 });

@@ -145,8 +145,11 @@ export function release(root: string, plans: Launch[], requeue: boolean): { grap
   return { graph, released };
 }
 
+/** The viewer starts pieces from a server with no terminal, so a failure carries the program's last stderr line, such as claude's "Workspace not trusted". */
 function run(file: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): void {
-  const r = spawnSync(file, args, { cwd, env, stdio: "inherit" });
+  const r = spawnSync(file, args, { cwd, env, stdio: ["inherit", "inherit", "pipe"], encoding: "utf8" });
+  if (r.stderr) process.stderr.write(r.stderr);
   if (r.error) throw new Error(`could not run ${file}: ${r.error.message}`);
-  if (r.status !== 0) throw new Error(`${file} exited ${r.status ?? r.signal}`);
+  const why = (r.stderr ?? "").trim().split("\n").at(-1);
+  if (r.status !== 0) throw new Error(`${file} exited ${r.status ?? r.signal}${why ? `: ${why}` : ""}`);
 }

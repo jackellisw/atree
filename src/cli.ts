@@ -4,15 +4,14 @@ import { fileURLToPath } from "node:url";
 import { Command } from "commander";
 import openBrowser from "open";
 import { z } from "zod";
-import { ActivityPayload, HookPayload, activityFor, applyMark, findThread } from "./hooks.js";
+import { Recorded, applyMark, record } from "./hooks.js";
 import { findSession, goto, planCommands } from "./goto.js";
 import { launch } from "./launch.js";
 import { pump, queueBuilds, queueSummary, unqueueBuild } from "./queue.js";
-import { awaitRollUp, rollUp } from "./rollup.js";
+import { tellWaiting } from "./rollup.js";
 import {
   type Graph,
   GraphError,
-  MarkStatus,
   type Node,
   addDependency,
   addNode,
@@ -42,14 +41,13 @@ function command<A extends unknown[]>(fn: (...args: A) => void | Promise<void>):
   };
 }
 
-/** Exits 0 on any error. A hook may return 2, which wakes the session when the hook runs with asyncRewake. */
-function neverFailAHook<A extends unknown[]>(fn: (...args: A) => Promise<void | 2>): (...args: A) => Promise<void> {
+/** Exits 0 on any error: the plugin that runs it has no one to show an error to. */
+function neverFail<A extends unknown[]>(fn: (...args: A) => Promise<void>): (...args: A) => Promise<void> {
   return async (...args) => {
-    let code = 0;
     try {
-      code = (await fn(...args)) ?? 0;
+      await fn(...args);
     } catch {}
-    process.exitCode = code;
+    process.exitCode = 0;
   };
 }
 
@@ -96,7 +94,7 @@ program
 program
   .command("launch")
   .argument("<id>", "a ready thread")
-  .description("start the Claude Code session for a ready thread: discuss in a tmux window, build with claude --bg")
+  .description("start the OpenCode session for a ready thread in its own worktree: build in the background, discuss also in a tmux window")
   .action(command(async (id: string) => console.log(await launch(repo(), parseNodeId(id), process.env))));
 
 program
@@ -143,7 +141,14 @@ program
         store.writeSummary(root, nodeId, summary);
         return next;
       });
-      // The piece is done whatever happens next: a failed pump must not fail done, or a retry would be refused as already done.
+      // The piece is done whatever happens next: a failed tell or pump must not fail done, or a retry would be refused as already done.
+      try {
+        const told = await tellWaiting(root, process.env);
+        for (const line of told.lines) console.log(line);
+        for (const error of told.errors) console.error(error);
+      } catch (err) {
+        console.error(`atree: ${nodeId} is done, but the sessions that wait on it could not be told: ${err instanceof Error ? err.message : String(err)}`);
+      }
       try {
         await printPump(root);
       } catch (err) {
@@ -263,74 +268,26 @@ async function openViewer(): Promise<void> {
 }
 
 program
-  .command("mark")
-  // Declared optional so a missing status cannot make commander exit 1 inside a hook.
-  .argument("[status]", "building or needs_you, as plugin/hooks/hooks.json passes it")
-  .description("hook entry point: read a hook payload on stdin and update the matching node")
+  .command("record")
+  .description("plugin entry point: read a session event on stdin and update the matching thread's status and activity")
   .allowExcessArguments()
   .allowUnknownOption()
-  .action(neverFailAHook(mark));
+  .action(neverFail(recordEvent));
 
-async function mark(statusArg: string | undefined): Promise<void> {
-  const status = MarkStatus.safeParse(statusArg);
-  if (!status.success) {
-    console.error(`atree mark: expected building or needs_you, got ${statusArg ?? "nothing"}`);
-    return;
-  }
-  const payload = HookPayload.safeParse(JSON.parse(await readStdin()));
-  if (!payload.success) return;
+/** The plugin runs one record at a time per location, in the order the service sent the events. */
+async function recordEvent(): Promise<void> {
+  const r = Recorded.safeParse(JSON.parse(await readStdin()));
+  if (!r.success) return;
+  // The plugin runs record from the session's own location, so the repo is found as for any other command.
   const root = repo();
-  store.update(root, (g) => applyMark(g, root, payload.data, status.data, now()));
+  const found = record(root, store.load(root), r.data);
+  if (found === null) return;
+  const { status, thread, activity } = found;
+  if (status !== null) store.update(root, (g) => applyMark(g, root, { session_id: r.data.session_id, cwd: r.data.cwd }, status, r.data.at));
+  store.writeActivity(root, thread.id, activity);
 }
 
-program
-  .command("activity")
-  .description("hook entry point: read a hook payload on stdin and record what the matching thread's session is doing")
-  .allowExcessArguments()
-  .allowUnknownOption()
-  .action(neverFailAHook(activity));
-
-/** Reads the graph but never writes it: activity lives in its own file per thread, and mark owns session_id. */
-async function activity(): Promise<void> {
-  const payload = ActivityPayload.safeParse(JSON.parse(await readStdin()));
-  if (!payload.success) return;
-  const root = repo();
-  const thread = findThread(store.load(root), root, payload.data);
-  if (!thread) return;
-  // Claude Code starts a hook process as its event fires, so the process's start time orders the events.
-  const startedAt = new Date(performance.timeOrigin).toISOString();
-  store.writeActivity(root, thread.id, activityFor(payload.data, root, thread, startedAt));
-}
-
-program
-  .command("context")
-  .description("hook entry point: read a UserPromptSubmit payload on stdin and print what finished since the session last heard")
-  .allowExcessArguments()
-  .allowUnknownOption()
-  .action(
-    neverFailAHook(async () => {
-      const payload = HookPayload.safeParse(JSON.parse(await readStdin()));
-      if (payload.success) process.stdout.write(rollUp(repo(), payload.data));
-    }),
-  );
-
-program
-  .command("await-rollup")
-  .description("hook entry point: read a Stop payload on stdin, wait until a piece the session waits on finishes, then print it and exit 2")
-  .allowExcessArguments()
-  .allowUnknownOption()
-  .action(
-    neverFailAHook(async () => {
-      const payload = HookPayload.safeParse(JSON.parse(await readStdin()));
-      if (!payload.success) return;
-      const text = await awaitRollUp(repo(), payload.data);
-      if (text === null) return;
-      process.stderr.write(text);
-      return 2;
-    }),
-  );
-
-/** A hook pipes its payload in. On a terminal there is none, so this returns "" rather than wait. */
+/** The plugin pipes its record in. On a terminal there is none, so this returns "" rather than wait. */
 async function readStdin(): Promise<string> {
   if (process.stdin.isTTY) return "";
   let input = "";

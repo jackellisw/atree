@@ -26,6 +26,20 @@ const LISTED = [
   { id: "msg_1", type: "user", text: PROMPT, time: { created: T0 } },
 ];
 
+/** A brief in the planning skill's shape: plain words first, then headed lists with nesting and code. */
+const BRIEF = [
+  "Takes delivery requests and signs them.",
+  "",
+  "### Build",
+  "- A `POST /deliveries` route.",
+  "- Signing:",
+  "  - one key per tenant",
+  "  - sign every retry",
+  "",
+  "### Owns",
+  "- `src/api.ts`",
+].join("\n");
+
 /**
  * Webhooks (head) holds schema (done, with a summary) and api (building, with a brief and a session the stub service
  * lists). api waits on schema; worker, a draft, waits on api.
@@ -35,7 +49,7 @@ async function plan(): Promise<{ root: string }> {
   await ok(root, ["init", "Webhook delivery"]);
   await ok(root, ["add", "webhooks", "--kind", "head", "--title", "Webhooks"]);
   await ok(root, ["add", "schema", "--title", "Event schema", "--mode", "discuss", "--parent", "webhooks"]);
-  await ok(root, ["add", "api", "--title", "Delivery API", "--mode", "build", "--parent", "webhooks", "--brief", "Owns src/api.ts.\n\nSign every retry."]);
+  await ok(root, ["add", "api", "--title", "Delivery API", "--mode", "build", "--parent", "webhooks", "--brief", "-"], BRIEF);
   await ok(root, ["add", "worker", "--title", "Retry worker", "--mode", "build"]);
   await ok(root, ["depends", "api", "schema"]);
   await ok(root, ["depends", "worker", "api"]);
@@ -76,7 +90,14 @@ test("the card's details button opens the panel beside the graph, and its links 
   await expect(details).toBeFocused();
   await expect(details).toContainText("Building");
   await expect(details).toContainText("api");
-  await expect(details.getByTestId("brief")).toHaveText("Owns src/api.ts.\n\nSign every retry.");
+  // The brief is open from the start, even beside a conversation.
+  const brief = details.getByTestId("brief");
+  await expect(brief.locator("p").first()).toHaveText("Takes delivery requests and signs them.");
+  await expect(brief.getByRole("heading")).toHaveText(["Build", "Owns"]);
+  await expect(brief.locator(":scope > ul > li")).toHaveCount(3);
+  await expect(brief.locator("ul ul > li")).toHaveText(["one key per tenant", "sign every retry"]);
+  await expect(brief.locator("code")).toHaveText(["POST /deliveries", "src/api.ts"]);
+  await expect(brief, "markdown marks are drawn, not shown").not.toContainText("###");
   await expect(details.getByTestId("activity")).toHaveText("Working on your message");
   const conversation = details.getByTestId("conversation").getByRole("listitem");
   await expect(conversation).toHaveText([new RegExp(PROMPT.replace(/\./g, "\\.")), new RegExp(TOOL_LINE)]);
@@ -291,4 +312,36 @@ test("a failed refresh keeps the conversation on show and says so beside it", as
   await nextEvent();
   await expect(notice).toHaveCount(0);
   await expect(conversation).toHaveCount(2);
+});
+
+test("a running piece's lines flow, in colour, towards what waits on it; other lines stay still", async ({ page }) => {
+  // Head h waits on its child a, which runs; b waits on a; c, under h after a, is a draft.
+  const root = tempRepo();
+  await ok(root, ["init", "Flow"]);
+  await ok(root, ["add", "h", "--kind", "head", "--title", "Head"]);
+  await ok(root, ["add", "a", "--title", "Runs", "--mode", "build", "--parent", "h"]);
+  await ok(root, ["add", "c", "--title", "Later", "--mode", "build", "--parent", "h"]);
+  await ok(root, ["add", "b", "--title", "Waits", "--mode", "build"]);
+  await ok(root, ["depends", "b", "a"]);
+  await startedIn(root, "a", S_API);
+  const { url } = await serve(root);
+  await page.goto(url);
+  await expect(page.getByTestId("status-a")).toHaveText("Building");
+
+  const flowing = page.locator(".react-flow__edge.link--flowing");
+  await expect(flowing).toHaveCount(2);
+  const ids = await flowing.evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")).sort());
+  expect(ids).toEqual(["rf__edge-depends:a:b", "rf__edge-parent:h:a"]);
+  // h waits on a, so the line down to a carries a's work up to h.
+  await expect(page.locator(".react-flow__edge.link--upstream")).toHaveAttribute("data-testid", "rf__edge-parent:h:a");
+  const path = page.getByTestId("rf__edge-depends:a:b").locator("path");
+  expect(await path.evaluate((p) => getComputedStyle(p).animationName)).toBe("flow");
+  expect(await path.evaluate((p) => getComputedStyle(p).strokeDasharray)).not.toBe("none");
+  const still = page.locator(".react-flow__edge:not(.link--flowing) path");
+  await expect(still).not.toHaveCount(0);
+  expect(await still.evaluateAll((ps) => ps.map((p) => getComputedStyle(p).animationName))).not.toContain("flow");
+
+  await recordIn(root, "a", S_API, { kind: "said", text: "Which key store?" });
+  await expect(page.getByTestId("status-a")).toHaveText("Needs you");
+  await expect(flowing, "a piece waiting for you is not running").toHaveCount(0);
 });

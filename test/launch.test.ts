@@ -29,12 +29,12 @@ import {
 } from "./helpers.js";
 
 const PLUGIN = fileURLToPath(new URL("../plugin/", import.meta.url));
-const SKILL = join(PLUGIN, "skills", "plan-feature", "SKILL.md");
+const SKILL = join(PLUGIN, "skills", "atree-plan", "SKILL.md");
 const SES = /^ses_test\d+$/;
 
 function workedExample(): string {
   const blocks = [...readFileSync(SKILL, "utf8").matchAll(/^```sh\n([\s\S]*?)^```$/gm)].map((m) => m[1] ?? "");
-  expect(blocks, "plan-feature/SKILL.md has exactly one ```sh block").toHaveLength(1);
+  expect(blocks, "atree-plan/SKILL.md has exactly one ```sh block").toHaveLength(1);
   return blocks[0]!;
 }
 
@@ -193,6 +193,36 @@ describe("launch", () => {
     expect(Object.keys(node(root, "piece")).sort()).toEqual(
       ["depends_on", "id", "kind", "mode", "parent", "session_id", "status", "title", "updated_at"],
     );
+  });
+
+  test("add --brief - reads a markdown brief from stdin, keeping its lines and indents", async () => {
+    const root = tempRepo();
+    await ok(root, ["init", "Feature"]);
+    const brief = "Does one thing.\n\n### Build\n- a list:\n  - nested `item`\n";
+    await ok(root, ["add", "piece", "--title", "P", "--mode", "build", "--brief", "-"], brief);
+    expect(readFileSync(join(root, ".atree", "briefs", "piece.md"), "utf8")).toBe(brief);
+    const empty = await cli(root, ["add", "other", "--title", "O", "--mode", "build", "--brief", "-"], "\n  \n");
+    expect(empty.code).toBe(1);
+    expect(readGraph(root).nodes.map((n) => n.id)).toEqual(["piece"]);
+  });
+
+  test("brief prints a piece's brief, and --set replaces it from stdin only while the piece has not started", async () => {
+    const root = await onePiece("build", "First brief.");
+    expect((await ok(root, ["brief", "piece"])).stdout).toBe("First brief.\n");
+    await ok(root, ["brief", "piece", "--set"], "### Build\n- better\n");
+    expect((await ok(root, ["brief", "piece"])).stdout).toBe("### Build\n- better\n");
+    const blank = await cli(root, ["brief", "piece", "--set"], "  \n");
+    expect(blank.code).toBe(1);
+    expect((await cli(root, ["brief", "nope"])).stderr).toMatch(/unknown id "nope"/);
+
+    await ok(root, ["add", "bare", "--title", "B", "--mode", "build"]);
+    expect((await cli(root, ["brief", "bare"])).stderr).toMatch(/"bare" has no brief/);
+
+    await startedIn(root, "piece", "ses_briefstarted0001");
+    const late = await cli(root, ["brief", "piece", "--set"], "too late\n");
+    expect(late.code).toBe(1);
+    expect(late.stderr).toMatch(/has started/);
+    expect((await ok(root, ["brief", "piece"])).stdout).toBe("### Build\n- better\n");
   });
 
   test("add refuses an empty brief and adds nothing", async () => {
@@ -644,7 +674,7 @@ describe("done tells the sessions that wait on a piece", () => {
 describe("the plugin's skills", () => {
   test("every skill has name and description frontmatter, and the plugin reads them", () => {
     const skills = readSkills(join(PLUGIN, "skills"));
-    expect(skills.map((s) => s.id).sort()).toEqual(["atree", "plan-feature"]);
+    expect(skills.map((s) => s.id).sort()).toEqual(["atree", "atree-plan"]);
     for (const skill of skills) {
       expect(skill.name, skill.id).toBe(skill.id);
       expect(skill.description, skill.id).toMatch(/^\S/);

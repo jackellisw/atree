@@ -94,8 +94,10 @@ function fakeContext(directory: string, sessions: Record<string, { parentID?: st
   };
   const hooks: ((e: { env: Record<string, string | undefined> }) => void)[] = [];
   const skills: { id: string; name: string; description: string; path: string; content: string }[] = [];
-  const commands: { name: string; description: string; execute(i: { sessionID: string }): Promise<void> }[] = [];
+  type Invocation = { sessionID: string; prompt: { text: string; skills?: { id: string }[] }; delivery: "steer" | "queue" };
+  const commands: { name: string; description: string; execute(i: Invocation): Promise<void> }[] = [];
   const synthetic: { sessionID: string; text: string; description?: string; resume?: boolean }[] = [];
+  const prompts: Record<string, unknown>[] = [];
   const ctx = {
     location: { directory },
     options,
@@ -118,6 +120,9 @@ function fakeContext(directory: string, sessions: Record<string, { parentID?: st
       async synthetic(i: { sessionID: string; text: string; description?: string; resume?: boolean }) {
         synthetic.push(i);
       },
+      async prompt(i: Record<string, unknown>) {
+        prompts.push(i);
+      },
     },
     shell: { hook: async (_name: string, fn: (e: { env: Record<string, string | undefined> }) => void) => void hooks.push(fn) },
     skill: { transform: async (fn: (editor: { add(s: (typeof skills)[number]): void }) => void) => fn({ add: (s) => skills.push(s) }) },
@@ -128,7 +133,7 @@ function fakeContext(directory: string, sessions: Record<string, { parentID?: st
     for (const fn of hooks) fn(e);
     return e.env;
   };
-  return { ctx, send, shellEnv, skills, commands, synthetic };
+  return { ctx, send, shellEnv, skills, commands, synthetic, prompts };
 }
 
 async function until(what: string, check: () => boolean, ms = 15_000): Promise<void> {
@@ -196,7 +201,7 @@ describe("the plugin as OpenCode loads it, from a copy of plugin/", () => {
       await new Promise((r) => setTimeout(r, 300));
       stop?.();
       expect(existsSync(join(dir, ".atree"))).toBe(false);
-      expect(f.skills.map((s) => s.id).sort()).toEqual(["atree", "plan-feature"]);
+      expect(f.skills.map((s) => s.id).sort()).toEqual(["atree", "atree-plan"]);
     }
   });
 
@@ -221,7 +226,7 @@ describe("the plugin as OpenCode loads it, from a copy of plugin/", () => {
     await plugin.setup(f.ctx);
     expect(f.skills.map((s) => [s.id, s.path]).sort()).toEqual([
       ["atree", join(dir, "skills", "atree", "SKILL.md")],
-      ["plan-feature", join(dir, "skills", "plan-feature", "SKILL.md")],
+      ["atree-plan", join(dir, "skills", "atree-plan", "SKILL.md")],
     ]);
     for (const s of f.skills) expect(s.content, s.id).toMatch(/atree/);
 
@@ -236,20 +241,34 @@ describe("the plugin as OpenCode loads it, from a copy of plugin/", () => {
     await expectViewer(port, repo);
   });
 
+  test("/atree-plan sends the user's feature as a prompt with the atree-plan skill attached", async () => {
+    const { plugin } = await installed();
+    const f = fakeContext(tempRepo(), {});
+    await plugin.setup(f.ctx);
+    const plan = f.commands.find((c) => c.name === "atree-plan")!;
+    await plan.execute({ sessionID: "ses_main", prompt: { text: "  Webhook retries  ", skills: [{ id: "other" }] }, delivery: "queue" });
+    await plan.execute({ sessionID: "ses_main", prompt: { text: "" }, delivery: "steer" });
+    expect(f.prompts).toEqual([
+      { sessionID: "ses_main", text: "Plan this feature with atree:\n\nWebhook retries", skills: [{ id: "other" }, { id: "atree-plan" }], delivery: "queue" },
+      { sessionID: "ses_main", text: "Plan a feature with atree. Ask me which feature first.", skills: [{ id: "atree-plan" }], delivery: "steer" },
+    ]);
+    expect(f.synthetic, "no viewer message").toEqual([]);
+  });
+
   test("/atree opens the viewer for the session's repo and shows its URL without starting a turn", async () => {
     const { plugin } = await installed();
     const repo = tempRepo();
     await run(process.execPath, [join(ROOT, "plugin", "bin", "atree"), "init", "Feature"], { cwd: repo, env: ENV });
     const f = fakeContext(tempDir(), { ses_main: { directory: repo } });
     await plugin.setup(f.ctx);
-    expect(f.commands.map((c) => c.name)).toEqual(["atree"]);
+    expect(f.commands.map((c) => c.name)).toEqual(["atree", "atree-plan"]);
     const port = await freePort();
     const browser = stubBrowser();
     const saved = { port: process.env.ATREE_PORT, browser: process.env.BROWSER };
     process.env.ATREE_PORT = String(port);
     process.env.BROWSER = browser.env.BROWSER;
     try {
-      await f.commands[0]!.execute({ sessionID: "ses_main" });
+      await f.commands[0]!.execute({ sessionID: "ses_main", prompt: { text: "" }, delivery: "steer" });
     } finally {
       for (const [k, v] of [["ATREE_PORT", saved.port], ["BROWSER", saved.browser]] as const) {
         if (v === undefined) delete process.env[k];

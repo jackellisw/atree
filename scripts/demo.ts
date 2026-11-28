@@ -1,14 +1,16 @@
 // npm run demo: a throwaway repo with a sample plan, served and opened in the browser, with pretend
-// sessions moving through it and reporting what they do. Every write goes through the real CLI, as hooks would. No claude runs.
-// Each pretend session also keeps a small transcript in Claude Code's line format, so the details panel has a conversation.
+// sessions moving through it and reporting what they do. Every write goes through the real CLI, as the OpenCode plugin's
+// records would. No OpenCode session runs: a stub `opencode` on the demo's PATH answers the CLI and the server,
+// serving each pretend session's conversation from a file so the details panel has one.
 import { type ChildProcess, spawn, spawnSync } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { randomBytes } from "node:crypto";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import type { SessionEvent } from "../src/hooks.ts";
 import { type Graph, type Status, type Thread, isReady, parseGraph } from "../src/schema.ts";
 import { PLANS, type SamplePlan } from "./plans.ts";
 
@@ -29,7 +31,7 @@ if (!Object.hasOwn(PLANS, opts.plan)) {
 const plan = PLANS[opts.plan as keyof typeof PLANS];
 
 const CLI = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
-const ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+let ENV: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 
 function atree(root: string, args: string[], input = ""): string {
   const r = spawnSync(process.execPath, [CLI, ...args], { cwd: root, env: ENV, input, encoding: "utf8" });
@@ -38,70 +40,92 @@ function atree(root: string, args: string[], input = ""): string {
 }
 
 const sessions = new Map<string, string>();
+const sessionOf = (id: string) => {
+  if (!sessions.has(id)) sessions.set(id, `ses_demo${randomBytes(9).toString("hex")}`);
+  return sessions.get(id)!;
+};
 
-const transcriptOf = (root: string, id: string) => join(root, ".demo-transcripts", `${id}.jsonl`);
-
-type Block = { type: "text"; text: string } | { type: "tool_use"; id: string; name: string; input: Record<string, string> };
-
-/** Appends one conversation line to the piece's pretend transcript, in the shape Claude Code writes. */
-function write(root: string, id: string, type: "user" | "assistant", content: string | Block[]): void {
-  mkdirSync(join(root, ".demo-transcripts"), { recursive: true });
-  const line = { type, isSidechain: false, sessionId: sessions.get(id), timestamp: new Date().toISOString(), message: { role: type, content } };
-  appendFileSync(transcriptOf(root, id), JSON.stringify(line) + "\n");
-}
-
-/** What the event leaves in the transcript: the prompt, Claude's words and its tool call, or its last message. */
-function transcribe(root: string, id: string, event: string, extra: Record<string, unknown>): void {
-  if (event === "UserPromptSubmit" && typeof extra.prompt === "string") write(root, id, "user", extra.prompt);
-  if (event === "PreToolUse" && typeof extra.tool_name === "string") {
-    const input = Object.fromEntries(Object.entries(extra.tool_input ?? {}).filter((e): e is [string, string] => typeof e[1] === "string"));
-    const call: Block = { type: "tool_use", id: `toolu_${randomUUID().slice(0, 8)}`, name: extra.tool_name, input };
-    write(root, id, "assistant", Math.random() < 0.4 ? [{ type: "text", text: randomOf(NARRATION) }, call] : [call]);
-  }
-  if (event === "Stop" && typeof extra.last_assistant_message === "string") write(root, id, "assistant", [{ type: "text", text: extra.last_assistant_message }]);
-}
+const messagesOf = (root: string, sid: string) => join(root, ".demo-messages", `${sid}.json`);
 
 /**
- * Sends the hook event Claude Code would, from the session working in the piece's worktree: to mark when
- * the event sets a status, and always to activity, which ignores the events hooks.json does not wire to it.
+ * The stub `opencode` the demo's CLI and server find first on PATH. `api get .../message` answers with the pretend
+ * session's messages, newest first, as the service would; every other request succeeds with an empty body.
  */
-function hook(root: string, id: string, event: string, fields: { status?: "building" | "needs_you"; [k: string]: unknown } = {}): void {
-  if (!sessions.has(id)) sessions.set(id, randomUUID());
-  const { status, ...extra } = fields;
-  transcribe(root, id, event, extra);
-  const payload = JSON.stringify({
-    session_id: sessions.get(id),
-    transcript_path: transcriptOf(root, id),
-    cwd: worktree(root, id),
-    hook_event_name: event,
-    ...extra,
-  });
-  if (status) atree(root, ["mark", status], payload);
-  atree(root, ["activity"], payload);
+function installStub(root: string): string {
+  const bin = join(root, ".demo-bin");
+  mkdirSync(bin, { recursive: true });
+  const file = join(bin, "opencode");
+  writeFileSync(
+    file,
+    `#!${process.execPath}
+const fs = require("node:fs");
+const [, , cmd, method, path] = process.argv;
+const m = cmd === "api" && method === "get" && new RegExp("^/api/session/([^/]+)/message").exec(path ?? "");
+if (!m) { process.stdout.write("{}"); process.exit(0); }
+const file = ${JSON.stringify(join(root, ".demo-messages"))} + "/" + decodeURIComponent(m[1]) + ".json";
+const list = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : [];
+process.stdout.write(JSON.stringify({ data: [...list].reverse() }));
+`,
+  );
+  chmodSync(file, 0o755);
+  return bin;
 }
 
-const worktree = (root: string, id: string) => join(root, ".claude", "worktrees", id);
+type Content = { type: "text"; text: string } | { type: "tool"; name: string; state: { input: Record<string, string> } };
 
-/** A pretend tool call, the way a building session's PreToolUse payload carries it. */
-function toolCall(root: string, id: string): { tool_name: string; tool_input: Record<string, string> } {
+/** Appends one message to the piece's pretend conversation, oldest first, in the shape the OpenCode service lists. */
+function write(root: string, id: string, message: { type: "user"; text: string } | { type: "assistant"; content: Content[] }): void {
+  const file = messagesOf(root, sessionOf(id));
+  mkdirSync(join(root, ".demo-messages"), { recursive: true });
+  const list = existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as unknown[]) : [];
+  list.push({ ...message, id: `msg_${randomBytes(6).toString("hex")}`, time: { created: Date.now() } });
+  writeFileSync(file, JSON.stringify(list));
+}
+
+/** What the event leaves in the conversation: the prompt, the agent's words and its tool call, or its last message. */
+function transcribe(root: string, id: string, event: SessionEvent, said?: string): void {
+  if (event.kind === "working" && said !== undefined) write(root, id, { type: "user", text: said });
+  if (event.kind === "tool") {
+    const input = Object.fromEntries(Object.entries(event.input).filter((e): e is [string, string] => typeof e[1] === "string"));
+    const call: Content = { type: "tool", name: event.tool, state: { input } };
+    write(root, id, { type: "assistant", content: Math.random() < 0.4 ? [{ type: "text", text: randomOf(NARRATION) }, call] : [call] });
+  }
+  if (event.kind === "said") write(root, id, { type: "assistant", content: [{ type: "text", text: event.text }] });
+}
+
+/** Sends the record the OpenCode plugin would, from the session working in the piece's worktree. */
+function record(root: string, id: string, event: SessionEvent, said?: string): void {
+  transcribe(root, id, event, said);
+  atree(root, ["record"], JSON.stringify({ session_id: sessionOf(id), cwd: worktree(root, id), at: new Date().toISOString(), event }));
+}
+
+const worktree = (root: string, id: string) => join(root, ".atree", "worktrees", id);
+
+type Call = { tool: string; input: Record<string, string> };
+
+/** A pretend tool call, the way the plugin reports a building session's tool call. */
+function toolCall(root: string, id: string): Call {
   const file = (name: string) => join(worktree(root, id), "src", id, name);
-  const calls = [
-    { tool_name: "Read", tool_input: { file_path: file("index.ts") } },
-    { tool_name: "Edit", tool_input: { file_path: file("index.ts"), old_string: "", new_string: "" } },
-    { tool_name: "Write", tool_input: { file_path: file(`${id}.test.ts`), content: "" } },
-    { tool_name: "Grep", tool_input: { pattern: id.replace(/-/g, "_") } },
-    { tool_name: "Bash", tool_input: { command: "npm test", description: "Run the test suite" } },
-    { tool_name: "Bash", tool_input: { command: "npm run typecheck", description: "Check types" } },
-    { tool_name: "Agent", tool_input: { description: `Find the callers of ${id}`, prompt: "", subagent_type: "Explore" } },
-    { tool_name: "WebFetch", tool_input: { url: "https://code.claude.com/docs/en/hooks", prompt: "" } },
+  const calls: Call[] = [
+    { tool: "read", input: { path: file("index.ts") } },
+    { tool: "edit", input: { path: file("index.ts"), oldString: "", newString: "" } },
+    { tool: "write", input: { path: file(`${id}.test.ts`), content: "" } },
+    { tool: "grep", input: { pattern: id.replace(/-/g, "_") } },
+    { tool: "shell", input: { command: "npm test", description: "Run the test suite" } },
+    { tool: "shell", input: { command: "npm run typecheck", description: "Check types" } },
+    { tool: "subagent", input: { description: `Find the callers of ${id}`, prompt: "", agent: "explore" } },
+    { tool: "webfetch", input: { url: "https://opencode.ai/docs/plugins/" } },
   ];
   return calls[Math.floor(Math.random() * calls.length)]!;
 }
 
-const ASKS = [
-  { tool_name: "Bash", tool_input: { command: "npm install", description: "Install the new dependency" } },
-  { tool_name: "Bash", tool_input: { command: "git push -u origin HEAD", description: "Push the branch" } },
-  { tool_name: "Bash", tool_input: { command: "psql -f migrate.sql", description: "Run the migration on the dev database" } },
+const tool = (c: Call): SessionEvent => ({ kind: "tool", ...c });
+const working = (root: string, id: string, said: string) => record(root, id, { kind: "working" }, said);
+
+const ASKS: Call[] = [
+  { tool: "shell", input: { command: "npm install", description: "Install the new dependency" } },
+  { tool: "shell", input: { command: "git push -u origin HEAD", description: "Push the branch" } },
+  { tool: "shell", input: { command: "psql -f migrate.sql", description: "Run the migration on the dev database" } },
 ];
 
 const SAYS = [
@@ -127,7 +151,7 @@ const brief = (p: SamplePlan["pieces"][number]) =>
     : `Settle ${p.title.toLowerCase()} with the user, then write down what was decided so the build pieces can follow it.`;
 const summary = (id: string) => `Built ${id} behind the existing interface. Tests cover the happy path and each retry case.`;
 const finish = (root: string, id: string) => {
-  write(root, id, "assistant", [{ type: "text", text: "Done. The suite passes and the summary is in." }]);
+  write(root, id, { type: "assistant", content: [{ type: "text", text: "Done. The suite passes and the summary is in." }] });
   atree(root, ["done", id, "--summary", summary(id)]);
 };
 
@@ -143,15 +167,15 @@ function seed(root: string, plan: SamplePlan): void {
   for (const [id, on] of plan.depends) atree(root, ["depends", id, on]);
   for (const [id, event] of plan.live) {
     if (event === "building") {
-      hook(root, id, "UserPromptSubmit", { status: "building", prompt: prompt(title(root, id)) });
-      hook(root, id, "PreToolUse", toolCall(root, id));
-      hook(root, id, "PreToolUse", toolCall(root, id));
+      working(root, id, prompt(title(root, id)));
+      record(root, id, tool(toolCall(root, id)));
+      record(root, id, tool(toolCall(root, id)));
     } else if (event === "needs_you") {
-      hook(root, id, "UserPromptSubmit", { status: "building", prompt: prompt(title(root, id)) });
-      hook(root, id, "PreToolUse", toolCall(root, id));
-      hook(root, id, "Stop", { status: "needs_you", last_assistant_message: randomOf(SAYS) });
+      working(root, id, prompt(title(root, id)));
+      record(root, id, tool(toolCall(root, id)));
+      record(root, id, { kind: "said", text: randomOf(SAYS) });
     } else if (event === "permission") {
-      hook(root, id, "UserPromptSubmit", { status: "building", prompt: prompt(title(root, id)) });
+      working(root, id, prompt(title(root, id)));
       asksPermission(root, id);
     } else finish(root, id);
   }
@@ -161,27 +185,26 @@ const title = (root: string, id: string) => load(root).nodes.find((n) => n.id ==
 
 function asksPermission(root: string, id: string): void {
   const ask = randomOf(ASKS);
-  hook(root, id, "PreToolUse", ask);
-  hook(root, id, "PermissionRequest", ask);
-  hook(root, id, "Notification", { status: "needs_you", notification_type: "permission_prompt" });
+  record(root, id, tool(ask));
+  record(root, id, { kind: "permission", ...ask, action: "shell", resources: [ask.input.command ?? ""] });
 }
 
 /** What a pretend session does next from each status, with weights. Queued pieces start only when ready. */
 type Step = { weight: number; say: string; run: (root: string, id: string) => void };
 const NEXT: Record<Exclude<Status, "done">, Step[]> = {
-  queued: [{ weight: 1, say: "launched, building", run: (r, id) => hook(r, id, "UserPromptSubmit", { status: "building", prompt: prompt(title(r, id)) }) }],
+  queued: [{ weight: 1, say: "launched, building", run: (r, id) => working(r, id, prompt(title(r, id))) }],
   building: [
-    { weight: 8, say: "runs a tool", run: (r, id) => hook(r, id, "PreToolUse", toolCall(r, id)) },
+    { weight: 8, say: "runs a tool", run: (r, id) => record(r, id, tool(toolCall(r, id))) },
     { weight: 2, say: "asks permission", run: asksPermission },
     {
       weight: 2,
       say: "ends its turn, waiting for you",
-      run: (r, id) => hook(r, id, "Stop", { status: "needs_you", last_assistant_message: randomOf(SAYS) }),
+      run: (r, id) => record(r, id, { kind: "said", text: randomOf(SAYS) }),
     },
     { weight: 2, say: "done", run: finish },
   ],
   needs_you: [
-    { weight: 1, say: "you answered, building again", run: (r, id) => hook(r, id, "UserPromptSubmit", { status: "building", prompt: randomOf(REPLIES) }) },
+    { weight: 1, say: "you answered, building again", run: (r, id) => working(r, id, randomOf(REPLIES)) },
   ],
 };
 
@@ -233,6 +256,7 @@ function quit(): void {
 process.on("SIGINT", quit);
 process.on("SIGTERM", quit);
 
+ENV = { ...ENV, PATH: `${installStub(root)}${delimiter}${ENV.PATH ?? ""}` };
 spawnSync("git", ["init", "-q", "-b", "main"], { cwd: root, env: ENV });
 console.log("atree demo: writing the sample plan...");
 seed(root, plan);

@@ -19,7 +19,7 @@ Add the plugin to the `plugins` list in your global `~/.config/opencode/opencode
 }
 ```
 
-OpenCode reloads its config on save, so new sessions have the plugin straight away. The plugin carries the CLI and puts `atree` on the agent's shell `PATH`, and adds the `atree` and `plan-feature` skills and the `/atree` command. To run the CLI outside OpenCode, use npm:
+OpenCode reloads its config on save, so new sessions have the plugin straight away. The plugin carries the CLI and puts `atree` on the agent's shell `PATH`, and adds the `atree` and `atree-plan` skills and the `/atree` and `/atree-plan` commands. To run the CLI outside OpenCode, use npm:
 
 ```sh
 npx atree-cli open
@@ -29,8 +29,8 @@ npx atree-cli open
 
 In an OpenCode session in your repo:
 
-- Ask the agent to plan a feature, or say "atree plan". The plan-feature skill splits the feature into pieces and writes the graph. Once you confirm the plan, it asks how to start the pieces: from the viewer one at a time, or all queued. Queued pieces each start their own session as soon as the pieces they wait on are done, one build at a time.
-- Run `/atree` to open the viewer. Each ready card has a **Start** button that starts its session, so you choose which pieces spend your usage. Clicking a running card brings up its session.
+- Run `/atree-plan <the feature>`, or ask the agent to plan a feature. The atree-plan skill splits the feature into pieces and writes the graph, with a short brief for each piece: what it gives the project in plain words, then what to build, the files it owns and when it is done. Once you confirm the plan, it asks how to start the pieces: from the viewer one at a time, or all queued. Queued pieces each start their own session as soon as the pieces they wait on are done, one build at a time.
+- Run `/atree` to open the viewer. Each ready card has a **Start** button that starts its session, so you choose which pieces spend your usage. A running piece's lines flow towards the pieces that wait on it. Clicking a running card brings up its session, and its details panel shows its brief, formatted.
 
 Each piece runs in its own git worktree at `.atree/worktrees/<id>`, on the branch `atree/<id>`, branched from the repo's current `HEAD`. A piece that depends on another sees its code only once that piece's branch is merged. Its prompt carries the earlier pieces' summaries either way.
 
@@ -47,7 +47,8 @@ Build pieces run in the background in the OpenCode service. Discuss pieces also 
 | Command | What it does |
 | --- | --- |
 | `atree init "<feature>"` | Creates `.atree/graph.json` |
-| `atree add <id> --title <title> --mode discuss\|build [--parent <id>] [--brief <text>]` | Adds a piece. `--kind head` adds a grouping instead. `--parent` names a head or a thread; a thread with children waits on them |
+| `atree add <id> --title <title> --mode discuss\|build [--parent <id>] [--brief <text>]` | Adds a piece. `--kind head` adds a grouping instead. `--parent` names a head or a thread; a thread with children waits on them. `--brief -` reads a markdown brief from stdin |
+| `atree brief <id> [--set]` | Prints a piece's brief. `--set` replaces it with the markdown on stdin, while the piece has not started |
 | `atree depends <id> <on-id>` | Makes `<id>` wait on `<on-id>` |
 | `atree launch <id>` | Starts the session for a ready piece, as the viewer's Start button does. Build pieces run in the background. Discuss pieces also open in a tmux window |
 | `atree build <id>... \| --all [--max <n>]` | Queues pieces. Each starts as soon as the pieces it waits on are done and a build slot is free. `--max` sets how many build pieces run at once (default 1). Discuss pieces never wait for a slot |

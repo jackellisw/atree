@@ -107,6 +107,18 @@ Other changes: `session_id` holds OpenCode's `ses_...` ids, and a UUID from an o
 
 Status: approved 2026-11-28 (the operator's request).
 
+### 10. Show running work flowing, and briefs a person can read
+
+The operator wants a running piece to stand out on the graph: "if we just color and animate that flowing that would make everything very clear". They also found the briefs hard to read: a brief should "explain very easily", be "formatted and clean", with "none of that non sense".
+
+Change: a line whose upstream piece is `building` is drawn dashed in the palette's white and animated, flowing towards the piece that waits on it. A head's line to its first child flows upwards, because the head waits on the child. A piece that `needs_you` does not flow. With reduced motion the line stays dashed and white but still.
+
+The details panel draws a brief or summary as the small markdown it is written in: `###` headings, nested `-` bullets, fenced code, and inline code and bold, built as elements and never as HTML. Its opening paragraph, the plain-words summary, reads brightest. The brief is open from the start, and its area takes up to 55% of the panel. The atree-plan skill now prescribes the shape: plain words first, then Build, Owns, Done when, Rules and Read first, with fields as nested bullets. `atree add --brief -` reads a brief from stdin and `atree brief <id> [--set]` prints or replaces it while the piece has not started.
+
+The planning skill is renamed from `plan-feature` to `atree-plan`, because the operator looked for "atree plan" and found nothing, and the `/atree-plan <feature>` command sends the feature as a prompt with the skill attached.
+
+Status: approved 2026-11-28 (the operator's request).
+
 ## Implementation notes
 
 These follow from the spec and the approved changes. None of them changes the spec.

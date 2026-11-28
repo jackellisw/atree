@@ -1,6 +1,6 @@
 ---
 name: plan-feature
-description: Split a feature into pieces of work, write them to the atree graph, and queue them so each piece starts its own Claude Code session as soon as it is ready. Use when the user wants to plan a feature for parallel sessions, or says "plan this feature" or "atree plan".
+description: Split a feature into pieces of work, write them to the atree graph, and queue them so each piece starts its own OpenCode session as soon as it is ready. Use when the user wants to plan a feature for parallel sessions, or says "plan this feature" or "atree plan".
 ---
 
 # Plan a feature
@@ -23,7 +23,7 @@ Run these from the repo root:
 - `atree add <id> --title "<title>" --mode discuss|build --parent <head> --brief "<brief>"` for each piece. Leave out `--parent` for a piece with no head. `atree add <id> --kind head --title "<title>"` adds a head.
 - `atree depends <id> <on-id>` for each dependency.
 
-Ids are lowercase slugs. An id is also the name of the piece's worktree and session.
+Ids are lowercase slugs. An id also names the piece's session, its worktree at `.atree/worktrees/<id>` and its branch `atree/<id>`.
 
 The brief says what the piece does and names the files or folders it owns. `launch` puts the brief in the session's prompt and tells the session to keep to those files.
 
@@ -31,7 +31,7 @@ The brief says what the piece does and names the files or folders it owns. `laun
 
 Show the user the output of `atree status`. Pieces marked `ready` can start now. Ask the user to confirm the plan. Change it if they ask.
 
-Each piece's session uses the user's Claude usage, so starting pieces is their call. When they confirm the plan, ask how to start the pieces:
+Each piece's session spends the user's model usage, so starting pieces is their call. When they confirm the plan, ask how to start the pieces:
 
 - **From the viewer, one at a time:** start nothing. Tell them to open the graph with `/atree` and press **Start** on a ready card. Each card gets a Start button once the pieces it waits on are done.
 - **Queue them all:** run `atree build --all`.
@@ -39,14 +39,14 @@ Each piece's session uses the user's Claude usage, so starting pieces is their c
 
 A queued piece starts as soon as the pieces it waits on are done and a build slot is free, and the next one starts each time a piece finishes, so the user can walk away:
 
-- A discuss piece opens in a new tmux window, because it needs the user. It never waits for a build slot.
-- A build piece runs in the background with `claude --bg`. One build piece runs at a time. Add `--max <n>` to let `n` run at once, for example when the user asks for more parallel builds.
+- A discuss piece also opens in a new tmux window, because it needs the user. It never waits for a build slot.
+- A build piece runs in the background in the OpenCode service. One build piece runs at a time. Add `--max <n>` to let `n` run at once, for example when the user asks for more parallel builds.
 
 Each session runs `atree done <id> --summary "<text>"` when its piece is finished. The summary reaches the pieces that wait on it, and `done` starts the next pieces in the build queue. `atree status` shows what is still in the queue. `atree unbuild <id>` takes a piece out of it. `atree launch <id>` starts one ready piece now, whatever the queue holds. The user can watch the graph with `/atree`.
 
-A session whose piece is too big splits it with `atree add <child-id> --parent <id>`, then launches the children that are ready. The piece waits on its children, and each child's summary reaches that session with its next message after the child finishes.
+A session whose piece is too big splits it with `atree add <child-id> --parent <id>`, then launches the children that are ready. The piece waits on its children, and each child's summary reaches that session as a message once the child finishes.
 
-If a piece fails to start with `Workspace not trusted`, ask the user to run `claude` once in the repo and accept the trust prompt. The piece goes back to the front of the build queue. Run `atree pump` to start it.
+Sessions use OpenCode's default model unless `ATREE_MODEL` is set, as in `ATREE_MODEL=anthropic/claude-sonnet-5-5`. If a queued piece fails to start, `atree` says why, and the piece goes to the back of the build queue. Once the cause is fixed, run `atree pump` to start it.
 
 ## Example
 

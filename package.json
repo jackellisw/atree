@@ -1,10 +1,10 @@
 {
   "name": "atree-cli",
   "version": "0.1.0",
-  "description": "A live graph of a feature's planned work, the Claude Code session that owns each piece, and what blocks what.",
+  "description": "A live graph of a feature's planned work, the OpenCode session that owns each piece, and what blocks what.",
   "keywords": [
-    "claude-code",
-    "claude-code-plugin",
+    "opencode",
+    "opencode-plugin",
     "agents",
     "planning",
     "dependency-graph"
@@ -33,7 +33,7 @@
   "scripts": {
     "build": "npm run build:dist && npm run build:plugin",
     "build:dist": "tsup && vite build web",
-    "build:plugin": "node scripts/build-plugin.mjs plugin/bin",
+    "build:plugin": "node scripts/build-plugin.mjs plugin",
     "demo": "npm run build:dist && node scripts/demo.ts",
     "schema": "node scripts/schema.ts",
     "prepack": "npm run build:dist",

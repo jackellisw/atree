@@ -1,0 +1,216 @@
+// src/plugin.ts
+import { execFile, execFileSync, spawn } from "child_process";
+import { existsSync, readFileSync, readdirSync } from "fs";
+import { delimiter, dirname, join } from "path";
+import { fileURLToPath } from "url";
+var str = (v) => typeof v === "string" ? v : void 0;
+var obj = (v) => v !== null && typeof v === "object" && !Array.isArray(v) ? v : {};
+var Translator = class {
+  tools = /* @__PURE__ */ new Map();
+  lastText = /* @__PURE__ */ new Map();
+  translate(e) {
+    const d = obj(e.data);
+    const sessionID = str(d.sessionID) ?? str(obj(d.form).sessionID);
+    if (sessionID === void 0) return null;
+    const out = (event) => ({ sessionID, event });
+    switch (e.type) {
+      case "session.execution.started":
+        this.lastText.delete(sessionID);
+        return out({ kind: "working" });
+      case "session.tool.input.started": {
+        const id = str(d.id);
+        if (id !== void 0) this.tools.set(id, { name: str(d.name) ?? "tool", input: {} });
+        return null;
+      }
+      case "session.tool.called": {
+        const id = str(d.id);
+        const name = (id !== void 0 ? this.tools.get(id)?.name : void 0) ?? str(d.name) ?? "tool";
+        const input = obj(d.input);
+        if (id !== void 0) this.tools.set(id, { name, input });
+        return out({ kind: "tool", tool: name, input });
+      }
+      case "session.tool.success":
+      case "session.tool.failed": {
+        const id = str(d.id);
+        if (id !== void 0) this.tools.delete(id);
+        return null;
+      }
+      case "session.text.ended": {
+        const text = str(d.text);
+        if (text !== void 0 && text.trim() !== "") this.lastText.set(sessionID, text);
+        return null;
+      }
+      case "permission.asked": {
+        const call = this.tools.get(str(obj(d.source).id) ?? "");
+        const resources = Array.isArray(d.resources) ? d.resources.filter((r) => typeof r === "string") : [];
+        return out({ kind: "permission", tool: call?.name ?? "", input: call?.input ?? {}, action: str(d.action) ?? "", resources });
+      }
+      case "form.created":
+        return out({ kind: "question" });
+      case "permission.replied":
+      case "form.replied":
+      case "form.cancelled":
+        return out({ kind: "working", text: "Carrying on after your answer" });
+      case "session.execution.succeeded":
+        return out({ kind: "said", text: this.takeLast(sessionID) });
+      case "session.execution.failed":
+        this.takeLast(sessionID);
+        return out({ kind: "said", text: `Stopped with an error: ${str(obj(d.error).message) ?? "no message"}` });
+      case "session.execution.interrupted":
+        return out({ kind: "said", text: this.takeLast(sessionID) || "Stopped" });
+      default:
+        return null;
+    }
+  }
+  takeLast(sessionID) {
+    const text = this.lastText.get(sessionID) ?? "";
+    this.lastText.delete(sessionID);
+    return text;
+  }
+};
+var CHILD_EVENTS = /* @__PURE__ */ new Set(["permission.asked", "form.created", "permission.replied", "form.replied", "form.cancelled"]);
+var RecordQueue = class {
+  constructor(run) {
+    this.run = run;
+  }
+  run;
+  pending = [];
+  running = false;
+  push(r) {
+    const last = this.pending.at(-1);
+    if (last && last.event.kind === "tool" && r.event.kind === "tool" && last.session_id === r.session_id) this.pending[this.pending.length - 1] = r;
+    else this.pending.push(r);
+    void this.drain();
+  }
+  async drain() {
+    if (this.running) return;
+    this.running = true;
+    try {
+      for (let next = this.pending.shift(); next; next = this.pending.shift()) await this.run(next).catch(() => {
+      });
+    } finally {
+      this.running = false;
+    }
+  }
+};
+var RECORD_TIMEOUT_MS = 2e4;
+function runRecord(atree, cwd) {
+  return (r) => new Promise((resolve) => {
+    const child = spawn("node", [atree, "record"], { cwd, stdio: ["pipe", "ignore", "ignore"] });
+    const timer = setTimeout(() => child.kill(), RECORD_TIMEOUT_MS);
+    const done = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    child.once("error", done);
+    child.once("close", done);
+    child.stdin.on("error", () => {
+    });
+    child.stdin.end(JSON.stringify(r));
+  });
+}
+function repoRoot(dir) {
+  try {
+    const common = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return dirname(common);
+  } catch {
+    return null;
+  }
+}
+function readSkills(dir) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).flatMap((id) => {
+    const path = join(dir, id, "SKILL.md");
+    if (!existsSync(path)) return [];
+    const text = readFileSync(path, "utf8");
+    const m = /^---\n([\s\S]*?)\n---\n?/.exec(text);
+    const field = (key) => m ? new RegExp(`^${key}:\\s*(.+)$`, "m").exec(m[1])?.[1]?.trim() : void 0;
+    return [{ id, name: field("name") ?? id, description: field("description") ?? "", path, content: m ? text.slice(m[0].length) : text }];
+  });
+}
+var here = dirname(fileURLToPath(import.meta.url));
+var plugin_default = {
+  id: "atree",
+  async setup(ctx) {
+    const loc = ctx.location.directory;
+    const bin = join(here, "bin");
+    const atree = join(bin, "atree");
+    const model = str(ctx.options?.model)?.trim() || void 0;
+    await ctx.shell.hook("create.before", (e) => {
+      const path = e.env.PATH ?? process.env.PATH ?? "";
+      if (!path.split(delimiter).includes(bin)) e.env.PATH = path === "" ? bin : `${bin}${delimiter}${path}`;
+      if (model !== void 0 && !e.env.ATREE_MODEL) e.env.ATREE_MODEL = model;
+    });
+    const skills = readSkills(join(here, "skills"));
+    await ctx.skill.transform((editor) => skills.forEach((s) => editor.add(s)));
+    await ctx.command.transform(
+      (editor) => editor.add({
+        name: "atree",
+        description: "Open the atree viewer for this repo's plan",
+        execute: async ({ sessionID }) => {
+          const dir = await sessionDirectory(ctx, sessionID).catch(() => loc);
+          const text = await new Promise(
+            (resolve) => execFile(
+              "node",
+              [atree, "open"],
+              { cwd: dir ?? loc, timeout: 15e3, env: { ...process.env, ...model ? { ATREE_MODEL: model } : {} } },
+              (err, stdout, stderr) => resolve(err ? `atree open failed: ${(stderr || err.message).trim()}` : `atree viewer: ${stdout.trim()}`)
+            )
+          );
+          await ctx.session.synthetic({ sessionID, text, description: "atree", resume: false });
+        }
+      })
+    );
+    const root = repoRoot(loc);
+    if (root === null) return;
+    const graph = join(root, ".atree", "graph.json");
+    const translator = new Translator();
+    const queue = new RecordQueue(runRecord(atree, loc));
+    const owners = /* @__PURE__ */ new Map();
+    const ownerOf = (sessionID) => {
+      let known = owners.get(sessionID);
+      if (!known) {
+        known = (async () => {
+          let owner = sessionID;
+          let info = obj(await ctx.session.get({ sessionID }));
+          for (let hop = 0; hop < 8 && str(info.parentID); hop++) {
+            owner = str(info.parentID);
+            info = obj(await ctx.session.get({ sessionID: owner }));
+          }
+          return { owner, here: str(obj(info.location).directory) === loc };
+        })();
+        known.catch(() => owners.delete(sessionID));
+        owners.set(sessionID, known);
+      }
+      return known;
+    };
+    const controller = new AbortController();
+    void (async () => {
+      for await (const e of ctx.event.subscribe({ signal: controller.signal })) {
+        const dir = e.location?.directory;
+        if (dir !== void 0 && dir !== loc) continue;
+        if (!existsSync(graph)) continue;
+        const t = translator.translate(e);
+        if (t === null) continue;
+        void ownerOf(t.sessionID).then(({ owner, here: mine }) => {
+          if (!mine || owner !== t.sessionID && !CHILD_EVENTS.has(e.type)) return;
+          const at = new Date(e.created ?? Date.now()).toISOString();
+          queue.push({ session_id: owner, cwd: loc, at, event: t.event });
+        }).catch(() => {
+        });
+      }
+    })().catch(() => {
+    });
+    return () => controller.abort();
+  }
+};
+async function sessionDirectory(ctx, sessionID) {
+  return str(obj(obj(await ctx.session.get({ sessionID })).location).directory);
+}
+export {
+  RecordQueue,
+  Translator,
+  plugin_default as default,
+  readSkills,
+  repoRoot
+};

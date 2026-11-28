@@ -504,14 +504,14 @@ var require_graceful_fs = __commonJS({
         return close;
       })(fs8.close);
       fs8.closeSync = (function(fs$closeSync) {
-        function closeSync2(fd) {
+        function closeSync(fd) {
           fs$closeSync.apply(fs8, arguments);
           resetQueue();
         }
-        Object.defineProperty(closeSync2, previousSymbol, {
+        Object.defineProperty(closeSync, previousSymbol, {
           value: fs$closeSync
         });
-        return closeSync2;
+        return closeSync;
       })(fs8.closeSync);
       if (/\bgfs4\b/i.test(process.env.NODE_DEBUG || "")) {
         process.on("exit", function() {
@@ -1626,7 +1626,7 @@ var require_proper_lockfile = __commonJS({
 });
 
 // src/cli.ts
-import { spawn as spawn3 } from "child_process";
+import { spawn as spawn4 } from "child_process";
 import { fileURLToPath as fileURLToPath2 } from "url";
 
 // node_modules/commander/lib/error.js
@@ -22298,8 +22298,8 @@ function rewriteKeyNames(ctx) {
       bySchema.set(entry.schema, entry);
   }
   const rewrites = /* @__PURE__ */ new Map();
-  for (const record2 of pendingRecords.get(ctx) ?? []) {
-    const seen = ctx.seen.get(record2);
+  for (const record3 of pendingRecords.get(ctx) ?? []) {
+    const seen = ctx.seen.get(record3);
     const names = (seen?.def ?? seen?.schema)?.propertyNames;
     if (!names || names === true || rewrites.has(names))
       continue;
@@ -25368,7 +25368,7 @@ import { isAbsolute, join, relative, sep } from "path";
 
 // src/schema.ts
 var NodeId = external_exports.string().regex(/^[a-z0-9][a-z0-9-]*$/, "ids are lowercase slugs: letters, digits and hyphens").brand();
-var SessionId = external_exports.guid().brand();
+var SessionId = external_exports.string().regex(/^(ses_[A-Za-z0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/, "an OpenCode session id, ses_ then letters and digits").brand();
 var Status = external_exports.enum(["queued", "building", "needs_you", "done"]);
 var MarkStatus = Status.extract(["building", "needs_you"]);
 var Mode = external_exports.enum(["discuss", "build"]);
@@ -25388,21 +25388,19 @@ var ThreadNode = external_exports.object({
   status: Status
 });
 var Node = external_exports.discriminatedUnion("kind", [HeadNode, ThreadNode]);
-var TranscriptPath = external_exports.string().regex(/^\/.+\.jsonl$/, "an absolute path to a .jsonl file");
 var Activity = external_exports.object({
   session_id: SessionId,
   at: external_exports.iso.datetime(),
   kind: external_exports.enum(["tool", "permission", "said", "working"]),
-  text: external_exports.string(),
-  transcript: TranscriptPath.optional()
+  text: external_exports.string()
 });
-var SentActivity = Activity.omit({ transcript: true }).extend({ id: NodeId });
+var SentActivity = Activity.extend({ id: NodeId });
 var ActivityMessage = external_exports.union([SentActivity, external_exports.object({ id: NodeId, gone: external_exports.literal(true) })]);
 var TranscriptMessage = external_exports.object({ role: external_exports.enum(["user", "assistant", "tool"]), text: external_exports.string(), at: external_exports.string() });
 var Transcript = external_exports.object({ messages: external_exports.array(TranscriptMessage) });
 var Notes = external_exports.object({ brief: external_exports.string().nullable(), summary: external_exports.string().nullable() });
 var GotoOutcome = external_exports.discriminatedUnion("result", [
-  external_exports.object({ result: external_exports.literal("focused"), window: external_exports.enum(["t3code", "terminal"]), note: external_exports.string() }),
+  external_exports.object({ result: external_exports.literal("focused"), window: external_exports.literal("terminal"), note: external_exports.string() }),
   external_exports.object({ result: external_exports.literal("found"), note: external_exports.string() }),
   external_exports.object({ result: external_exports.literal("opened"), command: external_exports.string() }),
   external_exports.object({ result: external_exports.literal("copy"), command: external_exports.string() })
@@ -25601,37 +25599,40 @@ function replaceNode(graph, node2) {
 }
 
 // src/hooks.ts
-var HookPayload = external_exports.object({
-  session_id: SessionId,
-  cwd: external_exports.string(),
-  hook_event_name: external_exports.string()
-});
+var worktreePath = (root, id) => join(root, ".atree", "worktrees", id);
 function worktreeNodeId(root, cwd) {
   const real = existsSync(cwd) ? realpathSync(cwd) : cwd;
-  const [a, b, id] = relative(root, real).split(sep);
-  if (a !== ".claude" || b !== "worktrees" || id === void 0) return null;
+  const [a, b, id, ...rest] = relative(root, real).split(sep);
+  if (a !== ".atree" || b !== "worktrees" || id === void 0 || rest.length > 0) return null;
   const parsed = NodeId.safeParse(id);
   return parsed.success ? parsed.data : null;
 }
-function findThread(graph, root, payload) {
+function findThread(graph, root, session) {
   const threads = graph.nodes.filter((n) => n.kind === "thread");
-  const wtId = worktreeNodeId(root, payload.cwd);
-  return threads.find((n) => n.session_id === payload.session_id) ?? threads.find((n) => n.id === wtId);
+  const wtId = worktreeNodeId(root, session.cwd);
+  return threads.find((n) => n.session_id === session.session_id) ?? threads.find((n) => n.id === wtId);
 }
-function applyMark(graph, root, payload, status, now2) {
-  const target = findThread(graph, root, payload);
+function applyMark(graph, root, session, status, now2) {
+  const target = findThread(graph, root, session);
   if (!target || target.status === "done") return graph;
-  if (target.status === status && target.session_id === payload.session_id) return graph;
-  return replaceNode(graph, { ...target, status, session_id: payload.session_id, updated_at: now2 });
+  if (target.status === status && target.session_id === session.session_id) return graph;
+  return replaceNode(graph, { ...target, status, session_id: session.session_id, updated_at: now2 });
 }
-var ToolCall = { tool_name: external_exports.string(), tool_input: external_exports.record(external_exports.string(), external_exports.unknown()) };
-var ActivityBase = HookPayload.extend({ transcript_path: TranscriptPath.optional().catch(void 0) });
-var ActivityPayload = external_exports.discriminatedUnion("hook_event_name", [
-  ActivityBase.extend({ hook_event_name: external_exports.literal("PreToolUse"), ...ToolCall }),
-  ActivityBase.extend({ hook_event_name: external_exports.literal("PermissionRequest"), ...ToolCall }),
-  ActivityBase.extend({ hook_event_name: external_exports.literal("Stop"), last_assistant_message: external_exports.string().optional() }),
-  ActivityBase.extend({ hook_event_name: external_exports.literal("UserPromptSubmit") })
+var Input = external_exports.record(external_exports.string(), external_exports.unknown());
+var SessionEvent = external_exports.discriminatedUnion("kind", [
+  external_exports.object({ kind: external_exports.literal("tool"), tool: external_exports.string(), input: Input }),
+  external_exports.object({ kind: external_exports.literal("permission"), tool: external_exports.string(), input: Input, action: external_exports.string(), resources: external_exports.array(external_exports.string()) }),
+  external_exports.object({ kind: external_exports.literal("question") }),
+  external_exports.object({ kind: external_exports.literal("said"), text: external_exports.string() }),
+  external_exports.object({ kind: external_exports.literal("working"), text: external_exports.string().optional() })
 ]);
+var Recorded = external_exports.object({ session_id: SessionId, cwd: external_exports.string(), at: external_exports.iso.datetime(), event: SessionEvent });
+function record2(root, graph, r) {
+  const session = { session_id: r.session_id, cwd: r.cwd };
+  const thread = findThread(graph, root, session);
+  if (!thread) return null;
+  return { status: statusFor(r.event), thread, activity: activityFor(r.event, root, thread, r.session_id, r.at) };
+}
 var MAX_TEXT = 140;
 function oneLine(text) {
   const line = (text.split("\n").find((l) => l.trim() !== "") ?? "").trim().replace(/\s+/g, " ");
@@ -25649,24 +25650,42 @@ function host(url2) {
   }
 }
 var say = (prefix, value) => value === void 0 ? void 0 : prefix + value;
+var shell = (f) => f("description") ?? f("command");
+var editing = (f, shown) => say("Editing ", shown(f("path", "filePath", "file_path")));
+var reading = (f, shown) => say("Reading ", shown(f("path", "filePath", "file_path")));
+var searching = (f) => say("Searching for ", f("pattern"));
+var subagent = (f) => say("Running a subagent: ", f("description"));
 var TOOL_TEXT = {
-  Bash: (f) => f("description") ?? f("command"),
-  Edit: (f, shown) => say("Editing ", shown(f("file_path"))),
-  Write: (f, shown) => say("Editing ", shown(f("file_path"))),
-  MultiEdit: (f, shown) => say("Editing ", shown(f("file_path"))),
-  NotebookEdit: (f, shown) => say("Editing ", shown(f("notebook_path"))),
-  Read: (f, shown) => say("Reading ", shown(f("file_path"))),
-  Grep: (f) => say("Searching for ", f("pattern")),
-  Glob: (f) => say("Searching for ", f("pattern")),
-  Agent: (f) => say("Running a subagent: ", f("description")),
-  Task: (f) => say("Running a subagent: ", f("description")),
-  WebFetch: (f) => say("Reading the web: ", host(f("url"))),
-  WebSearch: (f) => say("Reading the web: ", f("query"))
+  shell,
+  read: reading,
+  edit: editing,
+  write: editing,
+  patch: editing,
+  glob: searching,
+  grep: searching,
+  subagent,
+  webfetch: (f) => say("Reading the web: ", host(f("url"))),
+  websearch: (f) => say("Reading the web: ", f("query")),
+  skill: (f) => say("Loading the skill ", f("id")),
+  question: () => "Asking you a question",
+  execute: () => "Running a script of tool calls",
+  Bash: shell,
+  Edit: editing,
+  Write: editing,
+  MultiEdit: editing,
+  Read: reading,
+  Grep: searching,
+  Glob: searching,
+  Agent: subagent,
+  Task: subagent
 };
 function toolText(name, input2, worktree) {
-  const f = (key) => {
-    const v = input2[key];
-    return typeof v === "string" && v.trim() !== "" ? v : void 0;
+  const f = (...keys) => {
+    for (const key of keys) {
+      const v = input2[key];
+      if (typeof v === "string" && v.trim() !== "") return v;
+    }
+    return void 0;
   };
   const shown = (path4) => {
     if (path4 === void 0) return void 0;
@@ -25675,30 +25694,130 @@ function toolText(name, input2, worktree) {
   };
   return TOOL_TEXT[name]?.(f, shown) ?? name;
 }
-function activityFor(payload, root, thread, at) {
-  const worktree = join(root, ".claude", "worktrees", thread.id);
-  const base = { session_id: payload.session_id, at, ...payload.transcript_path !== void 0 && { transcript: payload.transcript_path } };
-  switch (payload.hook_event_name) {
-    case "PreToolUse":
-      return { ...base, kind: "tool", text: oneLine(toolText(payload.tool_name, payload.tool_input, worktree)) };
-    case "PermissionRequest":
-      return { ...base, kind: "permission", text: oneLine(`Wants permission: ${toolText(payload.tool_name, payload.tool_input, worktree)}`) };
-    case "Stop":
-      return { ...base, kind: "said", text: oneLine(payload.last_assistant_message ?? "") || "Finished its turn" };
-    case "UserPromptSubmit":
-      return { ...base, kind: "working", text: "Working on your message" };
+function statusFor(event) {
+  if (event.kind === "working") return "building";
+  if (event.kind === "permission" || event.kind === "question" || event.kind === "said") return "needs_you";
+  return null;
+}
+function activityFor(event, root, thread, sessionId, at) {
+  const worktree = worktreePath(root, thread.id);
+  const base = { session_id: sessionId, at };
+  switch (event.kind) {
+    case "tool":
+      return { ...base, kind: "tool", text: oneLine(toolText(event.tool, event.input, worktree)) };
+    case "permission": {
+      const what = event.tool === "" ? `${event.action} ${event.resources.join(", ")}`.trim() : toolText(event.tool, event.input, worktree);
+      return { ...base, kind: "permission", text: oneLine(`Wants permission: ${what}`) };
+    }
+    case "question":
+      return { ...base, kind: "permission", text: "Asks you a question" };
+    case "said":
+      return { ...base, kind: "said", text: oneLine(event.text) || "Finished its turn" };
+    case "working":
+      return { ...base, kind: "working", text: event.text ?? "Working on your message" };
   }
 }
 
 // src/goto.ts
-import { execFile as execFile7, spawn } from "child_process";
-import { accessSync, constants } from "fs";
+import { execFile as execFile7, spawn as spawn2 } from "child_process";
+import { accessSync, constants, existsSync as existsSync3 } from "fs";
 import { basename as basename2, delimiter, join as join3 } from "path";
+
+// src/opencode.ts
+import { spawn } from "child_process";
+var API_TIMEOUT_MS = 3e4;
+var EXIT_GRACE_MS = 200;
+var OpenCodeError = class extends Error {
+  name = "OpenCodeError";
+};
+var NESTING = /* @__PURE__ */ new Set(["TMUX", "TMUX_PANE", "OPENCODE_SESSION_ID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]);
+function cleanEnv(env) {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !NESTING.has(k)));
+}
+function api(method, path4, data, cwd, env) {
+  const args = ["api", method, path4, ...data === void 0 ? [] : ["--data", JSON.stringify(data)]];
+  return new Promise((resolve7, reject) => {
+    const child = spawn("opencode", args, { cwd, env: cleanEnv(env), stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (c) => out += c.toString());
+    child.stderr.on("data", (c) => err += c.toString());
+    const timer = setTimeout(() => child.kill(), API_TIMEOUT_MS);
+    child.once("error", (e) => {
+      clearTimeout(timer);
+      reject(new OpenCodeError(`could not run opencode: ${e.message}`));
+    });
+    child.once("exit", (code, signal) => {
+      clearTimeout(timer);
+      let settled = false;
+      const once = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(grace);
+        child.stdout.destroy();
+        child.stderr.destroy();
+        settle2(code, signal);
+      };
+      const grace = setTimeout(once, EXIT_GRACE_MS);
+      child.once("close", once);
+    });
+    const settle2 = (code, signal) => {
+      if (code === 0) {
+        try {
+          return resolve7(out.trim() === "" ? null : JSON.parse(out));
+        } catch {
+          return reject(new OpenCodeError(`opencode api ${method} ${path4} printed something that is not JSON`));
+        }
+      }
+      if (signal === "SIGTERM") return reject(new OpenCodeError(`opencode api ${method} ${path4} did not answer within ${API_TIMEOUT_MS / 1e3}s`));
+      reject(new OpenCodeError(`opencode api ${method} ${path4} failed: ${serviceMessage(out, err)}`));
+    };
+  });
+}
+function serviceMessage(out, err) {
+  for (const text of [out, err]) {
+    const line = text.trim().split("\n")[0] ?? "";
+    try {
+      const body = JSON.parse(line);
+      if (typeof body.message === "string") return body.message.split("\n")[0];
+    } catch {
+    }
+  }
+  return (err.trim() || out.trim()).split("\n").at(-1) || "no message";
+}
+var Created = external_exports.object({ data: external_exports.object({ id: external_exports.string() }) });
+function modelRef(spec) {
+  const m = /^([^/\s]+)\/([^#\s]+)(?:#(\S+))?$/.exec(spec.trim());
+  if (!m) throw new OpenCodeError(`ATREE_MODEL must look like provider/model, as opencode models lists it, not "${spec}"`);
+  return { providerID: m[1], id: m[2], ...m[3] ? { variant: m[3] } : {} };
+}
+async function createSession(s, env) {
+  const body = {
+    title: s.title,
+    location: { directory: s.directory },
+    metadata: s.metadata,
+    ...s.model ? { model: modelRef(s.model) } : {}
+  };
+  const created = Created.safeParse(await api("post", "/api/session", body, s.directory, env));
+  if (!created.success) throw new OpenCodeError("the service created a session but did not say its id");
+  return created.data.data.id;
+}
+async function prompt(sessionId, text, delivery, cwd, env) {
+  await api("post", `/api/session/${encodeURIComponent(sessionId)}/prompt`, { text, delivery }, cwd, env);
+}
+async function deleteSession(sessionId, cwd, env) {
+  await api("delete", `/api/session/${encodeURIComponent(sessionId)}`, void 0, cwd, env);
+}
+async function messages(sessionId, limit, cwd, env) {
+  const body = await api("get", `/api/session/${encodeURIComponent(sessionId)}/message?limit=${limit}&order=desc`, void 0, cwd, env);
+  const data = body?.data;
+  return Array.isArray(data) ? data : [];
+}
 
 // src/store.ts
 var import_proper_lockfile = __toESM(require_proper_lockfile(), 1);
 import { execFileSync as execFileSync2 } from "child_process";
-import { existsSync as existsSync2, mkdirSync, readFileSync, readdirSync, realpathSync as realpathSync2, renameSync, rmSync, writeFileSync } from "fs";
+import { existsSync as existsSync2, mkdirSync, readFileSync, readdirSync, realpathSync as realpathSync2, renameSync, writeFileSync } from "fs";
 import { basename, dirname, join as join2 } from "path";
 var NotARepo = class extends Error {
   name = "NotARepo";
@@ -25796,37 +25915,21 @@ function tell(root, id, done) {
     return fresh;
   });
 }
-var waitersDir = (root) => join2(dir(root), "waiters");
-var waiterFile = (root, id) => join2(waitersDir(root), `${id}.json`);
-var waiterLock = (root, id) => join2(waitersDir(root), `${id}.lock`);
-function claimWaiter(root, id, waiter) {
-  mkdirSync(waitersDir(root), { recursive: true });
-  withLock(waiterLock(root, id), () => writeThenRename(waiterFile(root, id), JSON.stringify(waiter) + "\n"));
-}
-function waiterPid(root, id) {
-  let raw;
-  try {
-    raw = JSON.parse(readFileSync(waiterFile(root, id), "utf8"));
-  } catch {
-    return null;
-  }
-  const parsed = external_exports.object({ pid: external_exports.number().int() }).safeParse(raw);
-  return parsed.success ? parsed.data.pid : null;
-}
-function releaseWaiter(root, id, pid) {
-  if (!existsSync2(waiterFile(root, id))) return;
-  withLock(waiterLock(root, id), () => {
-    if (waiterPid(root, id) === pid) rmSync(waiterFile(root, id));
+function untell(root, id, ids) {
+  mkdirSync(toldDir(root), { recursive: true });
+  withLock(toldLock(root, id), () => {
+    const told = readTold(root, id);
+    writeThenRename(toldFile(root, id), JSON.stringify(told.filter((t) => !ids.includes(t))) + "\n");
   });
 }
 var activityDir = (root) => join2(dir(root), "activity");
 var activityFile = (root, id) => join2(activityDir(root), `${id}.json`);
-function writeActivity(root, id, activity2) {
+function writeActivity(root, id, activity) {
   mkdirSync(activityDir(root), { recursive: true });
   withLock(join2(activityDir(root), `${id}.lock`), () => {
     const stored = loadActivity(root, id);
-    if (stored !== null && Date.parse(stored.at) > Date.parse(activity2.at)) return;
-    writeThenRename(activityFile(root, id), JSON.stringify(activity2) + "\n");
+    if (stored !== null && Date.parse(stored.at) > Date.parse(activity.at)) return;
+    writeThenRename(activityFile(root, id), JSON.stringify(activity) + "\n");
   });
 }
 function activityId(root, path4) {
@@ -25848,8 +25951,8 @@ function listActivity(root) {
   const files = existsSync2(activityDir(root)) ? readdirSync(activityDir(root)) : [];
   return files.flatMap((f) => {
     const id = activityId(root, join2(activityDir(root), f));
-    const activity2 = id && loadActivity(root, id);
-    return id && activity2 ? [{ id, activity: activity2 }] : [];
+    const activity = id && loadActivity(root, id);
+    return id && activity ? [{ id, activity }] : [];
   });
 }
 function writeThenRename(file2, text) {
@@ -25891,7 +25994,6 @@ var GotoRefused = class extends Error {
   reason;
   name = "GotoRefused";
 };
-var T3_CLASS = "com.t3tools.T3Code";
 function lineage(processes2, pid) {
   const byPid = new Map(processes2.map((p) => [p.pid, p]));
   const chain = [];
@@ -25917,45 +26019,26 @@ function viaTmux(piece, facts) {
   if (!win) return { run: run2, outcome: { result: "found", note: shown } };
   return { run: [...run2, win.focus], outcome: { result: "focused", window: "terminal", note: `Focused ${win.app}. ${shown}` } };
 }
-var InteractiveAgent = external_exports.object({ kind: external_exports.literal("interactive"), pid: external_exports.number().int(), sessionId: external_exports.string() });
-function viaInteractive(piece, facts) {
-  if (piece.session_id === null) return null;
-  const agent = facts.agents.map((a) => InteractiveAgent.safeParse(a)).find((a) => a.success && a.data.sessionId === piece.session_id);
-  if (!agent?.success) return null;
-  const chain = lineage(facts.processes, agent.data.pid);
-  const tty = chain[0] && chain[0].tty !== "?" ? chain[0].tty : null;
-  if (chain.slice(1).some((p) => /t3code/i.test(appName(p)))) {
-    const open4 = `Open the ${piece.title} thread there.`;
-    if (!facts.hypr) return { run: [], outcome: { result: "found", note: `It runs in T3 Code. ${open4}` } };
-    return { run: [["hyprctl", "dispatch", "focuswindow", `class:${T3_CLASS}`]], outcome: { result: "focused", window: "t3code", note: `Focused T3 Code. ${open4}` } };
-  }
-  const where = tty ? `on ${tty}` : `as process ${agent.data.pid}`;
-  const win = windowOf(chain, facts.hypr);
-  if (win) return { run: [win.focus], outcome: { result: "focused", window: "terminal", note: `Focused ${win.app}. The session runs ${where}.` } };
-  const under = chain.slice(1).map(appName);
-  const note = `It runs ${where}${under.length > 0 ? ` under ${under.join(" \u2190 ")}` : ""}. atree can't bring that window up.`;
-  return { run: [], outcome: { result: "found", note } };
+function opensSession(args, sessionId) {
+  const words = args.split(/\s+/);
+  if (!words.some((w) => /(^|\/)opencode(\.exe)?$/.test(w))) return false;
+  return words.some((w, i) => w === `--session=${sessionId}` || (w === "-s" || w === "--session") && words[i + 1] === sessionId);
 }
-var BackgroundAgent = external_exports.object({
-  kind: external_exports.literal("background"),
-  id: external_exports.string().regex(/^[0-9a-f]+$/),
-  name: external_exports.string(),
-  cwd: external_exports.string(),
-  state: external_exports.string().optional(),
-  startedAt: external_exports.number()
-});
-var LIVE_STATES = /* @__PURE__ */ new Set(["working", "blocked"]);
-var isLive = (a) => a.state !== void 0 && LIVE_STATES.has(a.state) ? 1 : 0;
-function viaBackground(piece, facts) {
-  const mine = facts.agents.flatMap((a) => {
-    const parsed = BackgroundAgent.safeParse(a);
-    return parsed.success && parsed.data.name === piece.id && inRepo(facts.root, parsed.data.cwd) ? [parsed.data] : [];
-  });
-  const best = mine.sort((a, b) => isLive(b) - isLive(a) || b.startedAt - a.startedAt)[0];
-  return best ? { attach: ["claude", "attach", best.id] } : null;
+function viaOpenClient(piece, facts) {
+  if (piece.session_id === null) return null;
+  const sid = piece.session_id;
+  const client = facts.processes.find((p) => opensSession(p.args, sid));
+  if (!client) return null;
+  const chain = lineage(facts.processes, client.pid);
+  const where = client.tty !== "?" ? `on ${client.tty}` : `as process ${client.pid}`;
+  const win = windowOf(chain, facts.hypr);
+  if (win) return { run: [win.focus], outcome: { result: "focused", window: "terminal", note: `Focused ${win.app}. The session is open ${where}.` } };
+  return null;
 }
 function planGoto(piece, facts) {
-  return viaTmux(piece, facts) ?? viaInteractive(piece, facts) ?? viaBackground(piece, facts);
+  const found = viaTmux(piece, facts) ?? viaOpenClient(piece, facts);
+  if (found) return found;
+  return piece.session_id === null ? null : { attach: ["opencode", "-s", piece.session_id, piece.dir] };
 }
 function onPath(file2, path4) {
   return (path4 ?? "").split(delimiter).some((dir2) => {
@@ -25997,17 +26080,7 @@ async function tmuxWindows(env, cwd) {
 }
 async function tmuxClients(env, cwd) {
   const found = await rows(["tmux", "list-clients", "-F", "#{client_pid}	#{client_tty}	#{session_name}	#{client_activity}"], env, cwd, 4);
-  return found.map(([pid, tty, session, activity2]) => ({ pid: Number(pid), tty, session, activity: Number(activity2) }));
-}
-async function claudeAgents(env, cwd) {
-  const r = await capture(["claude", "agents", "--json", "--all"], env, cwd);
-  if (!r.ok) return [];
-  try {
-    const list = JSON.parse(r.stdout);
-    return Array.isArray(list) ? list : [];
-  } catch {
-    return [];
-  }
+  return found.map(([pid, tty, session, activity]) => ({ pid: Number(pid), tty, session, activity: Number(activity) }));
 }
 async function processes(env, cwd) {
   const r = await capture(["ps", "-e", "-o", "pid=", "-o", "ppid=", "-o", "tty=", "-o", "args="], env, cwd);
@@ -26030,33 +26103,22 @@ async function hyprWindows(env, cwd) {
 }
 async function gather(env, root) {
   const cwd = root;
-  const [windows, clients, agents, procs, hypr] = await Promise.all([
-    tmuxWindows(env, cwd),
-    tmuxClients(env, cwd),
-    claudeAgents(env, cwd),
-    processes(env, cwd),
-    hyprWindows(env, cwd)
-  ]);
-  return { root, windows, clients, agents, processes: procs, hypr };
+  const [windows, clients, procs, hypr] = await Promise.all([tmuxWindows(env, cwd), tmuxClients(env, cwd), processes(env, cwd), hyprWindows(env, cwd)]);
+  return { root, windows, clients, processes: procs, hypr };
 }
 async function findSession(root, id, env) {
   const node2 = load(root).nodes.find((n) => n.id === id);
   if (!node2) throw new GotoRefused("unknown", `unknown id "${id}"`);
   if (node2.kind === "head") throw new GotoRefused("head", `"${id}" is a head; a head has no session`);
-  const plan = planGoto(node2, await gather(env, root));
-  if (!plan) throw new GotoRefused("no-session", `No live session for ${id}`);
+  const wt = worktreePath(root, id);
+  const plan = planGoto({ ...node2, dir: existsSync3(wt) ? wt : root }, await gather(env, root));
+  if (!plan) throw new GotoRefused("no-session", `No session for ${id} yet`);
   return plan;
 }
 var TERMINAL_GRACE_MS = 500;
-var NESTING = /* @__PURE__ */ new Set(["TMUX", "TMUX_PANE", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]);
-function terminalEnv(env) {
-  return Object.fromEntries(
-    Object.entries(env).filter(([k]) => !NESTING.has(k))
-  );
-}
 function openTerminal(argv, env, cwd) {
   return new Promise((resolve7) => {
-    const child = spawn(argv[0], argv.slice(1), { cwd, env: terminalEnv(env), detached: true, stdio: "ignore" });
+    const child = spawn2(argv[0], argv.slice(1), { cwd, env: cleanEnv(env), detached: true, stdio: "ignore" });
     const timer = setTimeout(() => {
       child.unref();
       resolve7(true);
@@ -26090,10 +26152,12 @@ function planCommands(plan) {
 }
 
 // src/launch.ts
-import { randomUUID } from "crypto";
-import { spawn as spawn2 } from "child_process";
+import { execFile as execFile8, spawn as spawn3 } from "child_process";
+import { appendFileSync, existsSync as existsSync4, mkdirSync as mkdirSync2, readFileSync as readFileSync2 } from "fs";
+import { dirname as dirname2, isAbsolute as isAbsolute2, join as join4 } from "path";
 var TMUX_SESSION = "atree";
-function planLaunch(graph, id, brief, readSummary2, sessionId, now2) {
+var branchFor = (id) => `atree/${id}`;
+function planLaunch(graph, id, brief, readSummary2, now2) {
   const n = graph.nodes.find((x) => x.id === id);
   if (!n) throw new GraphError(`unknown id "${id}"`);
   if (n.kind === "head") throw new GraphError(`"${id}" is a head; launch its threads instead`);
@@ -26107,23 +26171,13 @@ function planLaunch(graph, id, brief, readSummary2, sessionId, now2) {
     return summary === null ? [] : [`${t.id} (${t.title}):
 ${summary}`];
   });
-  const prompt = launchPrompt(graph.feature, n, brief, decided);
-  const named = ["-w", id, "-n", id];
-  const told = before.map((t) => t.id);
-  if (n.mode === "build") {
-    return {
-      graph: replaceNode(graph, { ...n, status: "building", updated_at: now2 }),
-      launch: { mode: "build", id, told, claudeArgs: ["--bg", ...named, prompt] }
-    };
-  }
   return {
-    graph: replaceNode(graph, { ...n, status: "building", session_id: sessionId, updated_at: now2 }),
-    launch: { mode: "discuss", id, told, sessionId, claudeArgs: [...named, "--session-id", sessionId, prompt] }
+    graph: replaceNode(graph, { ...n, status: "building", session_id: null, updated_at: now2 }),
+    launch: { id, mode: n.mode, prompt: launchPrompt(graph.feature, n, brief, decided), told: before.map((t) => t.id) }
   };
 }
 function claim2(root, graph, id) {
-  const sessionId = SessionId.parse(randomUUID());
-  return planLaunch(graph, id, readBrief(root, id), (t) => readSummary(root, t), sessionId, (/* @__PURE__ */ new Date()).toISOString());
+  return planLaunch(graph, id, readBrief(root, id), (t) => readSummary(root, t), (/* @__PURE__ */ new Date()).toISOString());
 }
 var MODE_TEXT = {
   discuss: "This is a discuss piece. Talk it through with the user and settle its open questions. Do not write code unless the user asks.",
@@ -26139,18 +26193,12 @@ ${brief ?? "No brief was written for this piece. Ask the user which files it own
     ...decided.length > 0 ? [["What earlier pieces decided:", ...decided].join("\n\n")] : [],
     [
       "Rules:",
-      "- Keep to the files and modules the brief names. Other pieces run in parallel and own the rest.",
-      "- Use one branch and one PR for this piece, straight to main.",
-      `- If this piece is too big for one session, split it into child pieces, each owning files of its own inside this piece's files. For each child run \`atree add <child-id> --parent ${n.id} --mode discuss|build --title "<title>" --brief "<what it does and the files it owns>"\`. Run \`atree depends <child-id> <other-child-id>\` where one child needs another's result, then \`atree launch <child-id>\` for each child that \`atree status\` marks ready. Keep this session going: this piece waits on its children, and each child's summary reaches you here with the next message after it finishes.`,
+      `- You run in this piece's own git worktree, on the branch ${branchFor(n.id)}. Keep to the files and modules the brief names. Other pieces run in parallel and own the rest.`,
+      "- Use this one branch and one PR for this piece, straight to main.",
+      `- If this piece is too big for one session, split it into child pieces, each owning files of its own inside this piece's files. For each child run \`atree add <child-id> --parent ${n.id} --mode discuss|build --title "<title>" --brief "<what it does and the files it owns>"\`. Run \`atree depends <child-id> <other-child-id>\` where one child needs another's result, then \`atree launch <child-id>\` for each child that \`atree status\` marks ready. Keep this session going: this piece waits on its children, and each child's summary reaches you here as a message after it finishes.`,
       `- When the piece is finished, run \`atree done ${n.id} --summary "<what you decided or built, and what the next pieces must know, in a few lines>"\`.`
     ].join("\n")
   ].join("\n\n");
-}
-function tmuxArgs(where, id, root, claudeArgs) {
-  const run2 = ["-n", id, "-c", root, "--", "claude", ...claudeArgs];
-  if (where === "current") return ["new-window", "-d", ...run2];
-  if (where === "existing") return ["new-window", "-d", "-t", `=${TMUX_SESSION}:`, ...run2];
-  return ["new-session", "-d", "-s", TMUX_SESSION, ...run2];
 }
 async function launch(root, id, env) {
   let plan;
@@ -26171,25 +26219,72 @@ async function launch(root, id, env) {
 async function start(root, plan, env, note = "") {
   const { id } = plan;
   writeTold(root, id, plan.told);
-  if (plan.mode === "build") {
-    await run("claude", plan.claudeArgs, root, terminalEnv(env));
-    return `atree: started ${id}${note} with claude --bg`;
+  const dir2 = await ensureWorktree(root, id, env);
+  const model = env.ATREE_MODEL?.trim() || void 0;
+  const sessionId = SessionId.parse(await createSession({ directory: dir2, title: id, metadata: { atree: { id } }, model }, env));
+  try {
+    await prompt(sessionId, plan.prompt, "steer", dir2, env);
+  } catch (err) {
+    await deleteSession(sessionId, dir2, env).catch(() => {
+    });
+    throw err;
   }
-  if (env.TMUX) {
-    const ok = await run("tmux", tmuxArgs("current", id, root, plan.claudeArgs), root, { ...terminalEnv(env), TMUX: env.TMUX, TMUX_PANE: env.TMUX_PANE }).then(
-      () => true,
-      // A server started from tmux keeps its $TMUX after that tmux has gone; the atree session below still works.
-      () => false
-    );
-    if (ok) return `atree: started ${id}${note} in tmux window ${id} (session ${plan.sessionId})`;
+  update(root, (g) => {
+    const n = g.nodes.find((x) => x.id === id);
+    if (n?.kind !== "thread" || n.status === "done" || n.session_id !== null) return g;
+    return replaceNode(g, { ...n, session_id: sessionId, updated_at: (/* @__PURE__ */ new Date()).toISOString() });
+  });
+  if (plan.mode === "build") return `atree: started ${id}${note} in the background (session ${sessionId}); see it with atree goto ${id}`;
+  const where = await openWindow(id, dir2, sessionId, env);
+  return `atree: started ${id}${note} (session ${sessionId}); ${where}`;
+}
+async function openWindow(id, dir2, sessionId, env) {
+  const attach = ["opencode", "-s", sessionId, dir2];
+  const window = (where) => {
+    const run2 = ["-n", id, "-c", dir2, "--", ...attach];
+    if (where === "current") return ["new-window", "-d", ...run2];
+    if (where === "existing") return ["new-window", "-d", "-t", `=${TMUX_SESSION}:`, ...run2];
+    return ["new-session", "-d", "-s", TMUX_SESSION, ...run2];
+  };
+  if (env.TMUX && await run("tmux", window("current"), dir2, { ...cleanEnv(env), TMUX: env.TMUX, TMUX_PANE: env.TMUX_PANE }).then(() => true, () => false)) {
+    return `it is in tmux window ${id}`;
   }
-  const tmuxEnv = terminalEnv(env);
-  const exists = await run("tmux", ["has-session", "-t", `=${TMUX_SESSION}`], root, tmuxEnv, "ignore").then(
-    () => true,
-    () => false
-  );
-  await run("tmux", tmuxArgs(exists ? "existing" : "new", id, root, plan.claudeArgs), root, tmuxEnv);
-  return `atree: started ${id}${note} in tmux window ${TMUX_SESSION}:${id} (session ${plan.sessionId}); attach with: tmux attach -t ${TMUX_SESSION}`;
+  const plain = cleanEnv(env);
+  try {
+    const exists = await run("tmux", ["has-session", "-t", `=${TMUX_SESSION}`], dir2, plain, "ignore").then(() => true, () => false);
+    await run("tmux", window(exists ? "existing" : "new"), dir2, plain);
+    return `it is in tmux window ${TMUX_SESSION}:${id}; attach with: tmux attach -t ${TMUX_SESSION}`;
+  } catch (err) {
+    return `tmux could not open a window for it (${err instanceof Error ? err.message : String(err)}); open it with: ${attach.join(" ")}`;
+  }
+}
+async function ensureWorktree(root, id, env) {
+  const dir2 = worktreePath(root, id);
+  await excludeWorktrees(root, env);
+  if (existsSync4(join4(dir2, ".git"))) return dir2;
+  mkdirSync2(dirname2(dir2), { recursive: true });
+  const branch = branchFor(id);
+  const hasBranch = await git(root, env, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`).then(() => true, () => false);
+  await git(root, env, "worktree", "add", ...hasBranch ? [dir2, branch] : ["-b", branch, dir2, "HEAD"]);
+  return dir2;
+}
+var EXCLUDE = "/.atree/worktrees/";
+async function excludeWorktrees(root, env) {
+  const raw = (await git(root, env, "rev-parse", "--git-path", "info/exclude")).trim();
+  const file2 = isAbsolute2(raw) ? raw : join4(root, raw);
+  const text = existsSync4(file2) ? readFileSync2(file2, "utf8") : "";
+  if (text.split("\n").some((l) => l.trim() === EXCLUDE)) return;
+  mkdirSync2(dirname2(file2), { recursive: true });
+  appendFileSync(file2, `${text === "" || text.endsWith("\n") ? "" : "\n"}${EXCLUDE}
+`);
+}
+function git(cwd, env, ...args) {
+  return new Promise((resolve7, reject) => {
+    execFile8("git", args, { cwd, env: cleanEnv(env), encoding: "utf8" }, (err, stdout, stderr) => {
+      if (err) return reject(new Error(`git ${args[0]} failed: ${(stderr || err.message).trim().split("\n").at(-1)}`));
+      resolve7(stdout);
+    });
+  });
 }
 function release(root, plans, requeue) {
   const now2 = (/* @__PURE__ */ new Date()).toISOString();
@@ -26198,9 +26293,7 @@ function release(root, plans, requeue) {
     let next = g;
     for (const plan of plans) {
       const n = next.nodes.find((x) => x.id === plan.id);
-      if (n?.kind !== "thread" || n.status !== "building") continue;
-      const untouched = plan.mode === "discuss" ? n.session_id === plan.sessionId : n.session_id === null;
-      if (!untouched) continue;
+      if (n?.kind !== "thread" || n.status !== "building" || n.session_id !== null) continue;
       next = replaceNode(next, { ...n, status: "queued", session_id: null, updated_at: now2 });
       released.push(n.id);
     }
@@ -26212,10 +26305,9 @@ function release(root, plans, requeue) {
 var RUN_TIMEOUT_MS = 6e4;
 function run(file2, args, cwd, env, stderr = "pass") {
   return new Promise((resolve7, reject) => {
-    const child = spawn2(file2, args, { cwd, env, stdio: ["inherit", "inherit", stderr === "pass" ? "pipe" : "ignore"] });
+    const child = spawn3(file2, args, { cwd, env, stdio: ["ignore", "ignore", stderr === "pass" ? "pipe" : "ignore"] });
     let said = "";
     child.stderr?.on("data", (chunk) => {
-      process.stderr.write(chunk);
       said = (said + chunk.toString()).slice(-4096);
     });
     const timer = setTimeout(() => child.kill(), RUN_TIMEOUT_MS);
@@ -26323,97 +26415,45 @@ function queueSummary(graph) {
 }
 
 // src/rollup.ts
-import { execFileSync as execFileSync3 } from "child_process";
-import { basename as basename3 } from "path";
-function rollUp(root, payload) {
-  const graph = load(root);
-  const thread = findThread(graph, root, payload);
-  if (!thread) return "";
-  const done = upstream(graph, thread.id).filter((t) => t.status === "done");
-  const fresh = tell(root, thread.id, done.map((t) => t.id));
-  if (fresh.length === 0) return "";
-  const finished = done.filter((t) => fresh.includes(t.id)).map((t) => {
-    const summary = readSummary(root, t.id);
-    return summary === null ? `${t.id} (${t.title}) is done. It left no summary.` : `${t.id} (${t.title}) is done. Its summary:
+function rollUpText(root, graph, thread, fresh) {
+  const finished = fresh.map((id) => {
+    const t = graph.nodes.find((n) => n.id === id);
+    const title = t ? ` (${t.title})` : "";
+    const summary = readSummary(root, id);
+    return summary === null ? `${id}${title} is done. It left no summary.` : `${id}${title} is done. Its summary:
 ${summary}`;
   });
-  return [`atree: pieces that ${thread.id} waits on finished since your last message.`, ...finished].join("\n\n") + "\n";
+  return [
+    `atree: pieces that ${thread.id} waits on have finished.`,
+    ...finished,
+    // Woken with a bare report, a session acknowledged it and stopped (measured with a real session); it needs the ask.
+    `Carry on with ${thread.id} using what they decided: fold it into your work, or ask the user what it leaves open. Do not just acknowledge it.`
+  ].join("\n\n");
 }
-var POLL_MS = 2e3;
-var GIVE_UP_MS = (86400 - 60) * 1e3;
-async function awaitRollUp(root, payload) {
-  const thread = findThread(load(root), root, payload);
-  if (!thread) return null;
-  const session = sessionPid();
-  const release2 = () => releaseWaiter(root, thread.id, process.pid);
-  const quit = () => {
-    release2();
-    process.exit(0);
-  };
-  process.once("SIGTERM", quit);
-  process.once("SIGHUP", quit);
-  claimWaiter(root, thread.id, { pid: process.pid, session_id: payload.session_id, at: (/* @__PURE__ */ new Date()).toISOString() });
-  const giveUpAt = Date.now() + GIVE_UP_MS;
-  try {
-    for (; ; ) {
-      const look = lookOnce(root, payload, thread.id, session);
-      if (look.kind === "wake") return look.text;
-      if (look.kind === "stop" || Date.now() > giveUpAt) return null;
-      await new Promise((r) => setTimeout(r, POLL_MS));
-    }
-  } finally {
-    process.off("SIGTERM", quit);
-    process.off("SIGHUP", quit);
-    release2();
-  }
-}
-function lookOnce(root, payload, id, session) {
-  try {
-    if (waiterPid(root, id) !== process.pid) return { kind: "stop" };
-    if (session !== null && !alive(session)) return { kind: "stop" };
-    const graph = load(root);
-    if (!graph.nodes.some((n) => n.id === id) || isDone(graph, id)) return { kind: "stop" };
-    const text = rollUp(root, payload);
-    if (text !== "") {
-      return { kind: "wake", text: `${text}
-A piece ${id} waits on has finished. Carry on with ${id} using it: fold it into your work, or ask the user what it leaves open. Do not just acknowledge it.
-` };
-    }
-    return upstream(graph, id).every((t) => t.status === "done") ? { kind: "stop" } : { kind: "wait" };
-  } catch (err) {
-    return err instanceof NoGraph ? { kind: "stop" } : { kind: "wait" };
-  }
-}
-function sessionPid() {
-  let pid = process.ppid;
-  for (let hop = 0; hop < 6 && pid > 1; hop++) {
-    let line;
+async function tellWaiting(root, env) {
+  const graph = load(root);
+  const lines = [];
+  const errors = [];
+  for (const thread of graph.nodes) {
+    if (thread.kind !== "thread" || thread.session_id === null || thread.status !== "building" && thread.status !== "needs_you") continue;
+    const done = upstream(graph, thread.id).filter((t) => t.status === "done").map((t) => t.id);
+    const fresh = tell(root, thread.id, done);
+    if (fresh.length === 0) continue;
     try {
-      line = execFileSync3("ps", ["-o", "ppid=", "-o", "args=", "-p", String(pid)], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-    } catch {
-      return null;
+      await prompt(thread.session_id, rollUpText(root, graph, thread, fresh), "queue", root, env);
+      lines.push(`atree: told ${thread.id} that ${fresh.join(", ")} finished`);
+    } catch (err) {
+      untell(root, thread.id, fresh);
+      errors.push(`atree: could not tell ${thread.id} that ${fresh.join(", ")} finished: ${err instanceof Error ? err.message : String(err)}`);
     }
-    const match = /^(\d+)\s+(.*)$/.exec(line);
-    if (!match?.[1] || match[2] === void 0) return null;
-    const [program3, script] = match[2].split(/\s+/);
-    if ([program3, script].some((arg) => arg !== void 0 && basename3(arg) === "claude")) return pid;
-    pid = Number(match[1]);
   }
-  return null;
-}
-function alive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err instanceof Error && "code" in err && err.code === "EPERM";
-  }
+  return { lines, errors };
 }
 
 // src/server.ts
 import { createReadStream, statSync } from "fs";
 import { createServer } from "http";
-import { extname as extname2, join as join10, resolve as resolve6, sep as sep4 } from "path";
+import { extname as extname2, join as join11, resolve as resolve6, sep as sep4 } from "path";
 
 // node_modules/chokidar/index.js
 import { EventEmitter as EventEmitter2 } from "events";
@@ -26613,9 +26653,9 @@ var ReaddirpStream = class extends Readable {
   }
   // Synchronous in dirent mode; returns a promise only when stats are needed.
   _formatEntry(dirent, path4) {
-    const basename8 = this._isDirent ? dirent.name : dirent;
-    const fullPath = pjoin(path4, basename8);
-    const entry = { path: fullPath.slice(this._relStart), fullPath, basename: basename8 };
+    const basename7 = this._isDirent ? dirent.name : dirent;
+    const fullPath = pjoin(path4, basename7);
+    const entry = { path: fullPath.slice(this._relStart), fullPath, basename: basename7 };
     if (this._isDirent) {
       entry.dirent = dirent;
       return entry;
@@ -28036,7 +28076,7 @@ var ObservationEngine = class {
    */
   subscribePath(path4, listener, initialStats, mapRelative = false, queueScope = path4) {
     const opts = this.fsw.options;
-    const basename8 = sp5.basename(path4);
+    const basename7 = sp5.basename(path4);
     const absolutePath = sp5.resolve(path4);
     const options = {
       persistent: opts.persistent
@@ -28069,7 +28109,7 @@ var ObservationEngine = class {
     }, this.fsw.lifecycle.abortController.signal);
     if (opts.backendCapabilities.polling) {
       const enableBin = opts.pollingInterval !== opts.pollingBinaryInterval;
-      const pollingInterval = enableBin && isBinaryPath(basename8) ? opts.pollingBinaryInterval : opts.pollingInterval;
+      const pollingInterval = enableBin && isBinaryPath(basename7) ? opts.pollingBinaryInterval : opts.pollingInterval;
       subscription = setPollingListener(path4, absolutePath, { interval: pollingInterval, persistent: opts.persistent }, this.fsw.scheduler, {
         publish,
         errHandler: this.reportError,
@@ -28208,7 +28248,7 @@ var ObservationEngine = class {
     const fsw = this.fsw;
     const generation = fsw.lifecycle.generation;
     const directory = sp5.dirname(path4);
-    const basename8 = sp5.basename(path4);
+    const basename7 = sp5.basename(path4);
     let active = true;
     let timer;
     const schedule = () => {
@@ -28222,7 +28262,7 @@ var ObservationEngine = class {
               return;
             if (isMissingError(error62)) {
               active = false;
-              fsw.removePath(directory, basename8);
+              fsw.removePath(directory, basename7);
               return;
             }
             this.reportError(error62);
@@ -28275,11 +28315,11 @@ var ObservationEngine = class {
     if (this.fsw.closed) {
       return;
     }
-    const dirname5 = sp5.dirname(file2);
-    const basename8 = sp5.basename(file2);
-    const parent = this.fsw.tree.getDirectory(dirname5);
+    const dirname6 = sp5.dirname(file2);
+    const basename7 = sp5.basename(file2);
+    const parent = this.fsw.tree.getDirectory(dirname6);
     let prevStats = stats;
-    if (parent.has(basename8))
+    if (parent.has(basename7))
       return;
     const pathGeneration = this.fsw.capturePathGeneration();
     const isActive = () => this.fsw.isPathGenerationActive(file2, pathGeneration);
@@ -28300,12 +28340,12 @@ var ObservationEngine = class {
           if (!isActive())
             return;
           if (isMissingError(error62)) {
-            this.fsw.removePath(dirname5, basename8);
+            this.fsw.removePath(dirname6, basename7);
           } else {
             this.reportError(error62);
           }
         }
-      } else if (parent.has(basename8)) {
+      } else if (parent.has(basename7)) {
         const at = newStats.atimeMs;
         const mt = newStats.mtimeMs;
         if (!at || at <= mt || mt !== prevStats.mtimeMs) {
@@ -28317,7 +28357,7 @@ var ObservationEngine = class {
     };
     const watchesFile = watchResource && this.fsw.options.backendCapabilities.polling;
     const closer = watchesFile ? this.subscribePath(file2, listener, stats) : void 0;
-    parent.add(basename8);
+    parent.add(basename7);
     this.fsw.tree.recordObserved(file2, stats, "add", trigger, initialRecursive, retainObservation);
     if (!(initialAdd && this.fsw.options.ignoreInitial) && !this.fsw.isIgnored(file2, stats)) {
       this.fsw.emitEvent(EV2.ADD, file2, stats);
@@ -29974,85 +30014,36 @@ function watch(paths, options = {}) {
 }
 
 // src/transcript.ts
-import { closeSync, fstatSync, openSync, readSync } from "fs";
-var MAX_TAIL_BYTES = 32 * 1024 * 1024;
-var CHUNK_BYTES = 1024 * 1024;
 var SHOWN = 40;
-var INJECTED = /^<(task-notification|command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|system-reminder|bash-input|bash-stdout|bash-stderr|user-prompt-submit-hook)>/;
-var Line = external_exports.object({
-  type: external_exports.enum(["user", "assistant"]),
-  timestamp: external_exports.string(),
-  isSidechain: external_exports.boolean().optional(),
-  isMeta: external_exports.boolean().optional(),
-  isCompactSummary: external_exports.boolean().optional(),
-  message: external_exports.object({ content: external_exports.union([external_exports.string(), external_exports.array(external_exports.unknown())]) })
-});
+var User = external_exports.object({ type: external_exports.literal("user"), text: external_exports.string(), time: external_exports.object({ created: external_exports.number() }) });
+var Assistant = external_exports.object({ type: external_exports.literal("assistant"), content: external_exports.array(external_exports.unknown()), time: external_exports.object({ created: external_exports.number() }) });
 var Block = external_exports.discriminatedUnion("type", [
   external_exports.object({ type: external_exports.literal("text"), text: external_exports.string() }),
-  external_exports.object({ type: external_exports.literal("tool_use"), name: external_exports.string(), input: external_exports.record(external_exports.string(), external_exports.unknown()) })
+  external_exports.object({ type: external_exports.literal("tool"), name: external_exports.string(), state: external_exports.object({ input: external_exports.record(external_exports.string(), external_exports.unknown()).optional() }).optional() })
 ]);
-function parseLine(raw) {
-  if (!raw.includes('"type":"user"') && !raw.includes('"type":"assistant"')) return null;
-  let json2;
-  try {
-    json2 = JSON.parse(raw);
-  } catch {
-    return null;
+function linesOf(raw, worktree) {
+  const user = User.safeParse(raw);
+  if (user.success) {
+    const { text, time: time3 } = user.data;
+    return text.trim() === "" ? [] : [{ role: "user", text, at: new Date(time3.created).toISOString() }];
   }
-  const line = Line.safeParse(json2);
-  return line.success ? line.data : null;
-}
-function messagesOf(line, worktree) {
-  const at = line.timestamp;
-  const said = (text) => {
-    if (text.trim() === "" || line.type === "user" && INJECTED.test(text.trimStart())) return [];
-    return [{ role: line.type, text, at }];
-  };
-  if (typeof line.message.content === "string") return said(line.message.content);
-  return line.message.content.flatMap((raw) => {
-    const block = Block.safeParse(raw);
+  const assistant = Assistant.safeParse(raw);
+  if (!assistant.success) return [];
+  const at = new Date(assistant.data.time.created).toISOString();
+  return assistant.data.content.flatMap((b) => {
+    const block = Block.safeParse(b);
     if (!block.success) return [];
-    if (block.data.type === "text") return said(block.data.text);
-    return [{ role: "tool", text: oneLine(toolText(block.data.name, block.data.input, worktree)), at }];
+    if (block.data.type === "text") return block.data.text.trim() === "" ? [] : [{ role: "assistant", text: block.data.text, at }];
+    return [{ role: "tool", text: oneLine(toolText(block.data.name, block.data.state?.input ?? {}, worktree)), at }];
   });
 }
-function messagesIn(jsonl, worktree) {
-  return jsonl.split("\n").flatMap((raw) => {
-    const line = parseLine(raw);
-    if (line === null || line.isSidechain === true || line.isMeta === true || line.isCompactSummary === true) return [];
-    return messagesOf(line, worktree);
-  });
-}
-function readTranscript(file2, worktree, maxBytes = MAX_TAIL_BYTES) {
-  const fd = openSync(file2, "r");
-  try {
-    const size = fstatSync(fd).size;
-    const floor = Math.max(0, size - maxBytes - 1);
-    let found = [];
-    let open4 = [];
-    for (let end = size; end > floor && found.length < SHOWN; ) {
-      const start2 = Math.max(floor, end - CHUNK_BYTES);
-      const chunk = Buffer.alloc(end - start2);
-      const read = readSync(fd, chunk, 0, chunk.length, start2);
-      const bytes = chunk.subarray(0, read);
-      end = start2;
-      const cut = start2 === 0 ? -1 : bytes.indexOf(10);
-      if (start2 > 0 && cut === -1) {
-        open4.unshift(bytes);
-        continue;
-      }
-      const whole = Buffer.concat([bytes.subarray(cut + 1), ...open4]);
-      open4 = [bytes.subarray(0, cut + 1)];
-      found = [...messagesIn(whole.toString("utf8"), worktree), ...found];
-    }
-    return found.slice(-SHOWN);
-  } finally {
-    closeSync(fd);
-  }
+function visibleMessages(newestFirst, worktree) {
+  return [...newestFirst].reverse().flatMap((m) => linesOf(m, worktree)).slice(-SHOWN);
 }
 
 // src/server.ts
 var DEFAULT_PORT = 4317;
+var MESSAGES_READ = 100;
 function serverPort() {
   const raw = process.env.ATREE_PORT;
   if (raw === void 0 || raw === "") return DEFAULT_PORT;
@@ -30094,7 +30085,7 @@ function servedFile(webDir, target) {
   if (target !== webDir && !target.startsWith(webDir + sep4)) return null;
   if (statSync(target, { throwIfNoEntry: false })?.isFile()) return target;
   const isPagePath = extname2(target) === "";
-  return isPagePath ? join10(webDir, "index.html") : null;
+  return isPagePath ? join11(webDir, "index.html") : null;
 }
 async function startServer(opts) {
   const { root, port } = opts;
@@ -30109,10 +30100,10 @@ async function startServer(opts) {
 data: ${json3}
 
 `);
-  const sent = (id, { session_id, at, kind, text }) => ({ id, session_id, at, kind, text });
-  const activityJson = (id, activity2) => JSON.stringify(sent(id, activity2));
-  const graphFile2 = join10(root, ".atree", "graph.json");
-  const watcher = watch(join10(root, ".atree"), { ignoreInitial: true, depth: 1 });
+  const sent = (id, activity) => ({ id, ...activity });
+  const activityJson = (id, activity) => JSON.stringify(sent(id, activity));
+  const graphFile2 = join11(root, ".atree", "graph.json");
+  const watcher = watch(join11(root, ".atree"), { ignoreInitial: true, depth: 1 });
   watcher.on("all", (event, path4) => {
     const id = activityId(root, resolve6(path4));
     if (id !== null) return activityChanged(id, event === "unlink");
@@ -30126,9 +30117,9 @@ data: ${json3}
   function activityChanged(id, unlinked) {
     let json3 = JSON.stringify({ id, gone: true });
     if (!unlinked) {
-      const activity2 = loadActivity(root, id);
-      if (activity2 === null) return;
-      json3 = activityJson(id, activity2);
+      const activity = loadActivity(root, id);
+      if (activity === null) return;
+      json3 = activityJson(id, activity);
     }
     if (lastActivity.get(id) === json3) return;
     lastActivity.set(id, json3);
@@ -30151,7 +30142,7 @@ data: ${json3}
     res.write(": connected\n\n");
     const now2 = snapshot(root);
     if (now2.ok) send(res, now2.json);
-    for (const { id, activity: activity2 } of listActivity(root)) sendActivity(res, activityJson(id, activity2));
+    for (const { id, activity } of listActivity(root)) sendActivity(res, activityJson(id, activity));
     clients.add(res);
     req.on("close", () => clients.delete(res));
   };
@@ -30201,15 +30192,22 @@ data: ${json3}
     answer(id.data);
   };
   const notes = (res, id) => json2(res, 200, { brief: readBrief(root, id), summary: readSummary(root, id) });
-  const transcript = (res, id) => {
-    const file3 = loadActivity(root, id)?.transcript;
-    if (file3 === void 0) return json2(res, 404, { error: `no conversation recorded for ${id} yet` });
+  const transcript = async (res, id) => {
+    let sessionId = null;
+    try {
+      const n = load(root).nodes.find((x) => x.id === id);
+      sessionId = n?.kind === "thread" ? n.session_id : null;
+    } catch (err) {
+      return json2(res, err instanceof NoGraph ? 404 : 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    if (sessionId === null) return json2(res, 404, { error: `no conversation recorded for ${id} yet` });
     let body;
     try {
-      body = { messages: readTranscript(file3, join10(root, ".claude", "worktrees", id)) };
+      body = { messages: visibleMessages(await messages(sessionId, MESSAGES_READ, root, process.env), worktreePath(root, id)) };
     } catch (err) {
-      if (err instanceof Error && "code" in err && err.code === "ENOENT") return json2(res, 404, { error: `the conversation file for ${id} is gone` });
-      return json2(res, 500, { error: err instanceof Error ? err.message : String(err) });
+      const message = err instanceof Error ? err.message : String(err);
+      if (/not found/i.test(message)) return json2(res, 404, { error: `the session for ${id} is gone` });
+      return json2(res, 502, { error: message });
     }
     return json2(res, 200, body);
   };
@@ -30227,10 +30225,10 @@ data: ${json3}
       }
       return json2(res, now2.status, { error: now2.message });
     }
-    if (pathname === "/activity") return json2(res, 200, listActivity(root).map(({ id, activity: activity2 }) => sent(id, activity2)));
+    if (pathname === "/activity") return json2(res, 200, listActivity(root).map(({ id, activity }) => sent(id, activity)));
     if (pathname === "/events") return events(req, res);
     if (pathname.startsWith("/notes/")) return pieceRoute(req, res, pathname.slice("/notes/".length), (id) => notes(res, id));
-    if (pathname.startsWith("/transcript/")) return pieceRoute(req, res, pathname.slice("/transcript/".length), (id) => transcript(res, id));
+    if (pathname.startsWith("/transcript/")) return pieceRoute(req, res, pathname.slice("/transcript/".length), (id) => void transcript(res, id));
     return file2(pathname, res);
   });
   await new Promise((ready) => watcher.once("ready", () => ready()));
@@ -30263,14 +30261,13 @@ function command(fn) {
     }
   };
 }
-function neverFailAHook(fn) {
+function neverFail(fn) {
   return async (...args) => {
-    let code = 0;
     try {
-      code = await fn(...args) ?? 0;
+      await fn(...args);
     } catch {
     }
-    process.exitCode = code;
+    process.exitCode = 0;
   };
 }
 var program2 = new Command("atree").description("A live graph of a feature's planned work.");
@@ -30291,7 +30288,7 @@ program2.command("depends").argument("<id>").argument("<on-id>").description("ma
     update(repo(), (g) => addDependency(g, a, b, now()));
   })
 );
-program2.command("launch").argument("<id>", "a ready thread").description("start the Claude Code session for a ready thread: discuss in a tmux window, build with claude --bg").action(command(async (id) => console.log(await launch(repo(), parseNodeId(id), process.env))));
+program2.command("launch").argument("<id>", "a ready thread").description("start the OpenCode session for a ready thread in its own worktree: build in the background, discuss also in a tmux window").action(command(async (id) => console.log(await launch(repo(), parseNodeId(id), process.env))));
 program2.command("goto").argument("<id>", "a thread whose session is running").option("--print", "print the commands that bring the session up instead of running them").description("bring up a thread's live session: focus the window it runs in, or open it in a new terminal").action(
   command(async (id, opts) => {
     const root = repo();
@@ -30323,6 +30320,13 @@ program2.command("done").argument("<id>").option("--summary <text>", "what the p
       writeSummary(root, nodeId, summary);
       return next;
     });
+    try {
+      const told = await tellWaiting(root, process.env);
+      for (const line of told.lines) console.log(line);
+      for (const error62 of told.errors) console.error(error62);
+    } catch (err) {
+      console.error(`atree: ${nodeId} is done, but the sessions that wait on it could not be told: ${err instanceof Error ? err.message : String(err)}`);
+    }
     try {
       await printPump(root);
     } catch (err) {
@@ -30391,7 +30395,7 @@ async function openViewer() {
   const url2 = serverUrl(port);
   let found = await probe(url2);
   if (found.state === "down") {
-    spawn3(process.execPath, [fileURLToPath2(import.meta.url), "serve"], { cwd: root, detached: true, stdio: "ignore" }).unref();
+    spawn4(process.execPath, [fileURLToPath2(import.meta.url), "serve"], { cwd: root, detached: true, stdio: "ignore" }).unref();
     const deadline = Date.now() + 5e3;
     while (found.state === "down" && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 100));
@@ -30407,44 +30411,17 @@ async function openViewer() {
   await open_default(url2, browser ? { app: { name: browser } } : {});
   console.log(url2);
 }
-program2.command("mark").argument("[status]", "building or needs_you, as plugin/hooks/hooks.json passes it").description("hook entry point: read a hook payload on stdin and update the matching node").allowExcessArguments().allowUnknownOption().action(neverFailAHook(mark));
-async function mark(statusArg) {
-  const status = MarkStatus.safeParse(statusArg);
-  if (!status.success) {
-    console.error(`atree mark: expected building or needs_you, got ${statusArg ?? "nothing"}`);
-    return;
-  }
-  const payload = HookPayload.safeParse(JSON.parse(await readStdin()));
-  if (!payload.success) return;
+program2.command("record").description("plugin entry point: read a session event on stdin and update the matching thread's status and activity").allowExcessArguments().allowUnknownOption().action(neverFail(recordEvent));
+async function recordEvent() {
+  const r = Recorded.safeParse(JSON.parse(await readStdin()));
+  if (!r.success) return;
   const root = repo();
-  update(root, (g) => applyMark(g, root, payload.data, status.data, now()));
+  const found = record2(root, load(root), r.data);
+  if (found === null) return;
+  const { status, thread, activity } = found;
+  if (status !== null) update(root, (g) => applyMark(g, root, { session_id: r.data.session_id, cwd: r.data.cwd }, status, r.data.at));
+  writeActivity(root, thread.id, activity);
 }
-program2.command("activity").description("hook entry point: read a hook payload on stdin and record what the matching thread's session is doing").allowExcessArguments().allowUnknownOption().action(neverFailAHook(activity));
-async function activity() {
-  const payload = ActivityPayload.safeParse(JSON.parse(await readStdin()));
-  if (!payload.success) return;
-  const root = repo();
-  const thread = findThread(load(root), root, payload.data);
-  if (!thread) return;
-  const startedAt = new Date(performance.timeOrigin).toISOString();
-  writeActivity(root, thread.id, activityFor(payload.data, root, thread, startedAt));
-}
-program2.command("context").description("hook entry point: read a UserPromptSubmit payload on stdin and print what finished since the session last heard").allowExcessArguments().allowUnknownOption().action(
-  neverFailAHook(async () => {
-    const payload = HookPayload.safeParse(JSON.parse(await readStdin()));
-    if (payload.success) process.stdout.write(rollUp(repo(), payload.data));
-  })
-);
-program2.command("await-rollup").description("hook entry point: read a Stop payload on stdin, wait until a piece the session waits on finishes, then print it and exit 2").allowExcessArguments().allowUnknownOption().action(
-  neverFailAHook(async () => {
-    const payload = HookPayload.safeParse(JSON.parse(await readStdin()));
-    if (!payload.success) return;
-    const text = await awaitRollUp(repo(), payload.data);
-    if (text === null) return;
-    process.stderr.write(text);
-    return 2;
-  })
-);
 async function readStdin() {
   if (process.stdin.isTTY) return "";
   let input2 = "";

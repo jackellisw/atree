@@ -152,7 +152,7 @@ test("with no terminal, a click on a card copies the command that opens its sess
   const card = page.getByTestId("rf__node-api");
   await expect(card).toHaveAttribute("role", "button");
   await expect(page.getByTestId("node-api")).toHaveAttribute("title", "Open this session (api)");
-  await expect(page.getByTestId("rf__node-worker")).not.toHaveAttribute("role", "button");
+  await expect(page.getByTestId("node-worker")).toHaveAttribute("title", "Details of worker");
   expect(await card.evaluate((el) => getComputedStyle(el).cursor)).toBe("pointer");
 
   await card.click();
@@ -282,7 +282,8 @@ test("Start on a ready card starts its session, a click on a draft only shows it
   expect(s.calls("claude").map((c) => c.argv.slice(0, 3))).toEqual([["--bg", "-w", "store"]]);
   expect(node(root, "store").status).toBe("building");
 
-  await page.getByTestId("rf__node-policy").click({ position: { x: 20, y: 40 } });
+  await page.getByTestId("rf__node-policy").focus();
+  await page.keyboard.press("Enter");
   await page.getByTestId("details-start").click();
   await expect(page.getByRole("status").filter({ hasText: "Started Retry policy" })).toBeVisible();
   expect(s.calls("tmux").some((c) => c.argv.includes("claude"))).toBe(true);

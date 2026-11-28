@@ -138,14 +138,16 @@ function useSessions(): Sessions {
     const timer = setTimeout(() => setToast(null), TOAST_MS);
     return () => clearTimeout(timer);
   }, [toast]);
-  const act = (ask: () => Promise<string>) => {
-    if (busy.current) return;
+  const act = useCallback((ask: () => Promise<string>) => {
+    if (busy.current) return setToast({ key: Date.now(), text: "Still busy with the last click. Try again in a moment." });
     busy.current = true;
     void ask()
       .then((text) => setToast({ key: Date.now(), text }))
       .finally(() => (busy.current = false));
-  };
-  return { toast, open: (piece) => act(() => openSession(piece)), start: (piece) => act(() => startSession(piece)) };
+  }, []);
+  const open = useCallback((piece: Piece) => act(() => openSession(piece)), [act]);
+  const start = useCallback((piece: Piece) => act(() => startSession(piece)), [act]);
+  return { toast, open, start };
 }
 
 const byUnblocks = (a: Piece, b: Piece) => b.unblocks - a.unblocks || a.node.id.localeCompare(b.node.id);
@@ -421,7 +423,8 @@ function Canvas(props: CanvasProps) {
             // so a click during that frame (as when the hover that starts the click re-renders the cards) would miss it.
             initialWidth: CARD.width,
             initialHeight: CARD.height,
-            ...(canOpen(piece) && { className: "is-openable", ariaRole: "button" as const }),
+            ...(canOpen(piece) && { className: "is-openable" }),
+            ariaRole: "button" as const,
             data: {
               piece,
               progress: total === 0 ? 0 : done / total,
@@ -605,7 +608,7 @@ function onCardFocus(target: EventTarget, point: (id: NodeId | null) => void): v
   if (id) point(id as NodeId);
 }
 
-/** Enter or Space on a focused card opens its session, as a click does; i shows its details. */
+/** Enter or Space on a focused card does what a click does: opens its session, or shows its details. i shows its details. */
 function onCardKey(event: KeyboardEvent, open: (id: NodeId) => void, details: (id: NodeId) => void): void {
   const modified = event.ctrlKey || event.metaKey || event.altKey;
   if (event.key === "i" && !modified && event.target instanceof Element && event.target.matches(".react-flow__node")) {
@@ -615,11 +618,12 @@ function onCardKey(event: KeyboardEvent, open: (id: NodeId) => void, details: (i
     return details(id.data);
   }
   if (event.key !== "Enter" && event.key !== " ") return;
-  const card = event.target instanceof Element && event.target.matches(".react-flow__node.is-openable") ? event.target : null;
-  const id = card?.getAttribute("data-id");
-  if (!id) return;
+  const card = event.target instanceof Element && event.target.matches(".react-flow__node") ? event.target : null;
+  const id = NodeId.safeParse(card?.getAttribute("data-id"));
+  if (!id.success) return;
   event.preventDefault();
-  open(id as NodeId);
+  if (card?.matches(".is-openable")) open(id.data);
+  else details(id.data);
 }
 
 const CONNECTION_LABEL: Record<Connection, string> = { connecting: "Connecting", live: "Live", lost: "Reconnecting" };

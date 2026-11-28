@@ -422,10 +422,12 @@ h1 {
   outline-offset: 2px;
 }
 
-/* A card with a session is a button: pointer, a brighter edge and an "Open session" hint on hover or focus. */
-.react-flow__node.is-openable {
+/* Every card is a button: one with a session opens it, the rest show their details. */
+.react-flow__node {
   cursor: pointer;
 }
+
+/* A card with a session also gets a brighter edge and an "Open session" hint on hover or focus. */
 
 .react-flow__node.is-openable:hover .card {
   border-color: var(--title);

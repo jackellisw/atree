@@ -6,7 +6,11 @@ export const NodeId = z
   .brand<"NodeId">();
 export type NodeId = z.infer<typeof NodeId>;
 
-export const SessionId = z.guid().brand<"SessionId">();
+/** An OpenCode session id such as `ses_ddd4f2b77ffefMt6PVS0Squ51a`. Graphs written for Claude Code hold UUIDs, which still parse. */
+export const SessionId = z
+  .string()
+  .regex(/^(ses_[A-Za-z0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/, "an OpenCode session id, ses_ then letters and digits")
+  .brand<"SessionId">();
 export type SessionId = z.infer<typeof SessionId>;
 
 export const Status = z.enum(["queued", "building", "needs_you", "done"]);
@@ -38,27 +42,20 @@ export const Node = z.discriminatedUnion("kind", [HeadNode, ThreadNode]);
 export type Node = z.infer<typeof Node>;
 export type Thread = z.infer<typeof ThreadNode>;
 
-/** Where Claude Code keeps a session's conversation, as a hook payload's transcript_path gives it. */
-export const TranscriptPath = z.string().regex(/^\/.+\.jsonl$/, "an absolute path to a .jsonl file");
-
 /**
- * What a thread's session is doing right now: the latest hook event only, kept beside the graph in .atree/activity/.
- * `transcript` is absent when the hook sent no transcript_path.
+ * What a thread's session is doing right now: the latest session event only, kept beside the graph in
+ * .atree/activity/. The atree plugin writes it from inside the OpenCode service.
  */
 export const Activity = z.object({
   session_id: SessionId,
   at: z.iso.datetime(),
   kind: z.enum(["tool", "permission", "said", "working"]),
   text: z.string(),
-  transcript: TranscriptPath.optional(),
 });
 export type Activity = z.infer<typeof Activity>;
 
-/**
- * A thread's activity as /activity and /events send it. The transcript path names the home folder, project and
- * session, and those routes have no Host check, so it stays on disk for /transcript alone.
- */
-export const SentActivity = Activity.omit({ transcript: true }).extend({ id: NodeId });
+/** A thread's activity as /activity and /events send it. */
+export const SentActivity = Activity.extend({ id: NodeId });
 export type SentActivity = z.infer<typeof SentActivity>;
 
 /** One `event: activity` message on /events: a thread's latest activity, or word that it has none any more. */
@@ -79,7 +76,7 @@ export type Notes = z.infer<typeof Notes>;
 
 /** What POST /goto/<id> answers: a window now focused, a session found but not brought up, a new terminal, or a command to copy. */
 export const GotoOutcome = z.discriminatedUnion("result", [
-  z.object({ result: z.literal("focused"), window: z.enum(["t3code", "terminal"]), note: z.string() }),
+  z.object({ result: z.literal("focused"), window: z.literal("terminal"), note: z.string() }),
   z.object({ result: z.literal("found"), note: z.string() }),
   z.object({ result: z.literal("opened"), command: z.string() }),
   z.object({ result: z.literal("copy"), command: z.string() }),

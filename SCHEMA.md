@@ -13,14 +13,14 @@ The `atree` CLI is the only writer that atree ships. A harness that calls these 
 | `atree init "<feature>"` | Creates `.atree/graph.json` |
 | `atree add <id> --title <title> [--kind head\|thread] [--mode discuss\|build] [--parent <id>] [--brief <text>]` | Adds a node. Threads start `queued` |
 | `atree depends <id> <on-id>` | Makes `<id>` wait on `<on-id>`. Refuses cycles |
-| `atree mark building\|needs_you` | Reads a hook payload (`session_id`, `cwd`) on stdin and updates the matching thread |
-| `atree done <id> [--summary <text>]` | Marks a thread done. The summary is kept in `.atree/summaries/<id>.md`, not in the graph. Then runs the pump |
+| `atree record` | Reads a session event (`session_id`, `cwd`, `at`, `event`) on stdin and updates the matching thread. The OpenCode plugin calls it |
+| `atree done <id> [--summary <text>]` | Marks a thread done. The summary is kept in `.atree/summaries/<id>.md`, not in the graph. Then sends it to the running sessions that wait on the thread, and runs the pump |
 | `atree launch <id>` | Marks a ready thread `building` and starts its session |
 | `atree build <id>... \| --all [--max <n>]` | Appends queued threads to `build_queue`, sets `max_builds` when `--max` is given, then runs the pump |
 | `atree unbuild <id>` | Takes a thread out of `build_queue`, then runs the pump |
 | `atree pump` | Runs the pump |
 
-The pump walks `build_queue` in order. It drops each entry that is no longer a `queued` thread, and launches each ready one, except that a `build` thread waits while `max_builds` build threads are `building` or `needs_you`. A `discuss` thread never waits for a slot. A thread whose session fails to start goes back to `queued` and to the front of the queue.
+The pump walks `build_queue` in order. It drops each entry that is no longer a `queued` thread, and launches each ready one, except that a `build` thread waits while `max_builds` build threads are `building` or `needs_you`. A `discuss` thread never waits for a slot. A thread whose session fails to start goes back to `queued` and to the back of the queue.
 
 A harness that writes the file itself must follow the same rules as the CLI:
 
@@ -45,13 +45,13 @@ Each node:
 
 | Field | Values | Meaning |
 | --- | --- | --- |
-| `id` | slug | Unique. Also the session name (`claude -n`) and the worktree name (`claude -w`) |
+| `id` | slug | Unique. Also the session title, the worktree folder `.atree/worktrees/<id>` and the branch `atree/<id>` |
 | `kind` | `head`, `thread` | A head is a goal with children. A thread is one piece that one session does |
 | `title` | text | Shown on the node |
 | `mode` | `discuss`, `build` | Threads only. Sets the launch prompt and how the node is shown |
 | `parent` | id or null | The head or thread this node belongs to. A parent waits on all its children |
 | `depends_on` | ids | Extra "this waits on that" links across branches |
-| `session_id` | UUID or null | Threads only. The Claude Code session that owns the thread |
+| `session_id` | OpenCode session id (`ses_...`) or null | Threads only. The OpenCode session that owns the thread. Graphs written for Claude Code hold UUIDs, which still parse |
 | `status` | `queued`, `building`, `needs_you`, `done` | Threads only. Heads have no stored status |
 | `updated_at` | ISO time | Last change |
 
@@ -78,12 +78,12 @@ These are never stored:
 | --- | --- |
 | `atree launch <id>`, or the pump starting it | `building` |
 | Its session fails to start | `queued` |
-| `UserPromptSubmit` hook | `building` |
-| `Notification` hook (`permission_prompt`, `idle_prompt`, `elicitation_dialog`) | `needs_you` |
-| `Stop` hook (end of a turn) | `needs_you` |
+| Its session starts a turn (`session.execution.started`), or carries on after an answer | `building` |
+| Its session asks for permission (`permission.asked`) or asks a question (`form.created`) | `needs_you` |
+| Its session ends a turn (`session.execution.succeeded`, `failed` or `interrupted`) | `needs_you` |
 | `atree done <id>` | `done` |
 
-No hook event changes a `done` thread. Only an explicit `done` finishes a thread.
+No session event changes a `done` thread. Only an explicit `done` finishes a thread.
 
 ## JSON Schema
 
@@ -202,8 +202,7 @@ No hook event changes a `done` thread. Only an explicit `done` finishes a thread
                 "anyOf": [
                   {
                     "type": "string",
-                    "format": "uuid",
-                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+                    "pattern": "^(ses_[A-Za-z0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$"
                   },
                   {
                     "type": "null"

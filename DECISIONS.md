@@ -119,6 +119,20 @@ The planning skill is renamed from `plan-feature` to `atree-plan`, because the o
 
 Status: approved 2026-11-28 (the operator's request).
 
+### 11. Open a session in OpenCode Desktop, and one viewer per repo
+
+The operator asked: "is it possible to have the option to open up the session in opencode tui or the opencode desktop?" And `/atree` in a second repo failed, because the first repo's viewer held port 4317.
+
+OpenCode Desktop's `opencode://` links only open a folder or a new session, never an existing one. Its plugin API can: a plugin's `./gui-experimental` part runs in each Desktop window, and `ctx.tabs.open({ server: "sidecar", id }, { focus: true })` opens a session as a tab. Desktop runs on the same OpenCode service as atree's sessions (checked: its connections go to the service's port), so it sees them.
+
+Change: the plugin registers an `atree` RPC in the service with `open`, `pending` and `opened`. `open` keeps the request in plugin storage for a minute and emits an `open` event. The Desktop part, built from `src/gui.ts` to `plugin/gui-experimental.cjs` with no imports, opens the session as a tab in each window and acknowledges it. Its main process shows and focuses a window. A Desktop that was not running opens the pending request once it loads. `atree goto <id> --in desktop` calls `open`, starts `opencode-desktop` when Desktop's main process is not running, and under Hyprland runs `hyprctl dispatch focuswindow class:ai.opencode.desktop`, since a Wayland window cannot raise itself. `POST /goto/<id>?in=desktop` does the same for the viewer. The viewer's top bar chooses where a card click opens a session, kept in the browser's local storage. The details panel has a button for each. OpenCode refuses `pattern` in a plugin RPC schema, so the session id is only checked as a non-empty string.
+
+Checked with the real Desktop: an `open` call turned its window's title to the requested session's.
+
+`atree open` without `ATREE_PORT` now looks through 4317 to 4336. It reuses the first port that already serves this repo, else starts the server on the first free one. `ATREE_PORT` still pins one port and fails as before. `ATREE_PORT_BASE` moves the start of the range, which the tests use to stay clear of real viewers.
+
+Status: approved 2026-11-28 (the operator's request).
+
 ## Implementation notes
 
 These follow from the spec and the approved changes. None of them changes the spec.

@@ -19,7 +19,7 @@ Add the plugin to the `plugins` list in your global `~/.config/opencode/opencode
 }
 ```
 
-OpenCode reloads its config on save, so new sessions have the plugin straight away. The plugin carries the CLI and puts `atree` on the agent's shell `PATH`, and adds the `atree` and `atree-plan` skills and the `/atree` and `/atree-plan` commands. To run the CLI outside OpenCode, use npm:
+OpenCode reloads its config on save, so new sessions have the plugin straight away. OpenCode Desktop also loads the plugin's Desktop part from that folder, which lets atree open a session there. The plugin carries the CLI and puts `atree` on the agent's shell `PATH`, and adds the `atree` and `atree-plan` skills and the `/atree` and `/atree-plan` commands. To run the CLI outside OpenCode, use npm:
 
 ```sh
 npx atree-cli open
@@ -31,6 +31,7 @@ In an OpenCode session in your repo:
 
 - Run `/atree-plan <the feature>`, or ask the agent to plan a feature. The atree-plan skill splits the feature into pieces and writes the graph, with a short brief for each piece: what it gives the project in plain words, then what to build, the files it owns and when it is done. Once you confirm the plan, it asks how to start the pieces: from the viewer one at a time, or all queued. Queued pieces each start their own session as soon as the pieces they wait on are done, one build at a time.
 - Run `/atree` to open the viewer. Each ready card has a **Start** button that starts its session, so you choose which pieces spend your usage. A running piece's lines flow towards the pieces that wait on it. Clicking a running card brings up its session, and its details panel shows its brief, formatted.
+- Pick where sessions open with **Open sessions in** in the viewer's top bar: **Terminal** runs the OpenCode TUI in a terminal, **Desktop** opens the session as a tab in OpenCode Desktop. A card click follows the choice, and the details panel has a button for each. The viewer remembers the choice.
 
 Each piece runs in its own git worktree at `.atree/worktrees/<id>`, on the branch `atree/<id>`, branched from the repo's current `HEAD`. A piece that depends on another sees its code only once that piece's branch is merged. Its prompt carries the earlier pieces' summaries either way.
 
@@ -54,10 +55,10 @@ Build pieces run in the background in the OpenCode service. Discuss pieces also 
 | `atree build <id>... \| --all [--max <n>]` | Queues pieces. Each starts as soon as the pieces it waits on are done and a build slot is free. `--max` sets how many build pieces run at once (default 1). Discuss pieces never wait for a slot |
 | `atree unbuild <id>` | Takes a piece out of the build queue |
 | `atree pump` | Starts what the build queue can start now. `build`, `unbuild` and `done` already do this |
-| `atree goto <id> [--print]` | Brings up a piece's session: focuses the window it is open in, or opens `opencode -s <session>` in a new terminal (`$ATREE_TERMINAL`, else `xdg-terminal-exec`). Clicking a card in the viewer does the same |
+| `atree goto <id> [--in terminal\|desktop] [--print]` | Brings up a piece's session. In a terminal (the default): focuses the window it is open in, or opens `opencode -s <session>` in a new terminal (`$ATREE_TERMINAL`, else `xdg-terminal-exec`). In Desktop: opens it as a tab in OpenCode Desktop, starting Desktop if it is not running. Clicking a card in the viewer does the same |
 | `atree done <id> [--summary <text>]` | Marks a piece done. The summary goes as a message to the running sessions that wait on it, and the next queued pieces start |
 | `atree status` | Prints the graph |
-| `atree open` | Opens the viewer, and starts its server if it is not running |
+| `atree open` | Opens this repo's viewer, and starts its server if it is not running. Each repo gets its own port: the first from 4317 up that serves the repo, else the first free one. `ATREE_PORT` pins one port instead |
 | `atree serve` | Runs the viewer's server on port 4317, or on `ATREE_PORT` |
 
 ## Try it without a project

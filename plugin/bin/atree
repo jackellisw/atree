@@ -25400,11 +25400,12 @@ var TranscriptMessage = external_exports.object({ role: external_exports.enum(["
 var Transcript = external_exports.object({ messages: external_exports.array(TranscriptMessage) });
 var Notes = external_exports.object({ brief: external_exports.string().nullable(), summary: external_exports.string().nullable() });
 var GotoOutcome = external_exports.discriminatedUnion("result", [
-  external_exports.object({ result: external_exports.literal("focused"), window: external_exports.literal("terminal"), note: external_exports.string() }),
+  external_exports.object({ result: external_exports.literal("focused"), window: external_exports.enum(["terminal", "desktop"]), note: external_exports.string() }),
   external_exports.object({ result: external_exports.literal("found"), note: external_exports.string() }),
   external_exports.object({ result: external_exports.literal("opened"), command: external_exports.string() }),
   external_exports.object({ result: external_exports.literal("copy"), command: external_exports.string() })
 ]);
+var OpenIn = external_exports.enum(["terminal", "desktop"]);
 var Graph = external_exports.object({
   version: external_exports.literal(1),
   feature: external_exports.string().min(1),
@@ -26133,7 +26134,27 @@ function openTerminal(argv, env, cwd) {
     });
   });
 }
-async function goto(root, id, env) {
+var DESKTOP_CLASS = "ai.opencode.desktop";
+function desktopRunning(processes2) {
+  return processes2.some((p) => /(^|\/)opencode-desktop(\/ai\.opencode)?(\s|$)/.test(p.args) && !/\s--type=/.test(p.args));
+}
+async function gotoDesktop(root, id, env) {
+  const node2 = load(root).nodes.find((n) => n.id === id);
+  if (!node2) throw new GotoRefused("unknown", `unknown id "${id}"`);
+  if (node2.kind === "head") throw new GotoRefused("head", `"${id}" is a head; a head has no session`);
+  if (node2.session_id === null) throw new GotoRefused("no-session", `No session for ${id} yet`);
+  await api("post", "/api/rpc/atree/open", { input: { sessionID: node2.session_id } }, root, env);
+  const [procs, hypr] = await Promise.all([processes(env, root), hyprWindows(env, root)]);
+  if (!desktopRunning(procs)) {
+    if (!onPath("opencode-desktop", env.PATH)) throw new Error("OpenCode Desktop is not installed: there is no opencode-desktop on PATH");
+    if (!await openTerminal(["opencode-desktop"], env, root)) throw new Error("opencode-desktop did not start");
+    return { result: "focused", window: "desktop", note: `Starting OpenCode Desktop on ${node2.title}. It opens the session once it loads.` };
+  }
+  if (hypr !== null) await capture(["hyprctl", "dispatch", "focuswindow", `class:${DESKTOP_CLASS}`], env, root);
+  return { result: "focused", window: "desktop", note: `Opened ${node2.title} in OpenCode Desktop.` };
+}
+async function goto(root, id, env, where = "terminal") {
+  if (where === "desktop") return gotoDesktop(root, id, env);
   const plan = await findSession(root, id, env);
   if ("run" in plan) {
     for (const argv of plan.run) {
@@ -30164,12 +30185,14 @@ data: ${json3}
     res.writeHead(200, { "content-type": TYPES[extname2(path4)] ?? "application/octet-stream", "cache-control": "no-cache" });
     createReadStream(path4).pipe(res);
   };
-  const gotoRoute = async (req, res, rawId) => {
+  const gotoRoute = async (req, res, rawId, rawIn) => {
     if (!sameServer(req, port, "goto")) return json2(res, 403, { error: "goto needs the X-Atree header from the viewer's own page" });
     const id = NodeId.safeParse(rawId);
     if (!id.success) return json2(res, 400, { error: `invalid id "${rawId}"` });
+    const where = OpenIn.safeParse(rawIn ?? "terminal");
+    if (!where.success) return json2(res, 400, { error: `in must be terminal or desktop, not "${rawIn}"` });
     try {
-      return json2(res, 200, await goto(root, id.data, process.env));
+      return json2(res, 200, await goto(root, id.data, process.env, where.data));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (err instanceof GotoRefused) return json2(res, REFUSAL_STATUS[err.reason], { error: message });
@@ -30215,8 +30238,8 @@ data: ${json3}
     return json2(res, 200, body);
   };
   const server = createServer((req, res) => {
-    const { pathname } = new URL(req.url ?? "/", "http://localhost");
-    if (req.method === "POST" && pathname.startsWith("/goto/")) return void gotoRoute(req, res, pathname.slice("/goto/".length));
+    const { pathname, searchParams } = new URL(req.url ?? "/", "http://localhost");
+    if (req.method === "POST" && pathname.startsWith("/goto/")) return void gotoRoute(req, res, pathname.slice("/goto/".length), searchParams.get("in"));
     if (req.method === "POST" && pathname.startsWith("/launch/")) return void launchRoute(req, res, pathname.slice("/launch/".length));
     if (req.method !== "GET" && req.method !== "HEAD") return json2(res, 405, { error: "the only writes are POST /goto/<id> and POST /launch/<id>" });
     if (pathname === "/health") return json2(res, 200, { ok: true, root, pid: process.pid });
@@ -30310,10 +30333,18 @@ program2.command("depends").argument("<id>").argument("<on-id>").description("ma
   })
 );
 program2.command("launch").argument("<id>", "a ready thread").description("start the OpenCode session for a ready thread in its own worktree: build in the background, discuss also in a tmux window").action(command(async (id) => console.log(await launch(repo(), parseNodeId(id), process.env))));
-program2.command("goto").argument("<id>", "a thread whose session is running").option("--print", "print the commands that bring the session up instead of running them").description("bring up a thread's live session: focus the window it runs in, or open it in a new terminal").action(
+program2.command("goto").argument("<id>", "a thread whose session is running").option("--print", "print the commands that bring the session up in a terminal instead of running them").option("--in <where>", "terminal (the OpenCode TUI) or desktop (OpenCode Desktop)", "terminal").description("bring up a thread's session: in a terminal running the OpenCode TUI, or as a tab in OpenCode Desktop").action(
   command(async (id, opts) => {
     const root = repo();
     const nodeId = parseNodeId(id);
+    const where = OpenIn.safeParse(opts.in);
+    if (!where.success) throw new GraphError(`--in must be terminal or desktop, not "${opts.in}"`);
+    if (where.data === "desktop") {
+      if (opts.print) throw new GraphError("--print shows terminal commands; it does not go with --in desktop");
+      const r2 = await goto(root, nodeId, process.env, "desktop");
+      if ("note" in r2) console.log(`atree: ${r2.note}`);
+      return;
+    }
     if (opts.print) {
       const plan = await findSession(root, nodeId, process.env);
       for (const line of planCommands(plan)) console.log(line);
@@ -30410,24 +30441,49 @@ async function probe(url2) {
   const health = Health.safeParse(body);
   return health.success ? { state: "up", root: health.data.root } : { state: "foreign" };
 }
+var PORT_TRIES = 20;
+function portBase() {
+  const raw = process.env.ATREE_PORT_BASE;
+  if (raw === void 0 || raw === "") return DEFAULT_PORT;
+  const port = Number(raw);
+  if (!Number.isInteger(port) || port < 1 || port + PORT_TRIES - 1 > 65535) throw new Error(`ATREE_PORT_BASE is not a port: ${raw}`);
+  return port;
+}
 async function openViewer() {
   const root = repo();
-  const port = serverPort();
-  const url2 = serverUrl(port);
-  let found = await probe(url2);
-  if (found.state === "down") {
-    spawn4(process.execPath, [fileURLToPath2(import.meta.url), "serve"], { cwd: root, detached: true, stdio: "ignore" }).unref();
+  const pinned = process.env.ATREE_PORT !== void 0 && process.env.ATREE_PORT !== "";
+  const base = portBase();
+  const candidates = pinned ? [serverPort()] : Array.from({ length: PORT_TRIES }, (_, i) => base + i);
+  const looks = await Promise.all(candidates.map(async (port2) => ({ port: port2, found: await probe(serverUrl(port2)) })));
+  const mine = looks.find((l) => l.found.state === "up" && l.found.root === root);
+  let port = mine?.port;
+  if (port === void 0) {
+    const free = looks.find((l) => l.found.state === "down");
+    if (free === void 0) {
+      const only = looks[0];
+      if (pinned && only.found.state === "foreign") throw new Error(`port ${only.port} is in use by something else; set ATREE_PORT to use another port`);
+      if (pinned && only.found.state === "up") {
+        throw new Error(`port ${only.port} is serving ${only.found.root}, not ${root}; stop that server or set ATREE_PORT`);
+      }
+      throw new Error(`ports ${base}-${base + PORT_TRIES - 1} are all in use; set ATREE_PORT to a free port`);
+    }
+    port = free.port;
+    spawn4(process.execPath, [fileURLToPath2(import.meta.url), "serve"], {
+      cwd: root,
+      detached: true,
+      stdio: "ignore",
+      env: { ...process.env, ATREE_PORT: String(port) }
+    }).unref();
+    let found = await probe(serverUrl(port));
     const deadline = Date.now() + 5e3;
     while (found.state === "down" && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 100));
-      found = await probe(url2);
+      found = await probe(serverUrl(port));
     }
+    if (found.state === "down") throw new Error(`atree serve did not start on port ${port}`);
+    if (found.state === "foreign" || found.root !== root) throw new Error(`port ${port} was taken while atree serve started; run atree open again`);
   }
-  if (found.state === "down") throw new Error(`atree serve did not start on port ${port}`);
-  if (found.state === "foreign") throw new Error(`port ${port} is in use by something else; set ATREE_PORT to use another port`);
-  if (found.root !== root) {
-    throw new Error(`port ${port} is serving ${found.root}, not ${root}; stop that server or set ATREE_PORT`);
-  }
+  const url2 = serverUrl(port);
   const browser = process.env.BROWSER;
   await open_default(url2, browser ? { app: { name: browser } } : {});
   console.log(url2);

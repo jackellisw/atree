@@ -3,6 +3,32 @@ import { execFile, execFileSync, spawn } from "child_process";
 import { existsSync, readFileSync, readdirSync } from "fs";
 import { delimiter, dirname, join } from "path";
 import { fileURLToPath } from "url";
+
+// src/rpc.ts
+var Session = {
+  type: "object",
+  properties: { sessionID: { type: "string", minLength: 1 } },
+  required: ["sessionID"],
+  additionalProperties: false
+};
+var Empty = { type: "object", additionalProperties: false };
+var ATREE_RPC = {
+  id: "atree",
+  methods: {
+    /** Asks Desktop to open the session. */
+    open: { input: Session, output: Empty },
+    /** The last open request, if it is fresh: what a Desktop that just started should open. */
+    pending: { input: Empty, output: { type: "object", properties: { sessionID: { type: "string" } }, additionalProperties: false } },
+    /** Desktop opened the session, so a Desktop that starts later does not open it again. */
+    opened: { input: Session, output: Empty }
+  },
+  events: {
+    open: { schema: Session }
+  }
+};
+var PENDING_MS = 6e4;
+
+// src/plugin.ts
 var str = (v) => typeof v === "string" ? v : void 0;
 var obj = (v) => v !== null && typeof v === "object" && !Array.isArray(v) ? v : {};
 var Translator = class {
@@ -141,6 +167,8 @@ var plugin_default = {
       if (!path.split(delimiter).includes(bin)) e.env.PATH = path === "" ? bin : `${bin}${delimiter}${path}`;
       if (model !== void 0 && !e.env.ATREE_MODEL) e.env.ATREE_MODEL = model;
     });
+    await registerOpen(ctx).catch(() => {
+    });
     const skills = readSkills(join(here, "skills"));
     await ctx.skill.transform((editor) => skills.forEach((s) => editor.add(s)));
     await ctx.command.transform(
@@ -223,6 +251,27 @@ ${feature}`,
     return () => controller.abort();
   }
 };
+async function registerOpen(ctx) {
+  const fresh = async () => {
+    const r = await ctx.storage.get("open");
+    return typeof r?.sessionID === "string" && typeof r.at === "number" && Date.now() - r.at < PENDING_MS ? r : null;
+  };
+  const registration = await ctx.rpc.register(ATREE_RPC, {
+    open: async ({ sessionID }) => {
+      await ctx.storage.set("open", { sessionID, at: Date.now() });
+      await registration.events.emit("open", { sessionID });
+      return {};
+    },
+    pending: async () => {
+      const r = await fresh();
+      return r === null ? {} : { sessionID: r.sessionID };
+    },
+    opened: async ({ sessionID }) => {
+      if ((await fresh())?.sessionID === sessionID) await ctx.storage.remove("open");
+      return {};
+    }
+  });
+}
 async function sessionDirectory(ctx, sessionID) {
   return str(obj(obj(await ctx.session.get({ sessionID })).location).directory);
 }

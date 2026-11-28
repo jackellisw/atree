@@ -95,7 +95,16 @@ describe("the plugin bundle", () => {
 });
 
 /** A stand-in for the OpenCode plugin context: events the test sends, and a record of what the plugin registered. */
-function fakeContext(directory: string, sessions: Record<string, { parentID?: string; directory?: string }>, options?: Record<string, unknown>) {
+/**
+ * `userSkills` are skills from the user's own folders. As in OpenCode, they join the registry only after the plugin's
+ * setup, a moment later.
+ */
+function fakeContext(
+  directory: string,
+  sessions: Record<string, { parentID?: string; directory?: string }>,
+  options?: Record<string, unknown>,
+  userSkills: { id: string; content: string }[] = [],
+) {
   const pending: unknown[] = [];
   let wake: (() => void) | null = null;
   const send = (e: unknown) => {
@@ -103,7 +112,19 @@ function fakeContext(directory: string, sessions: Record<string, { parentID?: st
     wake?.();
   };
   const hooks: ((e: { env: Record<string, string | undefined> }) => void)[] = [];
-  const skills: { id: string; name: string; description: string; path: string; content: string }[] = [];
+  type Skill = { id: string; name: string; description: string; path: string; content: string; autoinvoke?: boolean };
+  const skills: Skill[] = [];
+  setTimeout(() => {
+    for (const u of userSkills) skills.push({ name: u.id, description: "", path: `/skills/${u.id}/SKILL.md`, ...u });
+  }, 50);
+  const editor = {
+    add: (s: Skill) => void skills.push(s),
+    list: () => skills,
+    update: (id: string, fn: (s: Skill) => void) => {
+      const found = skills.find((s) => s.id === id);
+      if (found) fn(found);
+    },
+  };
   type Invocation = { sessionID: string; prompt: { text: string; skills?: { id: string }[] }; delivery: "steer" | "queue" };
   const commands: { name: string; description: string; execute(i: Invocation): Promise<void> }[] = [];
   const synthetic: { sessionID: string; text: string; description?: string; resume?: boolean }[] = [];
@@ -138,7 +159,10 @@ function fakeContext(directory: string, sessions: Record<string, { parentID?: st
       },
     },
     shell: { hook: async (_name: string, fn: (e: { env: Record<string, string | undefined> }) => void) => void hooks.push(fn) },
-    skill: { transform: async (fn: (editor: { add(s: (typeof skills)[number]): void }) => void) => fn({ add: (s) => skills.push(s) }) },
+    skill: {
+      transform: async (fn: (e: typeof editor) => void) => fn(editor),
+      list: async () => ({ data: skills.map((s) => ({ ...s })) }),
+    },
     command: { transform: async (fn: (editor: { add(c: (typeof commands)[number]): void }) => void) => fn({ add: (c) => commands.push(c) }) },
     rpc: {
       async register(definition: { id: string }, handlers: RpcHandlers) {
@@ -286,6 +310,47 @@ describe("the plugin as OpenCode loads it, from a copy of plugin/", () => {
     expect(await call("pending"), "a Desktop that starts a minute later does not open it").toEqual({});
   });
 
+  test("ends architect and grilling with the atree step once the user's skills load, keeping all they said; atree-plan is not offered to the model", async () => {
+    const { plugin } = await installed();
+    const architect = "# Architect\n\nSketch two shapes, pick one.";
+    const grilling = "Interview the user relentlessly.";
+    const f = fakeContext(tempRepo(), {}, undefined, [
+      { id: "architect", content: architect },
+      { id: "grilling", content: grilling },
+      { id: "sharpen", content: "Make it deeper." },
+    ]);
+    await plugin.setup(f.ctx);
+    const content = (id: string) => f.skills.find((s) => s.id === id)?.content ?? "";
+    await expect.poll(() => content("architect"), { timeout: 3000 }).toMatch(/record it in atree/);
+    for (const [id, original] of [["architect", architect], ["grilling", grilling]] as const) {
+      expect(content(id).startsWith(original), `${id} starts with all it said`).toBe(true);
+      expect(content(id)).toContain("## Then, if the plan splits into pieces: record it in atree");
+      expect(content(id)).toContain("### 2. Write the graph");
+      expect(content(id)).toContain("atree add retry-policy");
+    }
+    expect(content("sharpen")).toBe("Make it deeper.");
+    expect(f.skills.find((s) => s.id === "atree-plan")?.autoinvoke).toBe(false);
+    expect(f.skills.find((s) => s.id === "atree")?.autoinvoke, "the viewer skill stays offered").toBeUndefined();
+  });
+
+  test("the extend option picks the skills to end with the atree step, and false turns it off", async () => {
+    const { plugin } = await installed();
+    const user = [
+      { id: "architect", content: "A." },
+      { id: "domain-modeling", content: "D." },
+    ];
+    const picked = fakeContext(tempRepo(), {}, { extend: ["domain-modeling", "missing"] }, user);
+    await plugin.setup(picked.ctx);
+    const content = (f: typeof picked, id: string) => f.skills.find((s) => s.id === id)?.content ?? "";
+    await expect.poll(() => content(picked, "domain-modeling"), { timeout: 3000 }).toMatch(/record it in atree/);
+    expect(content(picked, "architect")).toBe("A.");
+
+    const off = fakeContext(tempRepo(), {}, { extend: false }, user);
+    await plugin.setup(off.ctx);
+    await new Promise((r) => setTimeout(r, 400));
+    expect(off.skills.filter((s) => /record it in atree/.test(s.content))).toEqual([]);
+  });
+
   test("/atree-plan sends the user's feature as a prompt with the atree-plan skill attached", async () => {
     const { plugin } = await installed();
     const f = fakeContext(tempRepo(), {});
@@ -395,3 +460,14 @@ function pathWithoutAtree(): string {
   }
   return path;
 }
+
+describe("planningStep, the atree step the planning skills end with", () => {
+  test("nests the atree-plan steps one heading level deeper under its own heading, leaving code fences as written", async () => {
+    const { planningStep } = await import(pathToFileURL(join(ROOT, "plugin", "server.js")).href);
+    const step: string = planningStep(["# Plan a feature", "", "Intro.", "", "## 1. Split", "### Briefs", "```markdown", "### Build", "# not a heading", "```", "Done."].join("\n"));
+    expect(step.split("\n")[0]).toBe("## Then, if the plan splits into pieces: record it in atree");
+    expect(step).not.toContain("# Plan a feature");
+    expect(step).toContain("\n### 1. Split\n#### Briefs\n```markdown\n### Build\n# not a heading\n```\nDone.");
+    expect(step).toMatch(/Skip it when the work fits one session/);
+  });
+});

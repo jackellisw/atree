@@ -66,16 +66,40 @@ program
   .option("--kind <kind>", "head or thread", "thread")
   .option("--mode <mode>", "discuss or build (threads only)")
   .option("--parent <id>", "the head or thread this node belongs to; a thread waits on its children")
-  .option("--brief <text>", "what the piece does and which files it owns; launch puts it in the prompt")
+  .option("--brief <text>", "what the piece does and which files it owns, in markdown; - reads it from stdin. launch puts it in the prompt")
   .description("add a node; threads start queued")
   .action(
-    command((id: string, opts: { title: string; kind: string; mode?: string; parent?: string; brief?: string }) => {
-      const { brief, ...fields } = opts;
+    command(async (id: string, opts: { title: string; kind: string; mode?: string; parent?: string; brief?: string }) => {
+      const { brief: given, ...fields } = opts;
+      const brief = given === "-" ? await readStdin() : given;
       if (brief !== undefined && brief.trim() === "") throw new GraphError("--brief needs text");
       const node = newNode({ id, ...fields }, now());
       const root = repo();
       store.update(root, (g) => addNode(g, node));
       if (brief !== undefined) store.writeBrief(root, node.id, brief);
+    }),
+  );
+
+program
+  .command("brief")
+  .argument("<id>")
+  .option("--set", "replace the brief with the markdown on stdin")
+  .description("print a piece's brief, or replace it with --set")
+  .action(
+    command(async (id: string, opts: { set?: boolean }) => {
+      const nodeId = parseNodeId(id);
+      const root = repo();
+      const node = store.load(root).nodes.find((n) => n.id === nodeId);
+      if (!node) throw new GraphError(`unknown id "${nodeId}"`);
+      if (!opts.set) {
+        const brief = store.readBrief(root, nodeId);
+        if (brief === null) throw new GraphError(`"${nodeId}" has no brief`);
+        return void console.log(brief);
+      }
+      if (node.kind === "thread" && node.status !== "queued") throw new GraphError(`"${nodeId}" has started; its session already has its brief`);
+      const text = await readStdin();
+      if (text.trim() === "") throw new GraphError("--set needs the brief on stdin");
+      store.writeBrief(root, nodeId, text);
     }),
   );
 

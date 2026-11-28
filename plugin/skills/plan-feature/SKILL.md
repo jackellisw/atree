@@ -27,11 +27,17 @@ Ids are lowercase slugs. An id is also the name of the piece's worktree and sess
 
 The brief says what the piece does and names the files or folders it owns. `launch` puts the brief in the session's prompt and tells the session to keep to those files.
 
-## 3. Confirm, then build
+## 3. Confirm, then start
 
 Show the user the output of `atree status`. Pieces marked `ready` can start now. Ask the user to confirm the plan. Change it if they ask.
 
-When the user confirms, run `atree build --all`, or `atree build <id>...` for the pieces they pick, in the order they should start. atree starts each piece as soon as the pieces it waits on are done and a build slot is free, and starts the next one each time a piece finishes, so the user can walk away:
+Each piece's session uses the user's Claude usage, so starting pieces is their call. When they confirm the plan, ask how to start the pieces:
+
+- **From the viewer, one at a time:** start nothing. Tell them to open the graph with `/atree` and press **Start** on a ready card. Each card gets a Start button once the pieces it waits on are done.
+- **Queue them all:** run `atree build --all`.
+- **Queue some:** run `atree build <id>...` for the pieces they pick, in the order they should start.
+
+A queued piece starts as soon as the pieces it waits on are done and a build slot is free, and the next one starts each time a piece finishes, so the user can walk away:
 
 - A discuss piece opens in a new tmux window, because it needs the user. It never waits for a build slot.
 - A build piece runs in the background with `claude --bg`. One build piece runs at a time. Add `--max <n>` to let `n` run at once, for example when the user asks for more parallel builds.
@@ -63,4 +69,4 @@ atree depends delivery-log delivery-store
 atree status
 ```
 
-`status` marks `retry-policy` and `delivery-store` ready. After the user confirms, run `atree build --all`. It starts `retry-policy` and `delivery-store` now, and `delivery-log` and `delivery-worker` when their pieces are done.
+`status` marks `retry-policy` and `delivery-store` ready. If the user then picks queueing them all, `atree build --all` starts `retry-policy` and `delivery-store` now, and `delivery-log` and `delivery-worker` when their pieces are done.

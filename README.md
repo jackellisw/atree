@@ -67,5 +67,3 @@ Options go after `--`: `npm run demo -- --static` keeps the plan still, `--every
 ## Graph format
 
 [SCHEMA.md](SCHEMA.md) documents `graph.json`, including its JSON Schema, so other tools can read and write it.
-
-Created in [T3 Code](https://t3.codes).

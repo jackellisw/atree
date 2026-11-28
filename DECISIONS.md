@@ -83,6 +83,30 @@ Change: `serve` gains a second write, `POST /launch/<id>`, which runs `atree lau
 
 Status: approved 2026-11-28 (the operator's request).
 
+### 9. Run on OpenCode instead of Claude Code
+
+The operator moved from the Claude Code CLI to OpenCode: "we need to adjust the agent-tree to use opencode instead". Claude Code support is removed, not kept beside it. This replaces the Phase 0 findings, change 1's worktree path, change 4's packaging, and the Claude-specific parts of changes 5 and 8.
+
+Evidence: a spike on OpenCode 2.4.2 with `claude-agent/haiku` sessions in scratch repos, then an end-to-end run of the built plugin.
+
+| Finding | What atree does with it |
+| --- | --- |
+| Every session runs inside one shared background service, and any client can open any session with `opencode -s <id>`. | A build piece needs no process of its own. goto opens `opencode -s <id>` in a new terminal when no window shows the session already. |
+| `POST /api/session` takes a directory, title and metadata and returns the id; `POST /api/session/<id>/prompt` starts the turn. `opencode api` finds and signs in to the service in about 50 ms. | `launch` talks to the service only through `opencode api`, so atree needs no client library or credentials. |
+| OpenCode's worktree API puts worktrees under `~/.local/share/opencode/worktree/` on a detached HEAD. A git worktree made by hand at `<repo>/.atree/worktrees/<id>` resolves to the same OpenCode project. | `launch` makes the worktree itself, at `.atree/worktrees/<id>` on branch `atree/<id>` from `HEAD`, and adds `/.atree/worktrees/` to `.git/info/exclude`. |
+| A server plugin loads once per location (the repo, and each worktree in use), and every loaded copy receives every event of every session. Most events carry `location.directory`; `session.execution.started` and some others do not. | The plugin handles a session only when its owner session's location is the plugin's own, looked up once per session. A subagent's session counts only for permission and question events, which it raises under its own id. |
+| `session.execution.started`, `session.tool.called` (name from `session.tool.input.started`), `permission.asked`, `form.created`, `session.text.ended` and `session.execution.succeeded`/`failed`/`interrupted` cover every hook atree used. | These map to `building`, activity, `needs_you`, and the last words a turn ends with. |
+| A `queue` prompt sent to an idle session starts a turn at once; to a busy one, after its turn. | `atree done` sends each running session that waits on the piece its summary as a queued prompt. This replaces the `context` hook and the 24-hour `await-rollup` waiter. Pieces are claimed as told under the told lock before the prompt goes, and handed back if it fails. |
+| `session.synthetic` starts a turn unless it is sent with `resume: false`. | `/atree` posts the viewer's URL with `resume: false`, so it never spends usage. |
+| Plugins run in Bun inside the service. atree's graph lock waits synchronously, up to 10 seconds on a stale lock. | The plugin never touches `.atree/`. It pipes each event to `atree record` in a child process, one at a time per location, and a pending tool event is replaced by a newer one. It skips every event when the repo has no `.atree/graph.json`. |
+| OpenCode allows every tool by default and has no trust prompt. | The "Workspace not trusted" note is gone. A session that asks for permission shows as `needs_you` as before. |
+
+Packaging: `plugin/` is an OpenCode plugin folder. `plugin/server.js` is built from `src/plugin.ts`; `plugin/bin/` keeps the self-contained CLI and viewer. The plugin puts `plugin/bin` on the agent's shell `PATH`, adds the `atree` and `plan-feature` skills through `ctx.skill.transform`, and adds `/atree` through `ctx.command.transform`. Its `model` option sets `ATREE_MODEL` for the agent's shell and for `atree open`; `launch` passes `ATREE_MODEL` as the session's model. The user adds the folder to `plugins` in `~/.config/opencode/opencode.json`. `.claude-plugin/` and `plugin/hooks/` are deleted, and so are `atree mark`, `activity`, `context` and `await-rollup`.
+
+Other changes: `session_id` holds OpenCode's `ses_...` ids, and a UUID from an older graph still parses. The viewer's conversation comes from `GET /api/session/<id>/message` for the session the graph records, so an activity no longer stores a transcript path. A discuss piece whose tmux window cannot open still counts as started, because its session already runs; launch says how to open it. goto no longer asks `claude agents` and no longer special-cases T3 Code.
+
+Status: approved 2026-11-28 (the operator's request).
+
 ## Implementation notes
 
 These follow from the spec and the approved changes. None of them changes the spec.
@@ -160,6 +184,6 @@ These follow from the spec and the approved changes. None of them changes the sp
 
 ## Open items
 
-- A build piece holds its slot while it is `needs_you`, as the build queue sketch asks. A `--bg` session that ends its turn without running `atree done`, to ask a question or after an error, keeps the queue waiting until someone answers it or runs `done`.
-- `Notification` cannot be captured headlessly. The spike drives an interactive session in tmux to capture it, so the fixtures are real but the capture step is not a pure `claude -p` script.
-- A repo must be trusted in Claude Code before `launch` can start a `--bg` session. `launch` reports Claude's error as it is. It does not accept the trust prompt for the user. The plan-feature skill tells the user how to accept it.
+- A build piece holds its slot while it is `needs_you`, as the build queue sketch asks. A background session that ends its turn without running `atree done`, to ask a question or after an error, keeps the queue waiting until someone answers it or runs `done`.
+- The plugin sees events only while the service runs it. Events from a session that ran while the plugin was not loaded, or before a service restart finished loading it, are not recorded; the piece's status catches up with its next turn.
+- `/atree` runs `atree open` from inside the OpenCode service, so the browser opens with the service's environment. It is not checked on a desktop where the service was started without a display.

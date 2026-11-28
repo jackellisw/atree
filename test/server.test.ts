@@ -1,6 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { request } from "node:http";
+import { createServer, request } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import {
@@ -394,6 +394,25 @@ function stubBrowser(): { env: Record<string, string>; opened: () => string | nu
   return { env: { BROWSER: script }, opened: () => (existsSync(log) ? readFileSync(log, "utf8") : null) };
 }
 
+/** The first of `n` ports in a row that are all free. */
+async function freeRun(n: number): Promise<number> {
+  for (let tries = 0; tries < 50; tries++) {
+    const start = await freePort();
+    if (start + n - 1 > 65_535) continue;
+    const free = await Promise.all(
+      Array.from({ length: n }, (_, i) =>
+        new Promise<boolean>((resolve) => {
+          const probe = createServer();
+          probe.once("error", () => resolve(false));
+          probe.listen(start + i, "127.0.0.1", () => probe.close(() => resolve(true)));
+        }),
+      ),
+    );
+    if (free.every(Boolean)) return start;
+  }
+  throw new Error(`found no ${n} free ports in a row`);
+}
+
 async function waitFor<T>(fn: () => T | null, timeoutMs = 5000): Promise<T> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
@@ -425,6 +444,46 @@ describe("open", () => {
     expect(r.code).toBe(0);
     expect((await waitForHealth(port)).pid).toBe(servers[0]!.pid);
     expect(await waitFor(browser.opened)).toBe(`http://127.0.0.1:${port}/`);
+  });
+
+  test("without ATREE_PORT each repo gets its own port: the first that serves it, else the first free one", async () => {
+    const base = await freeRun(3);
+    const other = await repoWithGraph();
+    servers.push(await startServe(other, base));
+    const root = await repoWithGraph();
+    const env = { ATREE_PORT: "", ATREE_PORT_BASE: String(base) };
+
+    const first = stubBrowser();
+    const r = await cli(root, ["open"], "", { ...env, ...first.env });
+    expect(r).toMatchObject({ code: 0, stdout: `http://127.0.0.1:${base + 1}/\n` });
+    const h = await health(base + 1);
+    if (h) detachedPids.push(h.pid);
+    expect(h).toMatchObject({ root });
+    expect(await waitFor(first.opened)).toBe(`http://127.0.0.1:${base + 1}/`);
+
+    const again = stubBrowser();
+    expect((await cli(root, ["open"], "", { ...env, ...again.env })).stdout).toBe(`http://127.0.0.1:${base + 1}/\n`);
+    expect((await health(base + 1))?.pid, "the same server").toBe(h?.pid);
+    const back = stubBrowser();
+    expect((await cli(other, ["open"], "", { ...env, ...back.env })).stdout).toBe(`http://127.0.0.1:${base}/\n`);
+    expect(await health(base + 2), "nothing more started").toBeNull();
+  });
+
+  test("without ATREE_PORT a port something else holds is passed over", async () => {
+    const base = await freeRun(2);
+    const foreign = createServer((_, res) => res.end("<html>not atree</html>"));
+    await new Promise<void>((ready) => foreign.listen(base, "127.0.0.1", () => ready()));
+    try {
+      const root = await repoWithGraph();
+      const browser = stubBrowser();
+      const r = await cli(root, ["open"], "", { ATREE_PORT: "", ATREE_PORT_BASE: String(base), ...browser.env });
+      const h = await health(base + 1);
+      if (h) detachedPids.push(h.pid);
+      expect(r).toMatchObject({ code: 0, stdout: `http://127.0.0.1:${base + 1}/\n` });
+      expect(h).toMatchObject({ root });
+    } finally {
+      foreign.close();
+    }
   });
 
   test("exits 1 and opens nothing when the port serves another repo", async () => {

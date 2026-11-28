@@ -13,6 +13,7 @@ import {
   type Graph,
   GraphError,
   type Node,
+  OpenIn,
   addDependency,
   addNode,
   headStatus,
@@ -24,7 +25,7 @@ import {
   unblocks,
   waitingInQueue,
 } from "./schema.js";
-import { serverPort, serverUrl, startServer } from "./server.js";
+import { DEFAULT_PORT, serverPort, serverUrl, startServer } from "./server.js";
 import * as store from "./store.js";
 
 const now = () => new Date().toISOString();
@@ -124,12 +125,21 @@ program
 program
   .command("goto")
   .argument("<id>", "a thread whose session is running")
-  .option("--print", "print the commands that bring the session up instead of running them")
-  .description("bring up a thread's live session: focus the window it runs in, or open it in a new terminal")
+  .option("--print", "print the commands that bring the session up in a terminal instead of running them")
+  .option("--in <where>", "terminal (the OpenCode TUI) or desktop (OpenCode Desktop)", "terminal")
+  .description("bring up a thread's session: in a terminal running the OpenCode TUI, or as a tab in OpenCode Desktop")
   .action(
-    command(async (id: string, opts: { print?: boolean }) => {
+    command(async (id: string, opts: { print?: boolean; in: string }) => {
       const root = repo();
       const nodeId = parseNodeId(id);
+      const where = OpenIn.safeParse(opts.in);
+      if (!where.success) throw new GraphError(`--in must be terminal or desktop, not "${opts.in}"`);
+      if (where.data === "desktop") {
+        if (opts.print) throw new GraphError("--print shows terminal commands; it does not go with --in desktop");
+        const r = await goto(root, nodeId, process.env, "desktop");
+        if ("note" in r) console.log(`atree: ${r.note}`);
+        return;
+      }
       if (opts.print) {
         const plan = await findSession(root, nodeId, process.env);
         for (const line of planCommands(plan)) console.log(line);
@@ -268,24 +278,57 @@ async function probe(url: string): Promise<{ state: "down" } | { state: "up"; ro
   return health.success ? { state: "up", root: health.data.root } : { state: "foreign" };
 }
 
+/** How many ports past the first `open` tries before it gives up, when ATREE_PORT does not pin one. */
+const PORT_TRIES = 20;
+
+/** The first port `open` tries: ATREE_PORT_BASE, else 4317. */
+function portBase(): number {
+  const raw = process.env.ATREE_PORT_BASE;
+  if (raw === undefined || raw === "") return DEFAULT_PORT;
+  const port = Number(raw);
+  if (!Number.isInteger(port) || port < 1 || port + PORT_TRIES - 1 > 65_535) throw new Error(`ATREE_PORT_BASE is not a port: ${raw}`);
+  return port;
+}
+
+/**
+ * Finds this repo's viewer, or starts one. With ATREE_PORT set, only that port is used. Otherwise each repo gets its
+ * own: the first port from 4317 up that already serves this repo, else the first free one.
+ */
 async function openViewer(): Promise<void> {
   const root = repo();
-  const port = serverPort();
-  const url = serverUrl(port);
-  let found = await probe(url);
-  if (found.state === "down") {
-    spawn(process.execPath, [fileURLToPath(import.meta.url), "serve"], { cwd: root, detached: true, stdio: "ignore" }).unref();
+  const pinned = process.env.ATREE_PORT !== undefined && process.env.ATREE_PORT !== "";
+  const base = portBase();
+  const candidates = pinned ? [serverPort()] : Array.from({ length: PORT_TRIES }, (_, i) => base + i);
+  const looks = await Promise.all(candidates.map(async (port) => ({ port, found: await probe(serverUrl(port)) })));
+  const mine = looks.find((l) => l.found.state === "up" && l.found.root === root);
+  let port = mine?.port;
+  if (port === undefined) {
+    const free = looks.find((l) => l.found.state === "down");
+    if (free === undefined) {
+      const only = looks[0]!;
+      if (pinned && only.found.state === "foreign") throw new Error(`port ${only.port} is in use by something else; set ATREE_PORT to use another port`);
+      if (pinned && only.found.state === "up") {
+        throw new Error(`port ${only.port} is serving ${only.found.root}, not ${root}; stop that server or set ATREE_PORT`);
+      }
+      throw new Error(`ports ${base}-${base + PORT_TRIES - 1} are all in use; set ATREE_PORT to a free port`);
+    }
+    port = free.port;
+    spawn(process.execPath, [fileURLToPath(import.meta.url), "serve"], {
+      cwd: root,
+      detached: true,
+      stdio: "ignore",
+      env: { ...process.env, ATREE_PORT: String(port) },
+    }).unref();
+    let found = await probe(serverUrl(port));
     const deadline = Date.now() + 5000;
     while (found.state === "down" && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 100));
-      found = await probe(url);
+      found = await probe(serverUrl(port));
     }
+    if (found.state === "down") throw new Error(`atree serve did not start on port ${port}`);
+    if (found.state === "foreign" || found.root !== root) throw new Error(`port ${port} was taken while atree serve started; run atree open again`);
   }
-  if (found.state === "down") throw new Error(`atree serve did not start on port ${port}`);
-  if (found.state === "foreign") throw new Error(`port ${port} is in use by something else; set ATREE_PORT to use another port`);
-  if (found.root !== root) {
-    throw new Error(`port ${port} is serving ${found.root}, not ${root}; stop that server or set ATREE_PORT`);
-  }
+  const url = serverUrl(port);
   const browser = process.env.BROWSER;
   await openBrowser(url, browser ? { app: { name: browser } } : {});
   console.log(url);

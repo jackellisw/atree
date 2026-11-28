@@ -133,6 +133,18 @@ Checked with the real Desktop: an `open` call turned its window's title to the r
 
 Status: approved 2026-11-28 (the operator's request).
 
+### 12. Planning starts in the operator's own planning skills
+
+The operator wants atree to be "part of my planning stage", started from `architect` and the other planning skills rather than from a separate `atree plan` step. "YOU ARE NOT ALLOWED TO REMOVE ANY CONTENT FROM THEM", but they may be extended at the end. They chose `architect` and `grilling`, which `grill-me` and `grill-with-docs` load.
+
+Those skills are installed copies (`~/.agents/skills` from `backnotprop/pstack`, `~/.claude/skills` from `mattpocock/skills`), so text appended to their files would be lost on the next update. Instead, the plugin appends at load time with a skill transform. Each named skill keeps its whole body and gains a section, "Then, if the plan splits into pieces: record it in atree". The section's steps are the atree-plan skill's own, each heading one level deeper, so there is one copy of them. It applies once the user has agreed the design, takes the pieces from the chosen design's boundaries, and adds to an existing plan instead of starting a new one. The plugin's `extend` option names the skills, default `["architect", "grilling"]`, and `false` turns the step off. `atree-plan` now has `disable-model-invocation: true`, so the model plans through the operator's skills instead of picking it, and `/atree-plan` still loads it.
+
+Two things the API does not say, found by running it. Transforms replay in registration order, and the skills from the user's folders register after plugins set up, so the transform registers only once one of the named skills is listed; registered during setup, it saw 4 skills. The skill editor's `get` does not find those skills, so they are found through `list`.
+
+Checked with the real service: `architect` and `grilling` load with their file's text whole and the atree step after it, in the gomust and atree folders. A session whose prompt attached `architect` received both.
+
+Status: approved 2026-11-28 (the operator's request).
+
 ## Implementation notes
 
 These follow from the spec and the approved changes. None of them changes the spec.
@@ -212,4 +224,5 @@ These follow from the spec and the approved changes. None of them changes the sp
 
 - A build piece holds its slot while it is `needs_you`, as the build queue sketch asks. A background session that ends its turn without running `atree done`, to ask a question or after an error, keeps the queue waiting until someone answers it or runs `done`.
 - The plugin sees events only while the service runs it. Events from a session that ran while the plugin was not loaded, or before a service restart finished loading it, are not recorded; the piece's status catches up with its next turn.
+- In a folder OpenCode has only just opened, the atree step reaches the planning skills a moment after the folder's skills load, up to 10 seconds. A prompt sent in that moment gets the skill without it. Measured: a session created and prompted at once in a new folder missed it, and the next one there had it.
 - `/atree` runs `atree open` from inside the OpenCode service, so the browser opens with the service's environment. It is not checked on a desktop where the service was started without a display.

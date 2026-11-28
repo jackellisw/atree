@@ -67,7 +67,7 @@ function takeFromQueue(root: string, graph: Graph, skip: ReadonlySet<NodeId>): {
 }
 
 /** Starts what the build queue can start now. Run after anything that can free a slot or ready a piece. */
-export function pump(root: string, env: NodeJS.ProcessEnv): { lines: string[]; errors: string[] } {
+export async function pump(root: string, env: NodeJS.ProcessEnv): Promise<{ lines: string[]; errors: string[] }> {
   const lines: string[] = [];
   const errors: string[] = [];
   // A piece that failed to start is not tried again in this pump, so the slot it freed goes to the next ready piece.
@@ -85,7 +85,7 @@ export function pump(root: string, env: NodeJS.ProcessEnv): { lines: string[]; e
     const why = new Map<NodeId, string>();
     for (const plan of launches) {
       try {
-        lines.push(start(root, plan, env, " (build queue)"));
+        lines.push(await start(root, plan, env, " (build queue)"));
       } catch (err) {
         failed.push(plan);
         why.set(plan.id, err instanceof Error ? err.message : String(err));

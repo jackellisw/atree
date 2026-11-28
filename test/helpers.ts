@@ -298,17 +298,29 @@ export type LaunchStubs = {
  * or touch the user's tmux server. Throws when any of them resolves elsewhere.
  */
 export function launchStubs(
-  opts: { TMUX?: string; tmuxHasSession?: boolean; claudeExit?: number; claudeFailFor?: string; claudeStderr?: string; tmuxExit?: number } = {},
+  opts: {
+    TMUX?: string;
+    tmuxHasSession?: boolean;
+    /** The tmux server $TMUX names is gone: tmux fails whenever $TMUX is set. */
+    tmuxGone?: boolean;
+    claudeExit?: number;
+    claudeFailFor?: string;
+    claudeStderr?: string;
+    /** claude leaves a child running that holds its stderr open, as a daemon that forgets to close it would. */
+    claudeLeavesChild?: boolean;
+    tmuxExit?: number;
+  } = {},
 ): LaunchStubs {
   const dir = tempDir();
   const log = (tool: string) => join(dir, `${tool}.log`);
-  const stub = (tool: string, exit: string, stderr = "") => {
+  const stub = (tool: string, exit: string, stderr = "", before = "") => {
     const file = join(dir, tool);
     writeFileSync(
       file,
       `#!${process.execPath}
 const argv = process.argv.slice(2);
 require("node:fs").appendFileSync(${JSON.stringify(log(tool))}, JSON.stringify({ argv, cwd: process.cwd(), envKeys: Object.keys(process.env) }) + "\\n");
+${before}
 const code = ${exit};
 if (code !== 0) process.stderr.write(${JSON.stringify(stderr)});
 process.exit(code);
@@ -317,8 +329,10 @@ process.exit(code);
     chmodSync(file, 0o755);
   };
   const failFor = opts.claudeFailFor === undefined ? "false" : `argv[argv.indexOf("-n") + 1] === ${JSON.stringify(opts.claudeFailFor)}`;
-  stub("claude", `${failFor} ? 3 : ${opts.claudeExit ?? 0}`, opts.claudeStderr);
-  stub("tmux", `argv[0] === "has-session" ? ${opts.tmuxHasSession ? 0 : 1} : ${opts.tmuxExit ?? 0}`);
+  const leaveChild = `require("node:child_process").spawn("sleep", ["30"], { detached: true, stdio: ["ignore", "ignore", "inherit"] }).unref();`;
+  stub("claude", `${failFor} ? 3 : ${opts.claudeExit ?? 0}`, opts.claudeStderr, opts.claudeLeavesChild ? leaveChild : "");
+  const gone = opts.tmuxGone ? `process.env.TMUX ? 1 : ` : "";
+  stub("tmux", `${gone}argv[0] === "has-session" ? ${opts.tmuxHasSession ? 0 : 1} : ${opts.tmuxExit ?? 0}`, "no server running on /tmp/tmux-test/default\n");
   const shim = join(dir, "atree");
   writeFileSync(shim, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(CLI)} "$@"\n`);
   chmodSync(shim, 0o755);

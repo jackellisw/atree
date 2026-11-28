@@ -164,12 +164,12 @@ export async function startServer(opts: { root: string; port: number; webDir: st
   };
 
   /** Starts a session, so it spends the user's usage: only a Start button on the viewer's own page sends it. */
-  const launchRoute = (req: IncomingMessage, res: ServerResponse, rawId: string) => {
+  const launchRoute = async (req: IncomingMessage, res: ServerResponse, rawId: string) => {
     if (!sameServer(req, port, "launch")) return json(res, 403, { error: "launch needs the X-Atree header from the viewer's own page" });
     const id = NodeId.safeParse(rawId);
     if (!id.success) return json(res, 400, { error: `invalid id "${rawId}"` });
     try {
-      return json(res, 200, { note: launch(root, id.data, process.env) });
+      return json(res, 200, { note: await launch(root, id.data, process.env) });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (err instanceof GraphError) return json(res, 409, { error: message });
@@ -205,7 +205,7 @@ export async function startServer(opts: { root: string; port: number; webDir: st
   const server = createServer((req, res) => {
     const { pathname } = new URL(req.url ?? "/", "http://localhost");
     if (req.method === "POST" && pathname.startsWith("/goto/")) return void gotoRoute(req, res, pathname.slice("/goto/".length));
-    if (req.method === "POST" && pathname.startsWith("/launch/")) return launchRoute(req, res, pathname.slice("/launch/".length));
+    if (req.method === "POST" && pathname.startsWith("/launch/")) return void launchRoute(req, res, pathname.slice("/launch/".length));
     if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "the only writes are POST /goto/<id> and POST /launch/<id>" });
     if (pathname === "/health") return json(res, 200, { ok: true, root, pid: process.pid });
     if (pathname === "/graph") {

@@ -1626,7 +1626,7 @@ var require_proper_lockfile = __commonJS({
 });
 
 // src/cli.ts
-import { spawn as spawn2 } from "child_process";
+import { spawn as spawn3 } from "child_process";
 import { fileURLToPath as fileURLToPath2 } from "url";
 
 // node_modules/commander/lib/error.js
@@ -26091,7 +26091,7 @@ function planCommands(plan) {
 
 // src/launch.ts
 import { randomUUID } from "crypto";
-import { spawnSync } from "child_process";
+import { spawn as spawn2 } from "child_process";
 var TMUX_SESSION = "atree";
 function planLaunch(graph, id, brief, readSummary2, sessionId, now2) {
   const n = graph.nodes.find((x) => x.id === id);
@@ -26152,7 +26152,7 @@ function tmuxArgs(where, id, root, claudeArgs) {
   if (where === "existing") return ["new-window", "-d", "-t", `=${TMUX_SESSION}:`, ...run2];
   return ["new-session", "-d", "-s", TMUX_SESSION, ...run2];
 }
-function launch(root, id, env) {
+async function launch(root, id, env) {
   let plan;
   let wasQueued = false;
   update(root, (g) => {
@@ -26162,26 +26162,33 @@ function launch(root, id, env) {
     return next.graph;
   });
   try {
-    return start(root, plan, env);
+    return await start(root, plan, env);
   } catch (err) {
     release(root, [plan], wasQueued);
     throw err;
   }
 }
-function start(root, plan, env, note = "") {
+async function start(root, plan, env, note = "") {
   const { id } = plan;
   writeTold(root, id, plan.told);
   if (plan.mode === "build") {
-    run("claude", plan.claudeArgs, root, terminalEnv(env));
+    await run("claude", plan.claudeArgs, root, terminalEnv(env));
     return `atree: started ${id}${note} with claude --bg`;
   }
-  const tmuxEnv = { ...terminalEnv(env), TMUX: env.TMUX, TMUX_PANE: env.TMUX_PANE };
   if (env.TMUX) {
-    run("tmux", tmuxArgs("current", id, root, plan.claudeArgs), root, tmuxEnv);
-    return `atree: started ${id}${note} in tmux window ${id} (session ${plan.sessionId})`;
+    const ok = await run("tmux", tmuxArgs("current", id, root, plan.claudeArgs), root, { ...terminalEnv(env), TMUX: env.TMUX, TMUX_PANE: env.TMUX_PANE }).then(
+      () => true,
+      // A server started from tmux keeps its $TMUX after that tmux has gone; the atree session below still works.
+      () => false
+    );
+    if (ok) return `atree: started ${id}${note} in tmux window ${id} (session ${plan.sessionId})`;
   }
-  const exists = spawnSync("tmux", ["has-session", "-t", `=${TMUX_SESSION}`], { cwd: root, env: tmuxEnv, stdio: "ignore" }).status === 0;
-  run("tmux", tmuxArgs(exists ? "existing" : "new", id, root, plan.claudeArgs), root, tmuxEnv);
+  const tmuxEnv = terminalEnv(env);
+  const exists = await run("tmux", ["has-session", "-t", `=${TMUX_SESSION}`], root, tmuxEnv, "ignore").then(
+    () => true,
+    () => false
+  );
+  await run("tmux", tmuxArgs(exists ? "existing" : "new", id, root, plan.claudeArgs), root, tmuxEnv);
   return `atree: started ${id}${note} in tmux window ${TMUX_SESSION}:${id} (session ${plan.sessionId}); attach with: tmux attach -t ${TMUX_SESSION}`;
 }
 function release(root, plans, requeue) {
@@ -26202,12 +26209,29 @@ function release(root, plans, requeue) {
   });
   return { graph, released };
 }
-function run(file2, args, cwd, env) {
-  const r = spawnSync(file2, args, { cwd, env, stdio: ["inherit", "inherit", "pipe"], encoding: "utf8" });
-  if (r.stderr) process.stderr.write(r.stderr);
-  if (r.error) throw new Error(`could not run ${file2}: ${r.error.message}`);
-  const why = (r.stderr ?? "").trim().split("\n").at(-1);
-  if (r.status !== 0) throw new Error(`${file2} exited ${r.status ?? r.signal}${why ? `: ${why}` : ""}`);
+var RUN_TIMEOUT_MS = 6e4;
+function run(file2, args, cwd, env, stderr = "pass") {
+  return new Promise((resolve7, reject) => {
+    const child = spawn2(file2, args, { cwd, env, stdio: ["inherit", "inherit", stderr === "pass" ? "pipe" : "ignore"] });
+    let said = "";
+    child.stderr?.on("data", (chunk) => {
+      process.stderr.write(chunk);
+      said = (said + chunk.toString()).slice(-4096);
+    });
+    const timer = setTimeout(() => child.kill(), RUN_TIMEOUT_MS);
+    child.once("error", (err) => {
+      clearTimeout(timer);
+      reject(new Error(`could not run ${file2}: ${err.message}`));
+    });
+    child.once("exit", (code, signal) => {
+      clearTimeout(timer);
+      child.stderr?.destroy();
+      if (code === 0) return resolve7();
+      const why = said.trim().split("\n").at(-1);
+      const how = signal === "SIGTERM" ? `did not finish within ${RUN_TIMEOUT_MS / 1e3}s` : `exited ${code ?? signal}`;
+      reject(new Error(`${file2} ${how}${why ? `: ${why}` : ""}`));
+    });
+  });
 }
 
 // src/queue.ts
@@ -26256,7 +26280,7 @@ function takeFromQueue(root, graph, skip) {
   }
   return { graph: { ...next, build_queue: waiting }, launches };
 }
-function pump(root, env) {
+async function pump(root, env) {
   const lines = [];
   const errors = [];
   const failedIds = /* @__PURE__ */ new Set();
@@ -26273,7 +26297,7 @@ function pump(root, env) {
     const why = /* @__PURE__ */ new Map();
     for (const plan of launches) {
       try {
-        lines.push(start(root, plan, env, " (build queue)"));
+        lines.push(await start(root, plan, env, " (build queue)"));
       } catch (err) {
         failed.push(plan);
         why.set(plan.id, err instanceof Error ? err.message : String(err));
@@ -30158,12 +30182,12 @@ data: ${json3}
       return json2(res, err instanceof NoGraph ? 404 : 500, { error: message });
     }
   };
-  const launchRoute = (req, res, rawId) => {
+  const launchRoute = async (req, res, rawId) => {
     if (!sameServer(req, port, "launch")) return json2(res, 403, { error: "launch needs the X-Atree header from the viewer's own page" });
     const id = NodeId.safeParse(rawId);
     if (!id.success) return json2(res, 400, { error: `invalid id "${rawId}"` });
     try {
-      return json2(res, 200, { note: launch(root, id.data, process.env) });
+      return json2(res, 200, { note: await launch(root, id.data, process.env) });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (err instanceof GraphError) return json2(res, 409, { error: message });
@@ -30192,7 +30216,7 @@ data: ${json3}
   const server = createServer((req, res) => {
     const { pathname } = new URL(req.url ?? "/", "http://localhost");
     if (req.method === "POST" && pathname.startsWith("/goto/")) return void gotoRoute(req, res, pathname.slice("/goto/".length));
-    if (req.method === "POST" && pathname.startsWith("/launch/")) return launchRoute(req, res, pathname.slice("/launch/".length));
+    if (req.method === "POST" && pathname.startsWith("/launch/")) return void launchRoute(req, res, pathname.slice("/launch/".length));
     if (req.method !== "GET" && req.method !== "HEAD") return json2(res, 405, { error: "the only writes are POST /goto/<id> and POST /launch/<id>" });
     if (pathname === "/health") return json2(res, 200, { ok: true, root, pid: process.pid });
     if (pathname === "/graph") {
@@ -30267,7 +30291,7 @@ program2.command("depends").argument("<id>").argument("<on-id>").description("ma
     update(repo(), (g) => addDependency(g, a, b, now()));
   })
 );
-program2.command("launch").argument("<id>", "a ready thread").description("start the Claude Code session for a ready thread: discuss in a tmux window, build with claude --bg").action(command((id) => console.log(launch(repo(), parseNodeId(id), process.env))));
+program2.command("launch").argument("<id>", "a ready thread").description("start the Claude Code session for a ready thread: discuss in a tmux window, build with claude --bg").action(command(async (id) => console.log(await launch(repo(), parseNodeId(id), process.env))));
 program2.command("goto").argument("<id>", "a thread whose session is running").option("--print", "print the commands that bring the session up instead of running them").description("bring up a thread's live session: focus the window it runs in, or open it in a new terminal").action(
   command(async (id, opts) => {
     const root = repo();
@@ -30287,7 +30311,7 @@ program2.command("goto").argument("<id>", "a thread whose session is running").o
   })
 );
 program2.command("done").argument("<id>").option("--summary <text>", "what the piece decided or built; it reaches the pieces that wait on this one").description("mark a thread done").action(
-  command((id, opts) => {
+  command(async (id, opts) => {
     const nodeId = parseNodeId(id);
     if (opts.summary !== void 0 && opts.summary.trim() === "") throw new GraphError("--summary needs text");
     const root = repo();
@@ -30300,14 +30324,14 @@ program2.command("done").argument("<id>").option("--summary <text>", "what the p
       return next;
     });
     try {
-      printPump(root);
+      await printPump(root);
     } catch (err) {
       console.error(`atree: ${nodeId} is done, but the build queue could not start the next piece: ${err instanceof Error ? err.message : String(err)}; run atree pump`);
     }
   })
 );
 program2.command("build").argument("[ids...]", "queued threads, in the order they should start").option("--all", "every queued thread, in graph order").option("--max <n>", "how many build pieces may run at once (default 1); discuss pieces never wait for a slot").description("queue threads to start as soon as their blockers are done and a build slot is free").action(
-  command((ids, opts) => {
+  command(async (ids, opts) => {
     if (ids.length > 0 && opts.all) throw new GraphError("give ids or --all, not both");
     if (ids.length === 0 && !opts.all && opts.max === void 0) throw new GraphError("name the threads to build, or pass --all");
     const max = opts.max === void 0 ? void 0 : Number(opts.max);
@@ -30318,24 +30342,24 @@ program2.command("build").argument("[ids...]", "queued threads, in the order the
       const next = queueBuilds(g, opts.all ? "all" : nodeIds);
       return max === void 0 ? next : { ...next, max_builds: max };
     });
-    if (!printPump(root)) process.exitCode = 1;
+    if (!await printPump(root)) process.exitCode = 1;
   })
 );
 program2.command("unbuild").argument("<id>").description("take a thread out of the build queue").action(
-  command((id) => {
+  command(async (id) => {
     const nodeId = parseNodeId(id);
     const root = repo();
     update(root, (g) => unqueueBuild(g, nodeId));
-    if (!printPump(root)) process.exitCode = 1;
+    if (!await printPump(root)) process.exitCode = 1;
   })
 );
 program2.command("pump").description("start what the build queue can start now; build, unbuild and done already do this").action(
-  command(() => {
-    if (!printPump(repo())) process.exitCode = 1;
+  command(async () => {
+    if (!await printPump(repo())) process.exitCode = 1;
   })
 );
-function printPump(root) {
-  const { lines, errors } = pump(root, process.env);
+async function printPump(root) {
+  const { lines, errors } = await pump(root, process.env);
   for (const line of lines) console.log(line);
   for (const error62 of errors) console.error(error62);
   return errors.length === 0;
@@ -30367,7 +30391,7 @@ async function openViewer() {
   const url2 = serverUrl(port);
   let found = await probe(url2);
   if (found.state === "down") {
-    spawn2(process.execPath, [fileURLToPath2(import.meta.url), "serve"], { cwd: root, detached: true, stdio: "ignore" }).unref();
+    spawn3(process.execPath, [fileURLToPath2(import.meta.url), "serve"], { cwd: root, detached: true, stdio: "ignore" }).unref();
     const deadline = Date.now() + 5e3;
     while (found.state === "down" && Date.now() < deadline) {
       await new Promise((r) => setTimeout(r, 100));

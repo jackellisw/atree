@@ -97,7 +97,7 @@ program
   .command("launch")
   .argument("<id>", "a ready thread")
   .description("start the Claude Code session for a ready thread: discuss in a tmux window, build with claude --bg")
-  .action(command((id: string) => console.log(launch(repo(), parseNodeId(id), process.env))));
+  .action(command(async (id: string) => console.log(await launch(repo(), parseNodeId(id), process.env))));
 
 program
   .command("goto")
@@ -129,7 +129,7 @@ program
   .option("--summary <text>", "what the piece decided or built; it reaches the pieces that wait on this one")
   .description("mark a thread done")
   .action(
-    command((id: string, opts: { summary?: string }) => {
+    command(async (id: string, opts: { summary?: string }) => {
       const nodeId = parseNodeId(id);
       if (opts.summary !== undefined && opts.summary.trim() === "") throw new GraphError("--summary needs text");
       const root = repo();
@@ -145,7 +145,7 @@ program
       });
       // The piece is done whatever happens next: a failed pump must not fail done, or a retry would be refused as already done.
       try {
-        printPump(root);
+        await printPump(root);
       } catch (err) {
         console.error(`atree: ${nodeId} is done, but the build queue could not start the next piece: ${err instanceof Error ? err.message : String(err)}; run atree pump`);
       }
@@ -159,7 +159,7 @@ program
   .option("--max <n>", "how many build pieces may run at once (default 1); discuss pieces never wait for a slot")
   .description("queue threads to start as soon as their blockers are done and a build slot is free")
   .action(
-    command((ids: string[], opts: { all?: boolean; max?: string }) => {
+    command(async (ids: string[], opts: { all?: boolean; max?: string }) => {
       if (ids.length > 0 && opts.all) throw new GraphError("give ids or --all, not both");
       if (ids.length === 0 && !opts.all && opts.max === undefined) throw new GraphError("name the threads to build, or pass --all");
       const max = opts.max === undefined ? undefined : Number(opts.max);
@@ -170,7 +170,7 @@ program
         const next = queueBuilds(g, opts.all ? "all" : nodeIds);
         return max === undefined ? next : { ...next, max_builds: max };
       });
-      if (!printPump(root)) process.exitCode = 1;
+      if (!(await printPump(root))) process.exitCode = 1;
     }),
   );
 
@@ -179,11 +179,11 @@ program
   .argument("<id>")
   .description("take a thread out of the build queue")
   .action(
-    command((id: string) => {
+    command(async (id: string) => {
       const nodeId = parseNodeId(id);
       const root = repo();
       store.update(root, (g) => unqueueBuild(g, nodeId));
-      if (!printPump(root)) process.exitCode = 1;
+      if (!(await printPump(root))) process.exitCode = 1;
     }),
   );
 
@@ -191,14 +191,14 @@ program
   .command("pump")
   .description("start what the build queue can start now; build, unbuild and done already do this")
   .action(
-    command(() => {
-      if (!printPump(repo())) process.exitCode = 1;
+    command(async () => {
+      if (!(await printPump(repo()))) process.exitCode = 1;
     }),
   );
 
 /** Runs the build queue's pump and prints what it did. False when a piece failed to start. */
-function printPump(root: string): boolean {
-  const { lines, errors } = pump(root, process.env);
+async function printPump(root: string): Promise<boolean> {
+  const { lines, errors } = await pump(root, process.env);
   for (const line of lines) console.log(line);
   for (const error of errors) console.error(error);
   return errors.length === 0;

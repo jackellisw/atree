@@ -227,6 +227,26 @@ describe("launch", () => {
     ]);
   });
 
+  test("when the tmux in $TMUX is gone, a discuss piece starts in the atree session instead", async () => {
+    const s = launchStubs({ tmuxGone: true });
+    const root = await onePiece("discuss");
+    const r = await launch(root, "piece", s);
+    expect(r.code, r.stderr).toBe(0);
+    expect(r.stdout).toMatch(/tmux attach -t atree/);
+    const calls = s.calls("tmux");
+    expect(calls.map((c) => c.argv[0])).toEqual(["new-window", "has-session", "new-session"]);
+    expect(calls[2]!.envKeys).not.toContain("TMUX");
+    expect(node(root, "piece").status).toBe("building");
+  });
+
+  test("launch returns when claude exits, even if a child it leaves behind keeps its stderr open", async () => {
+    const s = launchStubs({ claudeLeavesChild: true });
+    const root = await onePiece("build");
+    const began = Date.now();
+    expect((await launch(root, "piece", s)).code).toBe(0);
+    expect(Date.now() - began).toBeLessThan(10_000);
+  });
+
   test("a launch from a subfolder still runs claude from the repo root", async () => {
     const s = launchStubs();
     const root = await onePiece("build");

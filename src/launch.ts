@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { terminalEnv } from "./goto.js";
 import { type Graph, GraphError, type NodeId, SessionId, type Thread, blockers, isReady, replaceNode, upstream } from "./schema.js";
 import * as store from "./store.js";
@@ -84,7 +84,7 @@ function tmuxArgs(where: "current" | "existing" | "new", id: NodeId, root: strin
 }
 
 /** Claims a ready thread, then starts its session. A spawn that fails returns the thread to queued, and to the queue if it was in it. */
-export function launch(root: string, id: NodeId, env: NodeJS.ProcessEnv): string {
+export async function launch(root: string, id: NodeId, env: NodeJS.ProcessEnv): Promise<string> {
   let plan!: Launch;
   let wasQueued = false;
   store.update(root, (g) => {
@@ -94,7 +94,7 @@ export function launch(root: string, id: NodeId, env: NodeJS.ProcessEnv): string
     return next.graph;
   });
   try {
-    return start(root, plan, env);
+    return await start(root, plan, env);
   } catch (err) {
     release(root, [plan], wasQueued);
     throw err;
@@ -102,22 +102,29 @@ export function launch(root: string, id: NodeId, env: NodeJS.ProcessEnv): string
 }
 
 /** Starts the session for a piece that `claim` has marked building. */
-export function start(root: string, plan: Launch, env: NodeJS.ProcessEnv, note = ""): string {
+export async function start(root: string, plan: Launch, env: NodeJS.ProcessEnv, note = ""): Promise<string> {
   const { id } = plan;
   // Every piece upstream of a ready thread finished before its session starts, so context reports only what finishes later.
   store.writeTold(root, id, plan.told);
   if (plan.mode === "build") {
-    run("claude", plan.claudeArgs, root, terminalEnv(env));
+    await run("claude", plan.claudeArgs, root, terminalEnv(env));
     return `atree: started ${id}${note} with claude --bg`;
   }
-  // tmux finds the user's server and session through $TMUX, and sets its own for the window it opens.
-  const tmuxEnv = { ...terminalEnv(env), TMUX: env.TMUX, TMUX_PANE: env.TMUX_PANE };
   if (env.TMUX) {
-    run("tmux", tmuxArgs("current", id, root, plan.claudeArgs), root, tmuxEnv);
-    return `atree: started ${id}${note} in tmux window ${id} (session ${plan.sessionId})`;
+    // tmux finds the user's server and session through $TMUX, and sets its own for the window it opens.
+    const ok = await run("tmux", tmuxArgs("current", id, root, plan.claudeArgs), root, { ...terminalEnv(env), TMUX: env.TMUX, TMUX_PANE: env.TMUX_PANE }).then(
+      () => true,
+      // A server started from tmux keeps its $TMUX after that tmux has gone; the atree session below still works.
+      () => false,
+    );
+    if (ok) return `atree: started ${id}${note} in tmux window ${id} (session ${plan.sessionId})`;
   }
-  const exists = spawnSync("tmux", ["has-session", "-t", `=${TMUX_SESSION}`], { cwd: root, env: tmuxEnv, stdio: "ignore" }).status === 0;
-  run("tmux", tmuxArgs(exists ? "existing" : "new", id, root, plan.claudeArgs), root, tmuxEnv);
+  const tmuxEnv = terminalEnv(env);
+  const exists = await run("tmux", ["has-session", "-t", `=${TMUX_SESSION}`], root, tmuxEnv, "ignore").then(
+    () => true,
+    () => false,
+  );
+  await run("tmux", tmuxArgs(exists ? "existing" : "new", id, root, plan.claudeArgs), root, tmuxEnv);
   return `atree: started ${id}${note} in tmux window ${TMUX_SESSION}:${id} (session ${plan.sessionId}); attach with: tmux attach -t ${TMUX_SESSION}`;
 }
 
@@ -145,11 +152,32 @@ export function release(root: string, plans: Launch[], requeue: boolean): { grap
   return { graph, released };
 }
 
-/** The viewer starts pieces from a server with no terminal, so a failure carries the program's last stderr line, such as claude's "Workspace not trusted". */
-function run(file: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): void {
-  const r = spawnSync(file, args, { cwd, env, stdio: ["inherit", "inherit", "pipe"], encoding: "utf8" });
-  if (r.stderr) process.stderr.write(r.stderr);
-  if (r.error) throw new Error(`could not run ${file}: ${r.error.message}`);
-  const why = (r.stderr ?? "").trim().split("\n").at(-1);
-  if (r.status !== 0) throw new Error(`${file} exited ${r.status ?? r.signal}${why ? `: ${why}` : ""}`);
+const RUN_TIMEOUT_MS = 60_000;
+
+/**
+ * The viewer starts pieces from a server with no terminal, so a failure carries the program's last stderr line, such
+ * as claude's "Workspace not trusted". Settles on exit, not when stderr closes, in case a child it forks keeps it open.
+ */
+function run(file: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, stderr: "pass" | "ignore" = "pass"): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(file, args, { cwd, env, stdio: ["inherit", "inherit", stderr === "pass" ? "pipe" : "ignore"] });
+    let said = "";
+    child.stderr?.on("data", (chunk: Buffer) => {
+      process.stderr.write(chunk);
+      said = (said + chunk.toString()).slice(-4096);
+    });
+    const timer = setTimeout(() => child.kill(), RUN_TIMEOUT_MS);
+    child.once("error", (err) => {
+      clearTimeout(timer);
+      reject(new Error(`could not run ${file}: ${err.message}`));
+    });
+    child.once("exit", (code, signal) => {
+      clearTimeout(timer);
+      child.stderr?.destroy();
+      if (code === 0) return resolve();
+      const why = said.trim().split("\n").at(-1);
+      const how = signal === "SIGTERM" ? `did not finish within ${RUN_TIMEOUT_MS / 1000}s` : `exited ${code ?? signal}`;
+      reject(new Error(`${file} ${how}${why ? `: ${why}` : ""}`));
+    });
+  });
 }

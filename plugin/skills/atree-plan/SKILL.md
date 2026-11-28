@@ -1,6 +1,7 @@
 ---
 name: atree-plan
 description: Split a feature into pieces of work, write them to the atree graph, and queue them so each piece starts its own OpenCode session as soon as it is ready. Use when the user wants to plan a feature for parallel sessions, or says "plan this feature" or "atree plan".
+disable-model-invocation: true
 ---
 
 # Plan a feature

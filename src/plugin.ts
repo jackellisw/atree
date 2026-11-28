@@ -149,7 +149,7 @@ export function repoRoot(dir: string): string | null {
   }
 }
 
-type SkillFile = { id: string; name: string; description: string; path: string; content: string };
+type SkillFile = { id: string; name: string; description: string; path: string; content: string; autoinvoke?: boolean };
 
 /** The skills under `dir`, one SKILL.md per folder, with the name and description from its frontmatter. */
 export function readSkills(dir: string): SkillFile[] {
@@ -160,13 +160,77 @@ export function readSkills(dir: string): SkillFile[] {
     const text = readFileSync(path, "utf8");
     const m = /^---\n([\s\S]*?)\n---\n?/.exec(text);
     const field = (key: string) => (m ? new RegExp(`^${key}:\\s*(.+)$`, "m").exec(m[1]!)?.[1]?.trim() : undefined);
-    return [{ id, name: field("name") ?? id, description: field("description") ?? "", path, content: m ? text.slice(m[0].length) : text }];
+    const hidden = field("disable-model-invocation") === "true";
+    return [{ id, name: field("name") ?? id, description: field("description") ?? "", path, content: m ? text.slice(m[0].length) : text, ...(hidden && { autoinvoke: false }) }];
   });
 }
 
 /** A command run: its session, what the user typed after the command, and how to deliver a prompt. */
 type Prompt = { text: string; skills?: { id: string }[] } & Record<string, unknown>;
 type Invocation = { sessionID: string; prompt: Prompt; delivery: "steer" | "queue" };
+
+/** The planning skills that end with the atree step, unless the plugin's `extend` option names others. */
+export const EXTENDED = ["architect", "grilling"];
+
+/**
+ * The section the planning skills end with: once the design is settled, record it as atree pieces. Its steps are the
+ * atree-plan skill's own, so there is one copy of them, with each heading one level deeper so they sit under this
+ * section. Lines inside code fences are left as written.
+ */
+export function planningStep(atreePlan: string): string {
+  let fenced = false;
+  const steps = atreePlan
+    .split("\n")
+    .flatMap((line) => {
+      if (/^\s*```/.test(line)) fenced = !fenced;
+      if (fenced || !/^#+\s/.test(line)) return [line];
+      if (/^#\s/.test(line)) return [];
+      return [`#${line}`];
+    })
+    .join("\n")
+    .trim();
+  return [
+    "## Then, if the plan splits into pieces: record it in atree",
+    "Do this once the user has agreed the design. Skip it when the work fits one session.",
+    "The pieces come from what was just settled: one piece per module or boundary of the chosen design, keeping the files each one owns. Do not ask the user to restate the plan. If `atree status` already shows a plan for this repo, add the new pieces to it instead of running `atree init`.",
+    steps,
+  ].join("\n\n");
+}
+
+/** The plugin's `extend` option: the skill ids to end with the atree step. Absent means EXTENDED; false or [] means none. */
+export function extendedSkills(option: unknown): string[] {
+  if (option === undefined) return EXTENDED;
+  if (option === false) return [];
+  return Array.isArray(option) ? option.filter((x): x is string => typeof x === "string") : EXTENDED;
+}
+
+/** How long to wait for the planning skills to load before extending whatever has loaded. */
+const SKILLS_WAIT_MS = 10_000;
+
+/**
+ * Ends each of `ids` with `step`. Transforms replay in the order they were registered, and the skills from the user's
+ * folders register after plugins set up, so this registers only once one of them is listed; a transform registered
+ * during setup would run before they exist. The editor's `get` does not find them either, so they are found by `list`.
+ */
+async function extendPlanning(ctx: Context, ids: string[], step: string): Promise<void> {
+  const listed = async () => {
+    const r = (await ctx.skill.list().catch(() => [])) as { id: string }[] | { data?: { id: string }[] };
+    return (Array.isArray(r) ? r : (r.data ?? [])).map((x) => x.id);
+  };
+  for (const deadline = Date.now() + SKILLS_WAIT_MS; Date.now() < deadline; await new Promise((r) => setTimeout(r, 100))) {
+    const now = await listed();
+    if (ids.some((id) => now.includes(id))) break;
+  }
+  await ctx.skill.transform((editor) => {
+    const present = new Set(editor.list().map((x) => x.id));
+    for (const id of ids) {
+      if (!present.has(id)) continue;
+      editor.update(id, (skill) => {
+        skill.content = `${skill.content.trimEnd()}\n\n${step}\n`;
+      });
+    }
+  });
+}
 
 /** The parts of the plugin context atree uses, as OpenCode's Promise plugin API provides them. */
 type Context = {
@@ -190,7 +254,12 @@ type Context = {
     ): Promise<{ events: { emit(name: "open", data: { sessionID: string }): Promise<void> } }>;
   };
   storage: { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<void>; remove(key: string): Promise<void> };
-  skill: { transform(fn: (editor: { add(s: SkillFile): void }) => void): Promise<unknown> };
+  skill: {
+    transform(
+      fn: (editor: { add(s: SkillFile): void; list(): readonly SkillFile[]; update(id: string, fn: (s: SkillFile) => void): void }) => void,
+    ): Promise<unknown>;
+    list(): Promise<unknown>;
+  };
   command: {
     transform(fn: (editor: { add(c: { name: string; description: string; execute(i: Invocation): Promise<void> }): void }) => void): Promise<unknown>;
   };
@@ -215,6 +284,10 @@ export default {
     await registerOpen(ctx).catch(() => {});
     const skills = readSkills(join(here, "skills"));
     await ctx.skill.transform((editor) => skills.forEach((s) => editor.add(s)));
+    // Appends to the planning skills as they load, so their files, and an update that rewrites them, are never touched.
+    const plan = skills.find((s) => s.id === "atree-plan");
+    const extend = extendedSkills(ctx.options?.extend);
+    if (plan !== undefined && extend.length > 0) void extendPlanning(ctx, extend, planningStep(plan.content));
     await ctx.command.transform((editor) =>
       editor.add({
         name: "atree",

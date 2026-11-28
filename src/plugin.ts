@@ -4,7 +4,7 @@
  * the graph's lock waits synchronously, and the service must never block on it, so each record runs in a child process,
  * one at a time per location so their order holds.
  *
- * It also puts the plugin's `atree` on PATH for the agent's shell, adds the atree and plan-feature skills, and adds
+ * It also puts the plugin's `atree` on PATH for the agent's shell, adds the atree and atree-plan skills, and adds
  * the /atree command, which opens the viewer without spending a model turn.
  */
 import { execFile, execFileSync, spawn } from "node:child_process";
@@ -163,6 +163,10 @@ export function readSkills(dir: string): SkillFile[] {
   });
 }
 
+/** A command run: its session, what the user typed after the command, and how to deliver a prompt. */
+type Prompt = { text: string; skills?: { id: string }[] } & Record<string, unknown>;
+type Invocation = { sessionID: string; prompt: Prompt; delivery: "steer" | "queue" };
+
 /** The parts of the plugin context atree uses, as OpenCode's Promise plugin API provides them. */
 type Context = {
   location: { directory: string };
@@ -171,11 +175,12 @@ type Context = {
   session: {
     get(i: { sessionID: string }): Promise<unknown>;
     synthetic(i: { sessionID: string; text: string; description?: string; resume?: boolean }): Promise<unknown>;
+    prompt(i: Prompt & { sessionID: string; delivery: "steer" | "queue" }): Promise<unknown>;
   };
   shell: { hook(name: "create.before", fn: (e: { env: Record<string, string | undefined> }) => void): Promise<unknown> };
   skill: { transform(fn: (editor: { add(s: SkillFile): void }) => void): Promise<unknown> };
   command: {
-    transform(fn: (editor: { add(c: { name: string; description: string; execute(i: { sessionID: string }): Promise<void> }): void }) => void): Promise<unknown>;
+    transform(fn: (editor: { add(c: { name: string; description: string; execute(i: Invocation): Promise<void> }): void }) => void): Promise<unknown>;
   };
 };
 
@@ -210,6 +215,23 @@ export default {
           );
           // resume: false shows the message without starting a turn, so /atree never spends the user's usage.
           await ctx.session.synthetic({ sessionID, text, description: "atree", resume: false });
+        },
+      }),
+    );
+    await ctx.command.transform((editor) =>
+      editor.add({
+        name: "atree-plan",
+        description: "Plan a feature as atree pieces: /atree-plan <the feature>",
+        // Sends the user's words as a prompt with the atree-plan skill attached, so the agent plans with its rules.
+        execute: async ({ sessionID, prompt, delivery }) => {
+          const feature = prompt.text.trim();
+          await ctx.session.prompt({
+            ...prompt,
+            sessionID,
+            text: feature === "" ? "Plan a feature with atree. Ask me which feature first." : `Plan this feature with atree:\n\n${feature}`,
+            skills: [...(prompt.skills ?? []), { id: "atree-plan" }],
+            delivery,
+          });
         },
       }),
     );

@@ -1,5 +1,5 @@
 ---
-name: plan-feature
+name: atree-plan
 description: Split a feature into pieces of work, write them to the atree graph, and queue them so each piece starts its own OpenCode session as soon as it is ready. Use when the user wants to plan a feature for parallel sessions, or says "plan this feature" or "atree plan".
 ---
 
@@ -20,12 +20,40 @@ Turn the user's feature into a graph of pieces, then start a session for each pi
 Run these from the repo root:
 
 - `atree init "<feature>"`
-- `atree add <id> --title "<title>" --mode discuss|build --parent <head> --brief "<brief>"` for each piece. Leave out `--parent` for a piece with no head. `atree add <id> --kind head --title "<title>"` adds a head.
+- `atree add <id> --title "<title>" --mode discuss|build --parent <head> --brief - <<'EOF'` for each piece, with the brief on the lines after it and `EOF` on a line of its own. Leave out `--parent` for a piece with no head. `atree add <id> --kind head --title "<title>"` adds a head.
 - `atree depends <id> <on-id>` for each dependency.
 
 Ids are lowercase slugs. An id also names the piece's session, its worktree at `.atree/worktrees/<id>` and its branch `atree/<id>`.
 
-The brief says what the piece does and names the files or folders it owns. `launch` puts the brief in the session's prompt and tells the session to keep to those files.
+### Briefs
+
+The user reads each brief in the viewer to decide what to start, and the piece's session gets it as its instructions, so it must be quick to read and complete. Write it in this shape:
+
+```markdown
+<One or two plain sentences, no jargon: what this piece gives the project and why.>
+
+### Build
+- <one bullet per thing to make; nest fields or sub-items two spaces deeper>
+
+### Owns
+- `<file or folder>`
+
+### Done when
+- <a checkable end state, such as the tests that must pass>
+
+### Rules
+- <constraints, such as "Never write to an external repo">
+
+### Read first
+- <docs the session must read before it starts>
+```
+
+- The opening sentences, Build and Owns are always there. Leave out any other section that would be empty.
+- Put paths, commands, flags, identifiers and enum values in backticks.
+- Write a list of fields as nested bullets, one per line, never as a `{a, b, c}` run-on.
+- Say each thing once, in short sentences. Do not repeat the feature's background; put it in a doc and list it under Read first.
+
+`launch` puts the brief in the session's prompt and tells the session to keep to the files it owns. `atree brief <id>` prints a brief, and `atree brief <id> --set <<'EOF'` replaces it while the piece has not started.
 
 ## 3. Confirm, then start
 
@@ -55,14 +83,60 @@ Webhook delivery in 4 pieces. The retry policy needs the user, so it is a discus
 ```sh
 atree init "Webhook delivery v1"
 atree add webhooks --kind head --title "Webhook delivery"
-atree add retry-policy --parent webhooks --mode discuss --title "Retry policy" \
-  --brief "Settle the retry count, the backoff and when a delivery is dropped. Write the result to docs/webhooks/retry-policy.md. Owns that file only."
-atree add delivery-store --parent webhooks --mode build --title "Delivery store" \
-  --brief "Add the deliveries table and its queries. Owns src/db/migrations/ and src/db/deliveries.ts."
-atree add delivery-worker --parent webhooks --mode build --title "Delivery worker" \
-  --brief "Send queued deliveries and retry them as docs/webhooks/retry-policy.md says. Owns src/webhooks/worker.ts and test/webhooks/worker.test.ts."
-atree add delivery-log --parent webhooks --mode build --title "Delivery log page" \
-  --brief "Show each delivery and its attempts. Owns src/web/deliveries/."
+atree add retry-policy --parent webhooks --mode discuss --title "Retry policy" --brief - <<'EOF'
+Decides how often a failed webhook is retried and when it is given up, so the worker has rules to follow.
+
+### Build
+- Settle with the user:
+  - the retry count
+  - the backoff between tries
+  - when a delivery is dropped
+- Write the result to `docs/webhooks/retry-policy.md`.
+
+### Owns
+- `docs/webhooks/retry-policy.md`
+
+### Done when
+- The user has agreed the policy and it is written down.
+EOF
+atree add delivery-store --parent webhooks --mode build --title "Delivery store" --brief - <<'EOF'
+Stores every webhook delivery and its attempts, so the worker and the log page share one record.
+
+### Build
+- A `deliveries` table, with its migration.
+- Queries to add a delivery, record an attempt and list deliveries.
+
+### Owns
+- `src/db/migrations/`
+- `src/db/deliveries.ts`
+
+### Done when
+- The migration runs and the queries have tests that pass.
+EOF
+atree add delivery-worker --parent webhooks --mode build --title "Delivery worker" --brief - <<'EOF'
+Sends queued webhooks and retries the ones that fail.
+
+### Build
+- A worker that sends queued deliveries.
+- Retries as `docs/webhooks/retry-policy.md` says.
+
+### Owns
+- `src/webhooks/worker.ts`
+- `test/webhooks/worker.test.ts`
+
+### Done when
+- Its tests cover a success, a retry and a dropped delivery, and pass.
+EOF
+atree add delivery-log --parent webhooks --mode build --title "Delivery log page" --brief - <<'EOF'
+A page that shows each delivery and its attempts, so a user can see what was sent.
+
+### Build
+- A list of deliveries, newest first.
+- Each delivery's attempts, with their status codes.
+
+### Owns
+- `src/web/deliveries/`
+EOF
 atree depends delivery-worker retry-policy
 atree depends delivery-worker delivery-store
 atree depends delivery-log delivery-store

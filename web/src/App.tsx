@@ -318,6 +318,19 @@ function LinkView({ data }: EdgeProps<LinkEdge>) {
 
 const edgeTypes = { link: LinkView };
 
+function isBuilding(graph: Graph, id: NodeId): boolean {
+  const n = graph.nodes.find((x) => x.id === id);
+  return n?.kind === "thread" && n.status === "building";
+}
+
+/**
+ * Whether a line carries a running piece's work to what waits on it. Step and depends lines run from a piece to its
+ * waiter; a parent line runs from the parent down to a child, but the parent waits on the child, so it flows upwards.
+ */
+function flowing(graph: Graph, l: Link): boolean {
+  return isBuilding(graph, l.kind === "parent" ? l.target : l.source);
+}
+
 /** Cards and lines to brighten: the route from what needs you (or the pointed card) to everything waiting on it. */
 type Focus = { cards: Set<NodeId>; links: Set<string> };
 
@@ -448,13 +461,15 @@ function Canvas(props: CanvasProps) {
       target: l.target,
       type: "link",
       data: { d: l.d },
-      zIndex: lit(l) ? 0 : -1,
+      zIndex: flowing(graph, l) ? 1 : lit(l) ? 0 : -1,
       className: cls(
         "link",
         `link--${l.kind}`,
         lit(l) && "link--lit",
         focus.cards.size > 0 && !lit(l) && "link--faded",
         isDone(graph, l.source) && "link--done",
+        flowing(graph, l) && "link--flowing",
+        flowing(graph, l) && l.kind === "parent" && "link--upstream",
       ),
     }));
   }, [graph, plan, visible, focus]);

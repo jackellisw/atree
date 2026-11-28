@@ -24,6 +24,7 @@
   --plan-quiet: color-mix(in srgb, var(--plan) 60%, var(--black));
   --plan-faded: color-mix(in srgb, var(--plan) 25%, var(--black));
   --route: var(--dusty-taupe);
+  --flow: var(--white-smoke);
   --alarm: var(--night-bordeaux);
   --focus: var(--white-smoke);
 
@@ -538,6 +539,35 @@ h1 {
 .link--depends.link--lit path {
   stroke: var(--route);
   stroke-width: 1.5;
+}
+
+/* A running piece's lines: dashed, bright and flowing towards the pieces that wait on it. Drawn above the rest. */
+.link--flowing path,
+.link--flowing.link--lit path,
+.link--depends.link--flowing path {
+  stroke: var(--flow);
+  stroke-width: 2;
+  stroke-dasharray: 6 6;
+  animation: flow 0.9s linear infinite;
+}
+
+.link--flowing.link--upstream path {
+  animation-direction: reverse;
+}
+
+@keyframes flow {
+  from {
+    stroke-dashoffset: 12;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .link--flowing path {
+    animation: none;
+  }
 }
 
 .placeholder {

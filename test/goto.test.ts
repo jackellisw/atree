@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { afterEach, describe, expect, test } from "vitest";
 import { mkdirSync } from "node:fs";
-import { type Facts, type Piece, type Proc, opensSession, planGoto, shellCommand, terminalFor } from "../src/goto.js";
+import { type Facts, type Piece, type Proc, desktopRunning, opensSession, planGoto, shellCommand, terminalFor } from "../src/goto.js";
 import { cleanEnv } from "../src/opencode.js";
 import type { NodeId } from "../src/schema.js";
 import { cli, freePort, hyprReply, ok, post, psReply, sessionStubs, startServe, startedIn, stopServe, tempDir, tempRepo, tmuxReply, worktreeDir } from "./helpers.js";
@@ -335,6 +335,76 @@ describe("atree goto", () => {
   });
 });
 
+/** OpenCode Desktop running: its Electron main process and one of its helpers. */
+const DESKTOP_PROCS: [number, number, string, string][] = [
+  [500, 1, "?", "/usr/lib/opencode-desktop/ai.opencode"],
+  [501, 500, "?", "/usr/lib/opencode-desktop/ai.opencode --type=renderer --enable-crash-reporter"],
+];
+
+describe("atree goto --in desktop", () => {
+  const rpcCalls = (s: ReturnType<typeof sessionStubs>) => s.api().filter((c) => c.path.startsWith("/api/rpc/"));
+
+  test("desktopRunning finds Desktop's main process, not its helpers or other apps", () => {
+    const proc = (args: string): Proc => ({ pid: 2, ppid: 1, tty: "?", args });
+    expect(desktopRunning([proc("/usr/lib/opencode-desktop/ai.opencode")])).toBe(true);
+    expect(desktopRunning([proc("opencode-desktop %U")])).toBe(true);
+    expect(desktopRunning([proc("/usr/lib/opencode-desktop/ai.opencode --type=gpu-process")])).toBe(false);
+    expect(desktopRunning([proc("opencode -s ses_x"), proc("/usr/bin/opencode-desktop-helper")])).toBe(false);
+  });
+
+  test("asks the atree plugin to open the session, then focuses Desktop under Hyprland, opening no terminal", async () => {
+    const root = await repo();
+    const s = sessionStubs({ ...NO_WINDOW, ps: psReply(DESKTOP_PROCS), hyprctl: hyprReply([[500, "ai.opencode.desktop"]]), opencode: {}, "xdg-terminal-exec": {} }, HYPR_ON);
+    const r = await cli(root, ["goto", "api", "--in", "desktop"], undefined, s.env);
+    expect(r).toEqual({ code: 0, stdout: "atree: Opened Delivery API in OpenCode Desktop.\n", stderr: "" });
+    expect(rpcCalls(s)).toEqual([expect.objectContaining({ method: "post", path: "/api/rpc/atree/open", data: { input: { sessionID: API_SID } } })]);
+    expect(s.calls("hyprctl").map((c) => c.argv)).toContainEqual(["dispatch", "focuswindow", "class:ai.opencode.desktop"]);
+    expect(s.calls("xdg-terminal-exec")).toEqual([]);
+    expect(s.calls("tmux")).toEqual([]);
+  });
+
+  test("without Hyprland it only asks the plugin", async () => {
+    const root = await repo();
+    const s = sessionStubs({ ...NO_WINDOW, ps: psReply(DESKTOP_PROCS), hyprctl: {}, opencode: {} });
+    expect((await cli(root, ["goto", "api", "--in", "desktop"], undefined, s.env)).code).toBe(0);
+    expect(rpcCalls(s)).toHaveLength(1);
+    expect(s.calls("hyprctl")).toEqual([]);
+  });
+
+  test("starts Desktop when it is not running, after asking, so it opens the session once it loads", async () => {
+    const root = await repo();
+    const s = sessionStubs({ ...NO_WINDOW, opencode: {}, "opencode-desktop": {} });
+    const r = await cli(root, ["goto", "api", "--in", "desktop"], undefined, s.env);
+    expect(r.stdout).toBe("atree: Starting OpenCode Desktop on Delivery API. It opens the session once it loads.\n");
+    expect(rpcCalls(s)).toHaveLength(1);
+    await waitForCalls(() => s.calls("opencode-desktop"));
+    expect(s.calls("opencode-desktop")).toEqual([{ argv: [], cwd: root }]);
+  });
+
+  test("says so when Desktop is not installed, or the plugin cannot take the request", async () => {
+    const root = await repo();
+    const none = sessionStubs({ ...NO_WINDOW, opencode: {} });
+    const r = await cli(root, ["goto", "api", "--in", "desktop"], undefined, none.env);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toMatch(/OpenCode Desktop is not installed/);
+
+    const refused = sessionStubs({ ...NO_WINDOW, ps: psReply(DESKTOP_PROCS), opencode: { failRpc: true, failMessage: "RPC atree is not registered" } });
+    const f = await cli(root, ["goto", "api", "--in", "desktop"], undefined, refused.env);
+    expect(f.code).toBe(1);
+    expect(f.stderr).toMatch(/RPC atree is not registered/);
+  });
+
+  test("needs a session, refuses --print, and takes only terminal or desktop", async () => {
+    const root = await repo();
+    const s = sessionStubs({ ...NO_WINDOW, ps: psReply(DESKTOP_PROCS), opencode: {} });
+    expect((await cli(root, ["goto", "schema", "--in", "desktop"], undefined, s.env)).stderr).toMatch(/No session for schema yet/);
+    expect((await cli(root, ["goto", "webhooks", "--in", "desktop"], undefined, s.env)).stderr).toMatch(/is a head/);
+    expect((await cli(root, ["goto", "api", "--in", "desktop", "--print"], undefined, s.env)).stderr).toMatch(/--print shows terminal commands/);
+    expect((await cli(root, ["goto", "api", "--in", "window"], undefined, s.env)).stderr).toMatch(/--in must be terminal or desktop, not "window"/);
+    expect(rpcCalls(s)).toEqual([]);
+  });
+});
+
 describe("POST /goto/<id>", () => {
   const servers: ChildProcess[] = [];
   afterEach(async () => {
@@ -408,6 +478,17 @@ describe("POST /goto/<id>", () => {
     expect(await post(port, "/goto/missing", good)).toMatchObject({ status: 404, body: { error: expect.stringMatching(/unknown id/) } });
     expect(await post(port, "/goto/schema", good)).toEqual({ status: 404, body: { error: "No session for schema yet" } });
     expect(await post(port, "/goto/api/extra", good)).toMatchObject({ status: 400 });
+    expect(s.calls("xdg-terminal-exec")).toEqual([]);
+  });
+
+  test("?in=desktop opens the session in Desktop; ?in= takes only terminal or desktop", async () => {
+    const { s, port, good } = await serve({ ...NO_WINDOW, ps: psReply(DESKTOP_PROCS), opencode: {}, "xdg-terminal-exec": {} });
+    expect(await post(port, "/goto/api?in=desktop", good)).toEqual({
+      status: 200,
+      body: { result: "focused", window: "desktop", note: "Opened Delivery API in OpenCode Desktop." },
+    });
+    expect(s.api().filter((c) => c.path === "/api/rpc/atree/open")).toHaveLength(1);
+    expect(await post(port, "/goto/api?in=tab", good)).toEqual({ status: 400, body: { error: 'in must be terminal or desktop, not "tab"' } });
     expect(s.calls("xdg-terminal-exec")).toEqual([]);
   });
 

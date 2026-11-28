@@ -23,7 +23,7 @@ const GUARD = (() => {
 })();
 
 /** The variables that tie a process to the session or terminal the tests run in. */
-const NESTING = ["TMUX", "TMUX_PANE", "OPENCODE_SESSION_ID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "ATREE_MODEL", "ATREE_TERMINAL", "ATREE_PORT"];
+const NESTING = ["TMUX", "TMUX_PANE", "OPENCODE_SESSION_ID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "ATREE_MODEL", "ATREE_TERMINAL", "ATREE_PORT", "ATREE_PORT_BASE"];
 
 export const ENV: Record<string, string | undefined> = {
   ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !NESTING.includes(k))),
@@ -219,6 +219,8 @@ export type OpenCodeConfig = {
   messagesError?: string;
   /** The stub leaves a child running that holds its stdout and stderr open, as a service it starts might. */
   leavesChild?: boolean;
+  /** POST /api/rpc/... fails, as when the atree plugin is not loaded. */
+  failRpc?: boolean;
 };
 
 /** One `opencode api` call the stub answered, with the JSON it was sent. */
@@ -266,6 +268,10 @@ if (method === "post" && url === "/api/session") {
     answer({ data: { id: "ses_test" + n, title: data.title, location: data.location } });
   }
 }
+if (method === "post" && /^\\/api\\/rpc\\//.test(url ?? "")) {
+  if (cfg.failRpc) fail(failMessage);
+  answer({ output: {} });
+}
 const m = /^\\/api\\/session\\/([^/?]+)(\\/[^?]*)?(\\?.*)?$/.exec(url ?? "");
 if (!m) fail("no route " + method + " " + url);
 const sid = decodeURIComponent(m[1]);
@@ -306,7 +312,7 @@ function apiCalls(dir: string): ApiCall[] {
 }
 
 /** The tools `goto` and the server may run. Under a goto stub env each one is a stub or missing, never the real program. */
-const SESSION_TOOLS = ["tmux", "opencode", "ps", "hyprctl", "xdg-terminal-exec", "term"] as const;
+const SESSION_TOOLS = ["tmux", "opencode", "ps", "hyprctl", "xdg-terminal-exec", "term", "opencode-desktop"] as const;
 export type SessionTool = (typeof SESSION_TOOLS)[number];
 
 /**

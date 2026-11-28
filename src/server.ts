@@ -4,7 +4,7 @@ import { extname, join, resolve, sep } from "node:path";
 import { watch } from "chokidar";
 import { GotoRefused, type Refusal, goto } from "./goto.js";
 import { launch } from "./launch.js";
-import { type Activity, type ActivityMessage, GraphError, NodeId, type Notes, type SentActivity, type Transcript } from "./schema.js";
+import { type Activity, type ActivityMessage, GraphError, NodeId, type Notes, OpenIn, type SentActivity, type Transcript } from "./schema.js";
 import * as store from "./store.js";
 import { worktreePath } from "./hooks.js";
 import { messages } from "./opencode.js";
@@ -155,12 +155,14 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     createReadStream(path).pipe(res);
   };
 
-  const gotoRoute = async (req: IncomingMessage, res: ServerResponse, rawId: string) => {
+  const gotoRoute = async (req: IncomingMessage, res: ServerResponse, rawId: string, rawIn: string | null) => {
     if (!sameServer(req, port, "goto")) return json(res, 403, { error: "goto needs the X-Atree header from the viewer's own page" });
     const id = NodeId.safeParse(rawId);
     if (!id.success) return json(res, 400, { error: `invalid id "${rawId}"` });
+    const where = OpenIn.safeParse(rawIn ?? "terminal");
+    if (!where.success) return json(res, 400, { error: `in must be terminal or desktop, not "${rawIn}"` });
     try {
-      return json(res, 200, await goto(root, id.data, process.env));
+      return json(res, 200, await goto(root, id.data, process.env, where.data));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (err instanceof GotoRefused) return json(res, REFUSAL_STATUS[err.reason], { error: message });
@@ -215,8 +217,8 @@ export async function startServer(opts: { root: string; port: number; webDir: st
   };
 
   const server = createServer((req, res) => {
-    const { pathname } = new URL(req.url ?? "/", "http://localhost");
-    if (req.method === "POST" && pathname.startsWith("/goto/")) return void gotoRoute(req, res, pathname.slice("/goto/".length));
+    const { pathname, searchParams } = new URL(req.url ?? "/", "http://localhost");
+    if (req.method === "POST" && pathname.startsWith("/goto/")) return void gotoRoute(req, res, pathname.slice("/goto/".length), searchParams.get("in"));
     if (req.method === "POST" && pathname.startsWith("/launch/")) return void launchRoute(req, res, pathname.slice("/launch/".length));
     if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "the only writes are POST /goto/<id> and POST /launch/<id>" });
     if (pathname === "/health") return json(res, 200, { ok: true, root, pid: process.pid });

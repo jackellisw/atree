@@ -76,12 +76,16 @@ export type Notes = z.infer<typeof Notes>;
 
 /** What POST /goto/<id> answers: a window now focused, a session found but not brought up, a new terminal, or a command to copy. */
 export const GotoOutcome = z.discriminatedUnion("result", [
-  z.object({ result: z.literal("focused"), window: z.literal("terminal"), note: z.string() }),
+  z.object({ result: z.literal("focused"), window: z.enum(["terminal", "desktop"]), note: z.string() }),
   z.object({ result: z.literal("found"), note: z.string() }),
   z.object({ result: z.literal("opened"), command: z.string() }),
   z.object({ result: z.literal("copy"), command: z.string() }),
 ]);
 export type GotoOutcome = z.infer<typeof GotoOutcome>;
+
+/** Where goto opens a session: a terminal running the OpenCode TUI, or OpenCode Desktop. */
+export const OpenIn = z.enum(["terminal", "desktop"]);
+export type OpenIn = z.infer<typeof OpenIn>;
 
 export const Graph = z
   .object({

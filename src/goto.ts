@@ -3,8 +3,8 @@ import { accessSync, constants, existsSync } from "node:fs";
 import { basename, delimiter, join } from "node:path";
 import { z } from "zod";
 import { worktreePath } from "./hooks.js";
-import { cleanEnv } from "./opencode.js";
-import type { GotoOutcome, NodeId, Thread } from "./schema.js";
+import { api, cleanEnv } from "./opencode.js";
+import type { GotoOutcome, NodeId, OpenIn, Thread } from "./schema.js";
 import * as store from "./store.js";
 
 /** What the gatherers read from tmux, `ps` and Hyprland. `hypr` holds the pids that own a window, or null when Hyprland cannot be asked. */
@@ -221,8 +221,41 @@ function openTerminal(argv: string[], env: NodeJS.ProcessEnv, cwd: string): Prom
   });
 }
 
-/** Takes the user to a thread's live session: an existing window where there is one, else a new terminal. */
-export async function goto(root: string, id: NodeId, env: NodeJS.ProcessEnv): Promise<GotoOutcome> {
+/** The Hyprland window class of OpenCode Desktop. */
+const DESKTOP_CLASS = "ai.opencode.desktop";
+
+/** Whether OpenCode Desktop is running: its Electron main process runs `opencode-desktop/ai.opencode` with no `--type`. */
+export function desktopRunning(processes: Proc[]): boolean {
+  return processes.some((p) => /(^|\/)opencode-desktop(\/ai\.opencode)?(\s|$)/.test(p.args) && !/\s--type=/.test(p.args));
+}
+
+/**
+ * Opens the piece's session as a tab in OpenCode Desktop, through the atree plugin's RPC, which its Desktop part
+ * listens for. Starts Desktop when it is not running; it opens the tab once it loads. Brings it to the front under
+ * Hyprland, where a window cannot raise itself.
+ */
+async function gotoDesktop(root: string, id: NodeId, env: NodeJS.ProcessEnv): Promise<GotoOutcome> {
+  const node = store.load(root).nodes.find((n) => n.id === id);
+  if (!node) throw new GotoRefused("unknown", `unknown id "${id}"`);
+  if (node.kind === "head") throw new GotoRefused("head", `"${id}" is a head; a head has no session`);
+  if (node.session_id === null) throw new GotoRefused("no-session", `No session for ${id} yet`);
+  await api("post", "/api/rpc/atree/open", { input: { sessionID: node.session_id } }, root, env);
+  const [procs, hypr] = await Promise.all([processes(env, root), hyprWindows(env, root)]);
+  if (!desktopRunning(procs)) {
+    if (!onPath("opencode-desktop", env.PATH)) throw new Error("OpenCode Desktop is not installed: there is no opencode-desktop on PATH");
+    if (!(await openTerminal(["opencode-desktop"], env, root))) throw new Error("opencode-desktop did not start");
+    return { result: "focused", window: "desktop", note: `Starting OpenCode Desktop on ${node.title}. It opens the session once it loads.` };
+  }
+  if (hypr !== null) await capture(["hyprctl", "dispatch", "focuswindow", `class:${DESKTOP_CLASS}`], env, root);
+  return { result: "focused", window: "desktop", note: `Opened ${node.title} in OpenCode Desktop.` };
+}
+
+/**
+ * Takes the user to a thread's session. In a terminal: an existing window where there is one, else a new terminal
+ * running the OpenCode TUI. In Desktop: a tab in OpenCode Desktop.
+ */
+export async function goto(root: string, id: NodeId, env: NodeJS.ProcessEnv, where: OpenIn = "terminal"): Promise<GotoOutcome> {
+  if (where === "desktop") return gotoDesktop(root, id, env);
   const plan = await findSession(root, id, env);
   if ("run" in plan) {
     for (const argv of plan.run) {

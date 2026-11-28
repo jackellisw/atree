@@ -151,7 +151,52 @@ function readSkills(dir) {
     const text = readFileSync(path, "utf8");
     const m = /^---\n([\s\S]*?)\n---\n?/.exec(text);
     const field = (key) => m ? new RegExp(`^${key}:\\s*(.+)$`, "m").exec(m[1])?.[1]?.trim() : void 0;
-    return [{ id, name: field("name") ?? id, description: field("description") ?? "", path, content: m ? text.slice(m[0].length) : text }];
+    const hidden = field("disable-model-invocation") === "true";
+    return [{ id, name: field("name") ?? id, description: field("description") ?? "", path, content: m ? text.slice(m[0].length) : text, ...hidden && { autoinvoke: false } }];
+  });
+}
+var EXTENDED = ["architect", "grilling"];
+function planningStep(atreePlan) {
+  let fenced = false;
+  const steps = atreePlan.split("\n").flatMap((line) => {
+    if (/^\s*```/.test(line)) fenced = !fenced;
+    if (fenced || !/^#+\s/.test(line)) return [line];
+    if (/^#\s/.test(line)) return [];
+    return [`#${line}`];
+  }).join("\n").trim();
+  return [
+    "## Then, if the plan splits into pieces: record it in atree",
+    "Do this once the user has agreed the design. Skip it when the work fits one session.",
+    "The pieces come from what was just settled: one piece per module or boundary of the chosen design, keeping the files each one owns. Do not ask the user to restate the plan. If `atree status` already shows a plan for this repo, add the new pieces to it instead of running `atree init`.",
+    steps
+  ].join("\n\n");
+}
+function extendedSkills(option) {
+  if (option === void 0) return EXTENDED;
+  if (option === false) return [];
+  return Array.isArray(option) ? option.filter((x) => typeof x === "string") : EXTENDED;
+}
+var SKILLS_WAIT_MS = 1e4;
+async function extendPlanning(ctx, ids, step) {
+  const listed = async () => {
+    const r = await ctx.skill.list().catch(() => []);
+    return (Array.isArray(r) ? r : r.data ?? []).map((x) => x.id);
+  };
+  for (const deadline = Date.now() + SKILLS_WAIT_MS; Date.now() < deadline; await new Promise((r) => setTimeout(r, 100))) {
+    const now = await listed();
+    if (ids.some((id) => now.includes(id))) break;
+  }
+  await ctx.skill.transform((editor) => {
+    const present = new Set(editor.list().map((x) => x.id));
+    for (const id of ids) {
+      if (!present.has(id)) continue;
+      editor.update(id, (skill) => {
+        skill.content = `${skill.content.trimEnd()}
+
+${step}
+`;
+      });
+    }
   });
 }
 var here = dirname(fileURLToPath(import.meta.url));
@@ -171,6 +216,9 @@ var plugin_default = {
     });
     const skills = readSkills(join(here, "skills"));
     await ctx.skill.transform((editor) => skills.forEach((s) => editor.add(s)));
+    const plan = skills.find((s) => s.id === "atree-plan");
+    const extend = extendedSkills(ctx.options?.extend);
+    if (plan !== void 0 && extend.length > 0) void extendPlanning(ctx, extend, planningStep(plan.content));
     await ctx.command.transform(
       (editor) => editor.add({
         name: "atree",
@@ -276,9 +324,12 @@ async function sessionDirectory(ctx, sessionID) {
   return str(obj(obj(await ctx.session.get({ sessionID })).location).directory);
 }
 export {
+  EXTENDED,
   RecordQueue,
   Translator,
   plugin_default as default,
+  extendedSkills,
+  planningStep,
   readSkills,
   repoRoot
 };

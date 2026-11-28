@@ -140,6 +140,10 @@ export async function ensureWorktree(root: string, id: NodeId, env: NodeJS.Proce
   await excludeWorktrees(root, env);
   if (existsSync(join(dir, ".git"))) return dir;
   mkdirSync(dirname(dir), { recursive: true });
+  // A repo with no commits has no HEAD to branch from, and git's own message, "invalid reference: HEAD", does not say so.
+  if (!(await git(root, env, "rev-parse", "--verify", "--quiet", "HEAD^{commit}").then(() => true, () => false))) {
+    throw new Error("the repo has no commits yet, so the piece's worktree has nothing to branch from; make a first commit, then start it");
+  }
   const branch = branchFor(id);
   const hasBranch = await git(root, env, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`).then(() => true, () => false);
   await git(root, env, "worktree", "add", ...(hasBranch ? [dir, branch] : ["-b", branch, dir, "HEAD"]));

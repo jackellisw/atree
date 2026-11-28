@@ -26263,6 +26263,9 @@ async function ensureWorktree(root, id, env) {
   await excludeWorktrees(root, env);
   if (existsSync4(join4(dir2, ".git"))) return dir2;
   mkdirSync2(dirname2(dir2), { recursive: true });
+  if (!await git(root, env, "rev-parse", "--verify", "--quiet", "HEAD^{commit}").then(() => true, () => false)) {
+    throw new Error("the repo has no commits yet, so the piece's worktree has nothing to branch from; make a first commit, then start it");
+  }
   const branch = branchFor(id);
   const hasBranch = await git(root, env, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`).then(() => true, () => false);
   await git(root, env, "worktree", "add", ...hasBranch ? [dir2, branch] : ["-b", branch, dir2, "HEAD"]);

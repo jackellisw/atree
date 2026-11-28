@@ -23,6 +23,7 @@ import {
   startServe,
   startedIn,
   stopServe,
+  tempDir,
   tempRepo,
   worktreeDir,
 } from "./helpers.js";
@@ -427,6 +428,22 @@ describe("ensureWorktree", () => {
     rmSync(join(bare, ".git", "info"), { recursive: true, force: true });
     await ensureWorktree(bare, "a" as NodeId, ENV);
     expect(exclude(bare)).toBe(`${EXCLUDED}\n`);
+  });
+
+  test("refuses a repo with no commits, saying so, and leaves the piece queued", async () => {
+    const root = tempDir();
+    git(root, "init", "-q", "-b", "main");
+    await expect(ensureWorktree(root, "piece" as NodeId, ENV)).rejects.toThrow("the repo has no commits yet");
+    expect(existsSync(worktreeDir(root, "piece"))).toBe(false);
+
+    const s = launchStubs();
+    await ok(root, ["init", "Empty"]);
+    await ok(root, ["add", "piece", "--title", "Piece", "--mode", "build"]);
+    const r = await cli(root, ["launch", "piece"], undefined, s.env);
+    expect(r.code).toBe(1);
+    expect(r.stderr).toContain("the repo has no commits yet");
+    expect(node(root, "piece").status).toBe("queued");
+    expect(s.calls("opencode"), "no session is created").toEqual([]);
   });
 
   test("reuses the worktree a relaunched piece already has", async () => {

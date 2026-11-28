@@ -161,6 +161,25 @@ var plugin_default = {
         }
       })
     );
+    await ctx.command.transform(
+      (editor) => editor.add({
+        name: "atree-plan",
+        description: "Plan a feature as atree pieces: /atree-plan <the feature>",
+        // Sends the user's words as a prompt with the atree-plan skill attached, so the agent plans with its rules.
+        execute: async ({ sessionID, prompt, delivery }) => {
+          const feature = prompt.text.trim();
+          await ctx.session.prompt({
+            ...prompt,
+            sessionID,
+            text: feature === "" ? "Plan a feature with atree. Ask me which feature first." : `Plan this feature with atree:
+
+${feature}`,
+            skills: [...prompt.skills ?? [], { id: "atree-plan" }],
+            delivery
+          });
+        }
+      })
+    );
     const root = repoRoot(loc);
     if (root === null) return;
     const graph = join(root, ".atree", "graph.json");

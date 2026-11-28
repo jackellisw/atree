@@ -145,6 +145,44 @@ h1 {
   white-space: nowrap;
 }
 
+.open-in {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 14px;
+  border-left: 1px solid var(--rule);
+}
+
+.open-in__label {
+  margin-right: 6px;
+  color: var(--muted);
+}
+
+.open-in__option {
+  padding: 2px 8px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.open-in__option:hover {
+  color: var(--title);
+}
+
+.open-in__option.is-chosen {
+  border-color: var(--outline);
+  background: var(--raised);
+  color: var(--title);
+}
+
+.open-in__option:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
 .connection {
   padding-left: 14px;
   border-left: 1px solid var(--rule);

@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
-import { type Activity, Notes, type NodeId, Transcript, type TranscriptMessage } from "../../src/schema.js";
+import { type Activity, Notes, type NodeId, type OpenIn, Transcript, type TranscriptMessage } from "../../src/schema.js";
 import type { Piece } from "./App.js";
 import { Doing, Glyph, KIND_LABEL, cls } from "./marks.js";
 import "./details.css";
@@ -255,13 +255,15 @@ export type DetailsProps = {
   canOpen: boolean;
   canStart: boolean;
   onShow: (id: NodeId) => void;
-  onOpen: () => void;
+  /** Where a plain open goes; the panel offers both. */
+  openIn: OpenIn;
+  onOpen: (where: OpenIn) => void;
   onStart: () => void;
   onClose: () => void;
 };
 
 /** One piece's details beside the map. Mount it keyed by the piece, so switching pieces starts it afresh. */
-export function Details({ piece, waitsOn, unblocks, activity, canOpen, canStart, onShow, onOpen, onStart, onClose }: DetailsProps) {
+export function Details({ piece, waitsOn, unblocks, activity, canOpen, canStart, openIn, onShow, onOpen, onStart, onClose }: DetailsProps) {
   const { node, kind, tone, label } = piece;
   const panel = useRef<HTMLElement>(null);
   const notes = useNotes(node.id, node.updated_at);
@@ -298,9 +300,19 @@ export function Details({ piece, waitsOn, unblocks, activity, canOpen, canStart,
           <span className="details__label">{label}</span>
           {piece.unblocks > 0 && <span className="details__unblocks">unblocks {piece.unblocks}</span>}
           {canOpen && (
-            <button type="button" className="details__open" onClick={onOpen}>
-              Open session
-            </button>
+            <div className="details__opens" role="group" aria-label="Open session">
+              {(["terminal", "desktop"] as const).map((where) => (
+                <button
+                  key={where}
+                  type="button"
+                  className={cls("details__open", where !== openIn && "details__open--quiet")}
+                  data-testid={`details-open-${where}`}
+                  onClick={() => onOpen(where)}
+                >
+                  {where === "terminal" ? "Open in terminal" : "Open in Desktop"}
+                </button>
+              ))}
+            </div>
           )}
           {canStart && (
             <button type="button" className="details__open" data-testid="details-start" onClick={onStart}>

@@ -62,8 +62,10 @@ async function plan(): Promise<{ root: string }> {
  * goto and the conversation run against stubs only, so a click that wrongly opens a session shows up as a call and
  * never reaches a real tool, and the stub opencode answers for the OpenCode service.
  */
-async function serve(root: string) {
-  const s = sessionStubs({ tmux: tmuxReply([]), ps: psReply([]), term: {}, opencode: { messages: { [S_API]: LISTED } } }, { ATREE_TERMINAL: "term -e" });
+/** With `desktop`, OpenCode Desktop is running, so opening there needs no start. */
+async function serve(root: string, desktop = false) {
+  const ps = psReply(desktop ? [[500, 1, "?", "/usr/lib/opencode-desktop/ai.opencode"]] : []);
+  const s = sessionStubs({ tmux: tmuxReply([]), ps, term: {}, opencode: { messages: { [S_API]: LISTED } } }, { ATREE_TERMINAL: "term -e" });
   const port = await freePort();
   server = await startServe(root, port, s.env);
   return { s, url: `http://127.0.0.1:${port}/` };
@@ -188,14 +190,39 @@ test("Shift-Enter in the finder and the i key on a card open details; a draft sa
   await expect(page.getByTestId("rf__node-api")).toBeFocused();
 });
 
-test("Open session in the panel runs goto", async ({ page }) => {
+test("the panel opens the session in a terminal or in OpenCode Desktop, whichever button is pressed", async ({ page }) => {
   const { root } = await plan();
-  const { s, url } = await serve(root);
+  const { s, url } = await serve(root, true);
   await page.goto(url);
   await page.getByRole("button", { name: "Details of Delivery API", exact: true }).click();
-  await panel(page).getByRole("button", { name: "Open session" }).click();
+  await panel(page).getByRole("button", { name: "Open in terminal" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Opened" })).toHaveText("Opened Delivery API in a new terminal.");
   await expect.poll(() => s.calls("term").map((c) => c.argv)).toEqual([["-e", "opencode", "-s", S_API, root]]);
+
+  await panel(page).getByRole("button", { name: "Open in Desktop" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Desktop" })).toHaveText("Opened Delivery API in OpenCode Desktop.");
+  expect(s.api().filter((c) => c.path === "/api/rpc/atree/open").map((c) => c.data)).toEqual([{ input: { sessionID: S_API } }]);
+  expect(s.calls("term"), "Desktop opens no terminal").toHaveLength(1);
+});
+
+test("Open sessions in Desktop makes a card click open Desktop, and the choice lasts across reloads", async ({ page }) => {
+  const { root } = await plan();
+  const { s, url } = await serve(root, true);
+  await page.goto(url);
+  const choice = page.getByRole("radiogroup", { name: "Open sessions in" });
+  await expect(choice.getByRole("radio", { name: "Terminal" })).toHaveAttribute("aria-checked", "true");
+  await choice.getByRole("radio", { name: "Desktop" }).click();
+  await expect(choice.getByRole("radio", { name: "Desktop" })).toHaveAttribute("aria-checked", "true");
+
+  await page.getByTestId("node-api").click();
+  await expect(page.getByRole("status").filter({ hasText: "Desktop" })).toHaveText("Opened Delivery API in OpenCode Desktop.");
+  expect(s.calls("term")).toEqual([]);
+
+  await page.reload();
+  await expect(page.getByRole("radiogroup", { name: "Open sessions in" }).getByRole("radio", { name: "Desktop" })).toHaveAttribute("aria-checked", "true");
+  await page.getByRole("button", { name: "Details of Delivery API", exact: true }).click();
+  await expect(panel(page).getByTestId("details-open-desktop"), "the chosen app's button leads").not.toHaveClass(/details__open--quiet/);
+  await expect(panel(page).getByTestId("details-open-terminal")).toHaveClass(/details__open--quiet/);
 });
 
 test("in a narrow window the panel is a drawer along the bottom", async ({ page }) => {

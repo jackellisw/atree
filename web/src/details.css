@@ -133,6 +133,17 @@
   cursor: pointer;
 }
 
+.details__opens {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.details__open--quiet {
+  border-color: var(--rule);
+  color: var(--muted);
+}
+
 .details__open:hover {
   border-color: var(--title);
 }

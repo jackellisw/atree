@@ -21,6 +21,7 @@ import {
   ActivityMessage,
   type Graph,
   GotoOutcome,
+  OpenIn,
   type Node,
   NodeId,
   type Status,
@@ -75,11 +76,11 @@ const canStart = (p: Piece) => p.kind === "draft" && p.tone === "ready";
 
 const ServerError = z.object({ error: z.string() });
 
-/** Asks the server to bring up the piece's session, and returns what to tell the user. */
-async function openSession(piece: Piece): Promise<string> {
+/** Asks the server to bring up the piece's session, in a terminal or in OpenCode Desktop, and returns what to tell the user. */
+async function openSession(piece: Piece, where: OpenIn): Promise<string> {
   let res: Response;
   try {
-    res = await fetch(`/goto/${piece.node.id}`, { method: "POST", headers: { "X-Atree": "goto" } });
+    res = await fetch(`/goto/${piece.node.id}?in=${where}`, { method: "POST", headers: { "X-Atree": "goto" } });
   } catch {
     return "Couldn't reach atree serve.";
   }
@@ -107,7 +108,7 @@ async function openSession(piece: Piece): Promise<string> {
 }
 
 /** Asks the server to start the piece's session. A discuss piece needs the user, so its session is brought up too. */
-async function startSession(piece: Piece): Promise<string> {
+async function startSession(piece: Piece, where: OpenIn): Promise<string> {
   const { node } = piece;
   let res: Response;
   try {
@@ -119,15 +120,66 @@ async function startSession(piece: Piece): Promise<string> {
     const body: unknown = await res.json().catch(() => null);
     return `Couldn't start ${node.title}: ${ServerError.safeParse(body).data?.error ?? `HTTP ${res.status}`}`;
   }
-  if (node.kind === "thread" && node.mode === "discuss") return `Started ${node.title}. ${await openSession(piece)}`;
+  if (node.kind === "thread" && node.mode === "discuss") return `Started ${node.title}. ${await openSession(piece, where)}`;
   return `Started ${node.title} in the background. Click its card to watch it.`;
+}
+
+const OPEN_IN_LABEL: Record<OpenIn, string> = { terminal: "Terminal", desktop: "Desktop" };
+
+/** Where a click on a running card opens its session: the OpenCode TUI in a terminal, or OpenCode Desktop. */
+function OpenInChoice({ value, onChange }: { value: OpenIn; onChange: (where: OpenIn) => void }) {
+  return (
+    <div className="open-in" role="radiogroup" aria-label="Open sessions in">
+      <span className="open-in__label">Open sessions in</span>
+      {OpenIn.options.map((where) => (
+        <button
+          key={where}
+          type="button"
+          role="radio"
+          aria-checked={value === where}
+          className={cls("open-in__option", value === where && "is-chosen")}
+          data-testid={`open-in-${where}`}
+          onClick={() => onChange(where)}
+        >
+          {OPEN_IN_LABEL[where]}
+        </button>
+      ))}
+    </div>
+  );
 }
 
 const TOAST_MS = 6000;
 
 type Toast = { key: number; text: string };
 
-type Sessions = { toast: Toast | null; open: (piece: Piece) => void; start: (piece: Piece) => void };
+type Sessions = {
+  toast: Toast | null;
+  /** Opens the piece's session where the user chose, or in `where` when given. */
+  open: (piece: Piece, where?: OpenIn) => void;
+  start: (piece: Piece) => void;
+  openIn: OpenIn;
+  setOpenIn: (where: OpenIn) => void;
+};
+
+const OPEN_IN_KEY = "atree.openIn";
+
+/** Where sessions open, kept in this browser so it lasts across reloads and repos. */
+function useOpenIn(): [OpenIn, (where: OpenIn) => void] {
+  const [openIn, set] = useState<OpenIn>(() => {
+    try {
+      return OpenIn.catch("terminal").parse(localStorage.getItem(OPEN_IN_KEY));
+    } catch {
+      return "terminal";
+    }
+  });
+  const choose = useCallback((where: OpenIn) => {
+    set(where);
+    try {
+      localStorage.setItem(OPEN_IN_KEY, where);
+    } catch {}
+  }, []);
+  return [openIn, choose];
+}
 
 /** One request at a time; each answer replaces the last toast. */
 function useSessions(): Sessions {
@@ -145,9 +197,10 @@ function useSessions(): Sessions {
       .then((text) => setToast({ key: Date.now(), text }))
       .finally(() => (busy.current = false));
   }, []);
-  const open = useCallback((piece: Piece) => act(() => openSession(piece)), [act]);
-  const start = useCallback((piece: Piece) => act(() => startSession(piece)), [act]);
-  return { toast, open, start };
+  const [openIn, setOpenIn] = useOpenIn();
+  const open = useCallback((piece: Piece, where?: OpenIn) => act(() => openSession(piece, where ?? openIn)), [act, openIn]);
+  const start = useCallback((piece: Piece) => act(() => startSession(piece, openIn)), [act, openIn]);
+  return { toast, open, start, openIn, setOpenIn };
 }
 
 const byUnblocks = (a: Piece, b: Piece) => b.unblocks - a.unblocks || a.node.id.localeCompare(b.node.id);
@@ -659,7 +712,7 @@ export function App() {
   );
 
   const [pointed, setPointed] = useState<NodeId | null>(null);
-  const { toast, open, start } = useSessions();
+  const { toast, open, start, openIn, setOpenIn } = useSessions();
   const openById = (id: NodeId) => {
     const piece = pieces.find((p) => p.node.id === id);
     if (piece && canOpen(piece)) open(piece);
@@ -726,6 +779,7 @@ export function App() {
           </svg>
           <h1>{graph?.feature ?? "atree"}</h1>
           {graph && <Tally pieces={pieces} />}
+          <OpenInChoice value={openIn} onChange={setOpenIn} />
           <span className={`connection connection--${connection}`}>{CONNECTION_LABEL[connection]}</span>
         </header>
         {graph && (
@@ -796,7 +850,8 @@ export function App() {
               canOpen={canOpen(detailedPiece)}
               canStart={canStart(detailedPiece)}
               onShow={setDetailed}
-              onOpen={() => open(detailedPiece)}
+              openIn={openIn}
+              onOpen={(where) => open(detailedPiece, where)}
               onStart={() => start(detailedPiece)}
               onClose={closeDetails}
             />

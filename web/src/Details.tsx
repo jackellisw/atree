@@ -4,6 +4,7 @@ import { type Activity, Notes, type NodeId, Transcript, type TranscriptMessage }
 import type { Piece } from "./App.js";
 import { Doing, Glyph, KIND_LABEL, cls } from "./marks.js";
 import "./details.css";
+import { Prose } from "./prose.js";
 
 /** At most one fetch in flight, and at most one start per GAP_MS; calls in between collapse into one more fetch. */
 const GAP_MS = 750;
@@ -313,13 +314,13 @@ export function Details({ piece, waitsOn, unblocks, activity, canOpen, canStart,
         {notes.summary !== null && (
           <section className="note note--summary" aria-label="Summary">
             <h3>Summary</h3>
-            <p data-testid="summary">{notes.summary}</p>
+            <Prose text={notes.summary} testId="summary" />
           </section>
         )}
         {notes.brief !== null && (
-          <details className="note" open={kind !== "thread"}>
+          <details className="note" open>
             <summary>Brief</summary>
-            <p data-testid="brief">{notes.brief}</p>
+            <Prose text={notes.brief} testId="brief" />
           </details>
         )}
         <Links label="Waits on" testId="waits-on" pieces={waitsOn} onShow={onShow} />

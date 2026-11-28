@@ -12,6 +12,7 @@ import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Recorded, SessionEvent } from "./hooks.js";
+import { ATREE_RPC, type OpenRequest, PENDING_MS } from "./rpc.js";
 
 type Json = Record<string, unknown>;
 export type ServiceEvent = { type: string; created?: number; location?: { directory?: string }; data?: Json };
@@ -178,6 +179,17 @@ type Context = {
     prompt(i: Prompt & { sessionID: string; delivery: "steer" | "queue" }): Promise<unknown>;
   };
   shell: { hook(name: "create.before", fn: (e: { env: Record<string, string | undefined> }) => void): Promise<unknown> };
+  rpc: {
+    register(
+      definition: typeof ATREE_RPC,
+      handlers: {
+        open(i: { sessionID: string }): Promise<Record<string, never>>;
+        pending(i: Record<string, never>): Promise<{ sessionID?: string }>;
+        opened(i: { sessionID: string }): Promise<Record<string, never>>;
+      },
+    ): Promise<{ events: { emit(name: "open", data: { sessionID: string }): Promise<void> } }>;
+  };
+  storage: { get(key: string): Promise<unknown>; set(key: string, value: unknown): Promise<void>; remove(key: string): Promise<void> };
   skill: { transform(fn: (editor: { add(s: SkillFile): void }) => void): Promise<unknown> };
   command: {
     transform(fn: (editor: { add(c: { name: string; description: string; execute(i: Invocation): Promise<void> }): void }) => void): Promise<unknown>;
@@ -200,6 +212,7 @@ export default {
       if (!path.split(delimiter).includes(bin)) e.env.PATH = path === "" ? bin : `${bin}${delimiter}${path}`;
       if (model !== undefined && !e.env.ATREE_MODEL) e.env.ATREE_MODEL = model;
     });
+    await registerOpen(ctx).catch(() => {});
     const skills = readSkills(join(here, "skills"));
     await ctx.skill.transform((editor) => skills.forEach((s) => editor.add(s)));
     await ctx.command.transform((editor) =>
@@ -286,6 +299,32 @@ export default {
     return () => controller.abort();
   },
 };
+
+/**
+ * The RPC `atree goto --in desktop` calls. The request is kept in the plugin's storage, which every location's copy of
+ * the plugin shares, so a Desktop that starts after the call still opens the session.
+ */
+async function registerOpen(ctx: Context): Promise<void> {
+  const fresh = async (): Promise<OpenRequest | null> => {
+    const r = (await ctx.storage.get("open")) as Partial<OpenRequest> | undefined;
+    return typeof r?.sessionID === "string" && typeof r.at === "number" && Date.now() - r.at < PENDING_MS ? (r as OpenRequest) : null;
+  };
+  const registration = await ctx.rpc.register(ATREE_RPC, {
+    open: async ({ sessionID }) => {
+      await ctx.storage.set("open", { sessionID, at: Date.now() } satisfies OpenRequest);
+      await registration.events.emit("open", { sessionID });
+      return {};
+    },
+    pending: async () => {
+      const r = await fresh();
+      return r === null ? {} : { sessionID: r.sessionID };
+    },
+    opened: async ({ sessionID }) => {
+      if ((await fresh())?.sessionID === sessionID) await ctx.storage.remove("open");
+      return {};
+    },
+  });
+}
 
 async function sessionDirectory(ctx: Context, sessionID: string): Promise<string | undefined> {
   return str(obj(obj(await ctx.session.get({ sessionID })).location).directory);

@@ -1,16 +1,17 @@
 import { execFile, spawn } from "node:child_process";
-import { accessSync, constants } from "node:fs";
+import { accessSync, constants, existsSync } from "node:fs";
 import { basename, delimiter, join } from "node:path";
 import { z } from "zod";
+import { worktreePath } from "./hooks.js";
+import { cleanEnv } from "./opencode.js";
 import type { GotoOutcome, NodeId, Thread } from "./schema.js";
 import * as store from "./store.js";
 
-/** What the gatherers read from tmux, `claude agents`, `ps` and Hyprland. `hypr` holds the pids that own a window, or null when Hyprland cannot be asked. */
+/** What the gatherers read from tmux, `ps` and Hyprland. `hypr` holds the pids that own a window, or null when Hyprland cannot be asked. */
 export type Facts = {
   root: string;
   windows: TmuxWindow[];
   clients: TmuxClient[];
-  agents: unknown[];
   processes: Proc[];
   hypr: number[] | null;
 };
@@ -18,7 +19,8 @@ export type TmuxWindow = { target: string; session: string; name: string; path: 
 export type TmuxClient = { pid: number; tty: string; session: string; activity: number };
 export type Proc = { pid: number; ppid: number; tty: string; args: string };
 
-export type Piece = Pick<Thread, "id" | "title" | "session_id">;
+/** `dir` is where a new terminal opens the session: the piece's worktree when it has one. */
+export type Piece = Pick<Thread, "id" | "title" | "session_id"> & { dir: string };
 
 /** Commands to run in order and what they achieve, or a command that needs a new terminal. */
 export type Plan = { run: string[][]; outcome: Extract<GotoOutcome, { result: "focused" | "found" }> } | { attach: string[] };
@@ -35,9 +37,6 @@ export class GotoRefused extends Error {
   }
 }
 
-/** T3 Code has no link that opens one thread, so atree can bring up its window but not the thread (DECISIONS.md). */
-const T3_CLASS = "com.t3tools.T3Code";
-
 /** The process itself, then its parent, up to but not including init. */
 function lineage(processes: Proc[], pid: number): Proc[] {
   const byPid = new Map(processes.map((p) => [p.pid, p]));
@@ -46,7 +45,7 @@ function lineage(processes: Proc[], pid: number): Proc[] {
   return chain;
 }
 
-/** Window names and `claude --bg -n` names are not unique across repos, so a match must live in this repo. */
+/** Window names are not unique across repos, so a match must live in this repo. */
 const inRepo = (root: string, path: string) => path === root || path.startsWith(`${root}/`);
 
 const appName = (p: Proc) => basename(p.args.split(/\s+/)[0] ?? "") || `process ${p.pid}`;
@@ -72,58 +71,35 @@ function viaTmux(piece: Piece, facts: Facts): Plan | null {
   return { run: [...run, win.focus], outcome: { result: "focused", window: "terminal", note: `Focused ${win.app}. ${shown}` } };
 }
 
-const InteractiveAgent = z.object({ kind: z.literal("interactive"), pid: z.number().int(), sessionId: z.string() });
+/** Whether a command line is an OpenCode client opened on this session, as `opencode -s <id>` or `--session <id>`. */
+export function opensSession(args: string, sessionId: string): boolean {
+  const words = args.split(/\s+/);
+  if (!words.some((w) => /(^|\/)opencode(\.exe)?$/.test(w))) return false;
+  return words.some((w, i) => w === `--session=${sessionId}` || ((w === "-s" || w === "--session") && words[i + 1] === sessionId));
+}
 
-/** A session started outside atree, which atree knows by the session id its hooks recorded. */
-function viaInteractive(piece: Piece, facts: Facts): Plan | null {
+/** An OpenCode window the user already has open on this session, outside tmux: focus it when Hyprland can. */
+function viaOpenClient(piece: Piece, facts: Facts): Plan | null {
   if (piece.session_id === null) return null;
-  const agent = facts.agents.map((a) => InteractiveAgent.safeParse(a)).find((a) => a.success && a.data.sessionId === piece.session_id);
-  if (!agent?.success) return null;
-  const chain = lineage(facts.processes, agent.data.pid);
-  const tty = chain[0] && chain[0].tty !== "?" ? chain[0].tty : null;
-  if (chain.slice(1).some((p) => /t3code/i.test(appName(p)))) {
-    const open = `Open the ${piece.title} thread there.`;
-    if (!facts.hypr) return { run: [], outcome: { result: "found", note: `It runs in T3 Code. ${open}` } };
-    return { run: [["hyprctl", "dispatch", "focuswindow", `class:${T3_CLASS}`]], outcome: { result: "focused", window: "t3code", note: `Focused T3 Code. ${open}` } };
-  }
-  const where = tty ? `on ${tty}` : `as process ${agent.data.pid}`;
+  const sid = piece.session_id;
+  const client = facts.processes.find((p) => opensSession(p.args, sid));
+  if (!client) return null;
+  const chain = lineage(facts.processes, client.pid);
+  const where = client.tty !== "?" ? `on ${client.tty}` : `as process ${client.pid}`;
   const win = windowOf(chain, facts.hypr);
-  if (win) return { run: [win.focus], outcome: { result: "focused", window: "terminal", note: `Focused ${win.app}. The session runs ${where}.` } };
-  const under = chain.slice(1).map(appName);
-  const note = `It runs ${where}${under.length > 0 ? ` under ${under.join(" ← ")}` : ""}. atree can't bring that window up.`;
-  return { run: [], outcome: { result: "found", note } };
+  if (win) return { run: [win.focus], outcome: { result: "focused", window: "terminal", note: `Focused ${win.app}. The session is open ${where}.` } };
+  return null;
 }
 
 /**
- * A background entry of `claude agents --json --all`, as Claude Code 2.1.332 prints it. `id` is the job id that
- * `claude attach` matches exactly; a name is matched by parts, and a name that looks like hex is read as an id.
+ * Where a piece's live session is and how to bring it up: its tmux window, an OpenCode window already open on it,
+ * else a new terminal with `opencode -s`. Any OpenCode client can open any session the service runs, so every piece
+ * with a session can be brought up.
  */
-const BackgroundAgent = z.object({
-  kind: z.literal("background"),
-  id: z.string().regex(/^[0-9a-f]+$/),
-  name: z.string(),
-  cwd: z.string(),
-  state: z.string().optional(),
-  startedAt: z.number(),
-});
-type BackgroundAgent = z.infer<typeof BackgroundAgent>;
-
-const LIVE_STATES = new Set(["working", "blocked"]);
-const isLive = (a: BackgroundAgent) => (a.state !== undefined && LIVE_STATES.has(a.state) ? 1 : 0);
-
-/** A build piece runs as `claude --bg -n <id>` and has no window. A relaunched piece has several; prefer a live one, then the newest. */
-function viaBackground(piece: Piece, facts: Facts): Plan | null {
-  const mine = facts.agents.flatMap((a) => {
-    const parsed = BackgroundAgent.safeParse(a);
-    return parsed.success && parsed.data.name === piece.id && inRepo(facts.root, parsed.data.cwd) ? [parsed.data] : [];
-  });
-  const best = mine.sort((a, b) => isLive(b) - isLive(a) || b.startedAt - a.startedAt)[0];
-  return best ? { attach: ["claude", "attach", best.id] } : null;
-}
-
-/** Where a piece's live session is and how to bring it up: its tmux window, then a session it was adopted from, then `--bg`. */
 export function planGoto(piece: Piece, facts: Facts): Plan | null {
-  return viaTmux(piece, facts) ?? viaInteractive(piece, facts) ?? viaBackground(piece, facts);
+  const found = viaTmux(piece, facts) ?? viaOpenClient(piece, facts);
+  if (found) return found;
+  return piece.session_id === null ? null : { attach: ["opencode", "-s", piece.session_id, piece.dir] };
 }
 
 function onPath(file: string, path: string | undefined): boolean {
@@ -183,18 +159,6 @@ async function tmuxClients(env: NodeJS.ProcessEnv, cwd: string): Promise<TmuxCli
   return found.map(([pid, tty, session, activity]) => ({ pid: Number(pid), tty: tty!, session: session!, activity: Number(activity) }));
 }
 
-/** A claude that is missing, fails or prints something else just has no sessions to offer; tmux may still have the window. */
-async function claudeAgents(env: NodeJS.ProcessEnv, cwd: string): Promise<unknown[]> {
-  const r = await capture(["claude", "agents", "--json", "--all"], env, cwd);
-  if (!r.ok) return [];
-  try {
-    const list: unknown = JSON.parse(r.stdout);
-    return Array.isArray(list) ? list : [];
-  } catch {
-    return [];
-  }
-}
-
 /** Every process, so the plan can walk from a session or tmux client up to the window that hosts it. */
 async function processes(env: NodeJS.ProcessEnv, cwd: string): Promise<Proc[]> {
   const r = await capture(["ps", "-e", "-o", "pid=", "-o", "ppid=", "-o", "tty=", "-o", "args="], env, cwd);
@@ -221,14 +185,8 @@ async function hyprWindows(env: NodeJS.ProcessEnv, cwd: string): Promise<number[
 
 async function gather(env: NodeJS.ProcessEnv, root: string): Promise<Facts> {
   const cwd = root;
-  const [windows, clients, agents, procs, hypr] = await Promise.all([
-    tmuxWindows(env, cwd),
-    tmuxClients(env, cwd),
-    claudeAgents(env, cwd),
-    processes(env, cwd),
-    hyprWindows(env, cwd),
-  ]);
-  return { root, windows, clients, agents, processes: procs, hypr };
+  const [windows, clients, procs, hypr] = await Promise.all([tmuxWindows(env, cwd), tmuxClients(env, cwd), processes(env, cwd), hyprWindows(env, cwd)]);
+  return { root, windows, clients, processes: procs, hypr };
 }
 
 /** Finds how to reach a thread's live session. */
@@ -236,27 +194,18 @@ export async function findSession(root: string, id: NodeId, env: NodeJS.ProcessE
   const node = store.load(root).nodes.find((n) => n.id === id);
   if (!node) throw new GotoRefused("unknown", `unknown id "${id}"`);
   if (node.kind === "head") throw new GotoRefused("head", `"${id}" is a head; a head has no session`);
-  const plan = planGoto(node, await gather(env, root));
-  if (!plan) throw new GotoRefused("no-session", `No live session for ${id}`);
+  const wt = worktreePath(root, id);
+  const plan = planGoto({ ...node, dir: existsSync(wt) ? wt : root }, await gather(env, root));
+  if (!plan) throw new GotoRefused("no-session", `No session for ${id} yet`);
   return plan;
 }
 
 /** A terminal that exits non-zero this soon could not open; one still running, or exiting 0, opened its window. */
 const TERMINAL_GRACE_MS = 500;
 
-/** `tmux attach` refuses to run with TMUX set, and the server may have inherited it, or Claude Code's session variables. */
-/** What marks a process as inside tmux or a Claude Code session. Other CLAUDE_CODE_* variables carry provider and login settings and must pass. */
-const NESTING = new Set(["TMUX", "TMUX_PANE", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]);
-
-export function terminalEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
-  return Object.fromEntries(
-    Object.entries(env).filter(([k]) => !NESTING.has(k)),
-  );
-}
-
 function openTerminal(argv: string[], env: NodeJS.ProcessEnv, cwd: string): Promise<boolean> {
   return new Promise((resolve) => {
-    const child = spawn(argv[0]!, argv.slice(1), { cwd, env: terminalEnv(env), detached: true, stdio: "ignore" });
+    const child = spawn(argv[0]!, argv.slice(1), { cwd, env: cleanEnv(env), detached: true, stdio: "ignore" });
     const timer = setTimeout(() => {
       child.unref();
       resolve(true);

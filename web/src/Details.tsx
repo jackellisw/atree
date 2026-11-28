@@ -8,8 +8,8 @@ import "./details.css";
 /** At most one fetch in flight, and at most one start per GAP_MS; calls in between collapse into one more fetch. */
 const GAP_MS = 750;
 /**
- * A hook fires before some of what it reports reaches the transcript: UserPromptSubmit runs before the prompt is
- * written, since it may block it. So each activity also pulls once more a little later.
+ * An activity can arrive before what it reports is in the session's message list, so each activity also pulls once
+ * more a little later.
  */
 const FOLLOW_UP_MS = 2000;
 
@@ -146,13 +146,13 @@ function Said({ text }: { text: string }) {
   });
 }
 
-const SPEAKER = { user: "You", assistant: "Claude" } as const;
+const SPEAKER = { user: "You", assistant: "Agent" } as const;
 const time = (at: string) => {
   const d = new Date(at);
   return Number.isNaN(d.getTime()) ? "" : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 };
 
-/** A tool call belongs to Claude's turn, so only a change between you and Claude starts a new turn. */
+/** A tool call belongs to the agent's turn, so only a change between you and the agent starts a new turn. */
 const turnOf = (m: TranscriptMessage) => (m.role === "user" ? "user" : "assistant");
 
 /** Stays pinned to the newest message unless the reader has scrolled up to read. */

@@ -6,9 +6,14 @@ import { GotoRefused, type Refusal, goto } from "./goto.js";
 import { launch } from "./launch.js";
 import { type Activity, type ActivityMessage, GraphError, NodeId, type Notes, type SentActivity, type Transcript } from "./schema.js";
 import * as store from "./store.js";
-import { readTranscript } from "./transcript.js";
+import { worktreePath } from "./hooks.js";
+import { messages } from "./opencode.js";
+import { visibleMessages } from "./transcript.js";
 
 export const DEFAULT_PORT = 4317;
+
+/** How many of a session's newest messages to read for the viewer. Most tool-only turns show one line each. */
+const MESSAGES_READ = 100;
 
 export function serverPort(): number {
   const raw = process.env.ATREE_PORT;
@@ -80,7 +85,7 @@ export async function startServer(opts: { root: string; port: number; webDir: st
 
   const send = (res: ServerResponse, json: string) => res.write(`data: ${json}\n\n`);
   const sendActivity = (res: ServerResponse, json: string) => res.write(`event: activity\ndata: ${json}\n\n`);
-  const sent = (id: NodeId, { session_id, at, kind, text }: Activity): SentActivity => ({ id, session_id, at, kind, text });
+  const sent = (id: NodeId, activity: Activity): SentActivity => ({ id, ...activity });
   const activityJson = (id: NodeId, activity: Activity) => JSON.stringify(sent(id, activity) satisfies ActivityMessage);
 
   const graphFile = join(root, ".atree", "graph.json");
@@ -177,7 +182,7 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     }
   };
 
-  /** A piece's own files: its notes, and the conversation its sessions recorded. Transcripts can hold secrets. */
+  /** A piece's own files: its notes, and its session's conversation. Conversations can hold secrets. */
   const pieceRoute = (req: IncomingMessage, res: ServerResponse, rawId: string, answer: (id: NodeId) => void) => {
     if (!ownHost(req, port)) return json(res, 403, { error: "only the viewer's own page, at 127.0.0.1 or localhost, can read this" });
     const id = NodeId.safeParse(rawId);
@@ -188,16 +193,23 @@ export async function startServer(opts: { root: string; port: number; webDir: st
   const notes = (res: ServerResponse, id: NodeId) =>
     json(res, 200, { brief: store.readBrief(root, id), summary: store.readSummary(root, id) } satisfies Notes);
 
-  /** Reads only the path atree recorded from the piece's own hooks, never one from the request. */
-  const transcript = (res: ServerResponse, id: NodeId) => {
-    const file = store.loadActivity(root, id)?.transcript;
-    if (file === undefined) return json(res, 404, { error: `no conversation recorded for ${id} yet` });
+  /** Asks the OpenCode service for the session the graph records on the piece, never one named by the request. */
+  const transcript = async (res: ServerResponse, id: NodeId) => {
+    let sessionId: string | null = null;
+    try {
+      const n = store.load(root).nodes.find((x) => x.id === id);
+      sessionId = n?.kind === "thread" ? n.session_id : null;
+    } catch (err) {
+      return json(res, err instanceof store.NoGraph ? 404 : 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+    if (sessionId === null) return json(res, 404, { error: `no conversation recorded for ${id} yet` });
     let body: Transcript;
     try {
-      body = { messages: readTranscript(file, join(root, ".claude", "worktrees", id)) };
+      body = { messages: visibleMessages(await messages(sessionId, MESSAGES_READ, root, process.env), worktreePath(root, id)) };
     } catch (err) {
-      if (err instanceof Error && "code" in err && err.code === "ENOENT") return json(res, 404, { error: `the conversation file for ${id} is gone` });
-      return json(res, 500, { error: err instanceof Error ? err.message : String(err) });
+      const message = err instanceof Error ? err.message : String(err);
+      if (/not found/i.test(message)) return json(res, 404, { error: `the session for ${id} is gone` });
+      return json(res, 502, { error: message });
     }
     return json(res, 200, body);
   };
@@ -219,7 +231,7 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     if (pathname === "/activity") return json(res, 200, store.listActivity(root).map(({ id, activity }) => sent(id, activity)));
     if (pathname === "/events") return events(req, res);
     if (pathname.startsWith("/notes/")) return pieceRoute(req, res, pathname.slice("/notes/".length), (id) => notes(res, id));
-    if (pathname.startsWith("/transcript/")) return pieceRoute(req, res, pathname.slice("/transcript/".length), (id) => transcript(res, id));
+    if (pathname.startsWith("/transcript/")) return pieceRoute(req, res, pathname.slice("/transcript/".length), (id) => void transcript(res, id));
     return file(pathname, res);
   });
 

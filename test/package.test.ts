@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
@@ -53,12 +54,21 @@ describe("the npm package", () => {
 });
 
 describe("the plugin bundle", () => {
-  test("plugin/server.js and plugin/bin are a fresh build of src/plugin.ts, src/cli.ts and the viewer (run npm run build:plugin when this fails)", async () => {
+  test("plugin/server.js, gui-experimental.cjs and bin are a fresh build of src/plugin.ts, src/gui.ts, src/cli.ts and the viewer (run npm run build:plugin when this fails)", async () => {
     const out = tempDir();
     await run(process.execPath, [join(ROOT, "scripts", "build-plugin.mjs"), out], { cwd: ROOT, env: ENV });
-    expect(readdirSync(out).sort()).toEqual(["bin", "server.js"]);
+    expect(readdirSync(out).sort()).toEqual(["bin", "gui-experimental.cjs", "server.js"]);
     expect(tree(join(ROOT, "plugin", "bin"))).toEqual(tree(join(out, "bin")));
     expect(hash(join(ROOT, "plugin", "server.js"))).toBe(hash(join(out, "server.js")));
+    expect(hash(join(ROOT, "plugin", "gui-experimental.cjs"))).toBe(hash(join(out, "gui-experimental.cjs")));
+  });
+
+  test("plugin/gui-experimental.cjs requires nothing, and its default export has a window setup and a main setup, as OpenCode Desktop asks", () => {
+    const text = readFileSync(join(ROOT, "plugin", "gui-experimental.cjs"), "utf8");
+    expect(text).not.toMatch(/\brequire\(/);
+    const mod = createRequire(import.meta.url)(join(ROOT, "plugin", "gui-experimental.cjs")) as { default: { setup: unknown; main: unknown } };
+    expect(typeof mod.default.setup).toBe("function");
+    expect(typeof mod.default.main).toBe("function");
   });
 
   test("the build leaves the hand-written skills beside it alone", async () => {
@@ -98,6 +108,9 @@ function fakeContext(directory: string, sessions: Record<string, { parentID?: st
   const commands: { name: string; description: string; execute(i: Invocation): Promise<void> }[] = [];
   const synthetic: { sessionID: string; text: string; description?: string; resume?: boolean }[] = [];
   const prompts: Record<string, unknown>[] = [];
+  type RpcHandlers = Record<string, (input: Record<string, unknown>) => Promise<unknown>>;
+  const rpc: { id?: string; handlers?: RpcHandlers; emitted: { name: string; data: unknown }[] } = { emitted: [] };
+  const stored = new Map<string, unknown>();
   const ctx = {
     location: { directory },
     options,
@@ -127,13 +140,25 @@ function fakeContext(directory: string, sessions: Record<string, { parentID?: st
     shell: { hook: async (_name: string, fn: (e: { env: Record<string, string | undefined> }) => void) => void hooks.push(fn) },
     skill: { transform: async (fn: (editor: { add(s: (typeof skills)[number]): void }) => void) => fn({ add: (s) => skills.push(s) }) },
     command: { transform: async (fn: (editor: { add(c: (typeof commands)[number]): void }) => void) => fn({ add: (c) => commands.push(c) }) },
+    rpc: {
+      async register(definition: { id: string }, handlers: RpcHandlers) {
+        rpc.id = definition.id;
+        rpc.handlers = handlers;
+        return { events: { emit: async (name: string, data: unknown) => void rpc.emitted.push({ name, data }) } };
+      },
+    },
+    storage: {
+      get: async (key: string) => stored.get(key),
+      set: async (key: string, value: unknown) => void stored.set(key, value),
+      remove: async (key: string) => void stored.delete(key),
+    },
   };
   const shellEnv = (env: Record<string, string | undefined>) => {
     const e = { env: { ...env } };
     for (const fn of hooks) fn(e);
     return e.env;
   };
-  return { ctx, send, shellEnv, skills, commands, synthetic, prompts };
+  return { ctx, send, shellEnv, skills, commands, synthetic, prompts, rpc, stored };
 }
 
 async function until(what: string, check: () => boolean, ms = 15_000): Promise<void> {
@@ -239,6 +264,26 @@ describe("the plugin as OpenCode loads it, from a copy of plugin/", () => {
     expect((await shell("atree status")).stdout).toMatch(/piece\s+Piece\s+queued\s+ready/);
     expect((await shell("atree open")).stdout.trim()).toBe(`http://127.0.0.1:${port}/`);
     await expectViewer(port, repo);
+  });
+
+  test("its atree RPC keeps a Desktop open request, tells Desktop, and forgets it once opened or after a minute", async () => {
+    const { plugin } = await installed();
+    const f = fakeContext(tempDir(), {});
+    await plugin.setup(f.ctx);
+    expect(f.rpc.id).toBe("atree");
+    const call = (name: string, input: Record<string, unknown> = {}) => f.rpc.handlers![name]!(input);
+    expect(await call("pending")).toEqual({});
+    expect(await call("open", { sessionID: "ses_a" })).toEqual({});
+    expect(f.rpc.emitted).toEqual([{ name: "open", data: { sessionID: "ses_a" } }]);
+    expect(await call("pending")).toEqual({ sessionID: "ses_a" });
+    expect(await call("opened", { sessionID: "ses_other" })).toEqual({});
+    expect(await call("pending"), "another session's ack leaves it").toEqual({ sessionID: "ses_a" });
+    await call("opened", { sessionID: "ses_a" });
+    expect(await call("pending")).toEqual({});
+
+    await call("open", { sessionID: "ses_b" });
+    f.stored.set("open", { sessionID: "ses_b", at: Date.now() - 61_000 });
+    expect(await call("pending"), "a Desktop that starts a minute later does not open it").toEqual({});
   });
 
   test("/atree-plan sends the user's feature as a prompt with the atree-plan skill attached", async () => {

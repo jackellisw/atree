@@ -1,18 +1,6 @@
 import type { ChildProcess } from "node:child_process";
 import { type Page, expect, test } from "@playwright/test";
-import {
-  agentsReply,
-  backgroundAgent,
-  freePort,
-  ok,
-  payload,
-  sessionStubs,
-  startServe,
-  stopServe,
-  tempRepo,
-  tmuxReply,
-  worktreeDir,
-} from "../helpers.js";
+import { freePort, ok, psReply, recordIn, sessionStubs, startServe, startedIn, stopServe, tempRepo, tmuxReply } from "../helpers.js";
 
 let server: ChildProcess | undefined;
 test.afterEach(async () => {
@@ -26,8 +14,8 @@ async function serve(root: string, env: Record<string, string> = {}): Promise<nu
   return port;
 }
 
-const S_API = "44444444-4444-4444-8444-444444444444";
-const TOOL = { tool_name: "Bash", tool_input: { command: "npm test", description: "Run the test suite" } };
+const S_API = "ses_api1";
+const TOOL = { kind: "tool", tool: "shell", input: { command: "npm test", description: "Run the test suite" } } as const;
 
 /**
  * Added in the order webhooks, api, retry-policy, worker, then api reports activity, so the newest first is
@@ -41,7 +29,7 @@ async function plan(): Promise<string> {
   await ok(root, ["add", "api", "--title", "Delivery API and signed retries", "--mode", "build", "--parent", "webhooks"]);
   await ok(root, ["add", "retry-policy", "--title", "Retry policy", "--mode", "discuss", "--parent", "webhooks"]);
   await ok(root, ["add", "worker", "--title", "Retry worker", "--mode", "build"]);
-  await ok(root, ["activity"], payload("PreToolUse", S_API, worktreeDir(root, "api"), TOOL));
+  await recordIn(root, "api", S_API, TOOL);
   return root;
 }
 
@@ -129,9 +117,8 @@ test("Ctrl-Enter opens a thread's session, and on a draft shows it on the map in
   await ok(root, ["init", "Webhook delivery"]);
   await ok(root, ["add", "api", "--title", "Delivery API", "--mode", "build"]);
   await ok(root, ["add", "worker", "--title", "Retry worker", "--mode", "build"]);
-  await ok(root, ["mark", "needs_you"], payload("Stop", S_API, worktreeDir(root, "api")));
-  const job = "1a2b3c4d";
-  const s = sessionStubs({ tmux: tmuxReply([]), claude: agentsReply([backgroundAgent("api", job, "working", 1, root)]), term: {} }, { ATREE_TERMINAL: "term -e" });
+  await startedIn(root, "api", S_API, "needs_you");
+  const s = sessionStubs({ tmux: tmuxReply([]), ps: psReply([]), term: {} }, { ATREE_TERMINAL: "term -e" });
   await page.goto(`http://127.0.0.1:${await serve(root, s.env)}/`);
   await expect(page.getByTestId("status-api")).toHaveText("Needs you");
   const finder = page.getByRole("dialog", { name: "Find a piece" });
@@ -141,7 +128,7 @@ test("Ctrl-Enter opens a thread's session, and on a draft shows it on the map in
   await page.keyboard.press("Control+Enter");
   await expect(finder).toHaveCount(0);
   await expect(page.getByRole("status").filter({ hasText: "Opened" })).toHaveText("Opened Delivery API in a new terminal.");
-  await expect.poll(() => s.calls("term").map((c) => c.argv)).toEqual([["-e", "claude", "attach", job]]);
+  await expect.poll(() => s.calls("term").map((c) => c.argv)).toEqual([["-e", "opencode", "-s", S_API, root]]);
 
   await page.keyboard.press("Control+k");
   await page.keyboard.type("worker");

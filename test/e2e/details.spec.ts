@@ -1,21 +1,6 @@
 import type { ChildProcess } from "node:child_process";
-import { appendFileSync, copyFileSync } from "node:fs";
-import { join } from "node:path";
 import { type Page, expect, test } from "@playwright/test";
-import {
-  agentsReply,
-  backgroundAgent,
-  freePort,
-  ok,
-  payload,
-  sessionStubs,
-  startServe,
-  stopServe,
-  tempDir,
-  tempRepo,
-  tmuxReply,
-  worktreeDir,
-} from "../helpers.js";
+import { freePort, ok, psReply, recordIn, sessionStubs, startServe, startedIn, stopServe, tempRepo, tmuxReply } from "../helpers.js";
 
 let server: ChildProcess | undefined;
 test.afterEach(async () => {
@@ -23,17 +8,29 @@ test.afterEach(async () => {
   server = undefined;
 });
 
-const S_API = "44444444-4444-4444-8444-444444444444";
-const JOB = "1a2b3c4d";
-const FIXTURE = new URL("../fixtures/transcripts/bg-touch-spike.jsonl", import.meta.url);
-const PROMPT = "Use the Bash tool to run: touch spike.txt. Then reply done.";
+const S_API = "ses_api1";
+const PROMPT = "Use the shell tool to run: touch spike.txt. Then reply done.";
 const TOOL_LINE = "Create spike.txt in the current worktree and confirm it exists";
+const T0 = Date.parse("2026-11-28T10:00:00.000Z");
+/** api's session so far, newest first, as GET /api/session/<id>/message lists it. */
+const LISTED = [
+  {
+    id: "msg_2",
+    type: "assistant",
+    content: [
+      { type: "reasoning", text: "The user wants an empty file." },
+      { type: "tool", id: "call_1", name: "shell", state: { status: "running", input: { command: "touch spike.txt", description: TOOL_LINE } } },
+    ],
+    time: { created: T0 + 2000 },
+  },
+  { id: "msg_1", type: "user", text: PROMPT, time: { created: T0 } },
+];
 
 /**
- * Webhooks (head) holds schema (done, with a summary) and api (building, with a brief and the captured transcript).
- * api waits on schema; worker, a draft, waits on api.
+ * Webhooks (head) holds schema (done, with a summary) and api (building, with a brief and a session the stub service
+ * lists). api waits on schema; worker, a draft, waits on api.
  */
-async function plan(): Promise<{ root: string; transcript: string }> {
+async function plan(): Promise<{ root: string }> {
   const root = tempRepo();
   await ok(root, ["init", "Webhook delivery"]);
   await ok(root, ["add", "webhooks", "--kind", "head", "--title", "Webhooks"]);
@@ -43,17 +40,16 @@ async function plan(): Promise<{ root: string; transcript: string }> {
   await ok(root, ["depends", "api", "schema"]);
   await ok(root, ["depends", "worker", "api"]);
   await ok(root, ["done", "schema", "--summary", "Events carry an id, a type and a payload."]);
-  const transcript = join(tempDir(), "session.jsonl");
-  copyFileSync(FIXTURE, transcript);
-  const start = payload("UserPromptSubmit", S_API, worktreeDir(root, "api"), { transcript_path: transcript });
-  await ok(root, ["mark", "building"], start);
-  await ok(root, ["activity"], start);
-  return { root, transcript };
+  await startedIn(root, "api", S_API);
+  return { root };
 }
 
-/** goto runs against stubs only, so a click that wrongly opens a session shows up as a call and never reaches a real tool. */
+/**
+ * goto and the conversation run against stubs only, so a click that wrongly opens a session shows up as a call and
+ * never reaches a real tool, and the stub opencode answers for the OpenCode service.
+ */
 async function serve(root: string) {
-  const s = sessionStubs({ tmux: tmuxReply([]), claude: agentsReply([backgroundAgent("api", JOB, "working", 1, root)]), term: {} }, { ATREE_TERMINAL: "term -e" });
+  const s = sessionStubs({ tmux: tmuxReply([]), ps: psReply([]), term: {}, opencode: { messages: { [S_API]: LISTED } } }, { ATREE_TERMINAL: "term -e" });
   const port = await freePort();
   server = await startServe(root, port, s.env);
   return { s, url: `http://127.0.0.1:${port}/` };
@@ -89,7 +85,8 @@ test("the card's details button opens the panel beside the graph, and its links 
   const side = (await details.boundingBox())!;
   expect(shown.x + shown.width, "the card on show is not under the panel").toBeLessThanOrEqual(side.x);
   await page.waitForTimeout(300);
-  expect(s.calls("claude"), "the details button never opens the session").toEqual([]);
+  expect(s.calls("term"), "the details button never opens the session").toEqual([]);
+  expect(s.calls("tmux"), "nor looks for it").toEqual([]);
 
   await expect(details.getByTestId("waits-on").getByRole("button")).toHaveText([/Event schema/]);
   await expect(details.getByTestId("unblocks").getByRole("button")).toHaveText([/^Webhooks/, /^Retry worker/]);
@@ -125,21 +122,21 @@ test("the map pans, without moving any card, so the card on show is not under th
   expect(await gap()).toEqual(before);
 });
 
-test("a new line in the transcript shows up after the session's next hook, without a reload", async ({ page }) => {
-  const { root, transcript } = await plan();
-  const { url } = await serve(root);
+test("a new message in the session shows up after the session's next event, without a reload", async ({ page }) => {
+  const { root } = await plan();
+  const { s, url } = await serve(root);
   await page.goto(url);
   await page.evaluate(() => ((window as unknown as { marker: string }).marker = "same page"));
   await page.getByRole("button", { name: "Details of Delivery API", exact: true }).click();
   const conversation = panel(page).getByTestId("conversation").getByRole("listitem");
   await expect(conversation).toHaveCount(2);
-  // Past the panel's own follow-up fetch after it opens, so only the next hook's activity can bring the new line.
+  // Past the panel's own follow-up fetch after it opens, so only the next event's activity can bring the new line.
   await page.waitForTimeout(2500);
 
   const said = "Created spike.txt.\n\n```sh\nls -l spike.txt\n```";
-  const line = { type: "assistant", isSidechain: false, timestamp: "2026-11-27T13:27:04.000Z", message: { content: [{ type: "text", text: said }] } };
-  appendFileSync(transcript, JSON.stringify(line) + "\n");
-  await ok(root, ["activity"], payload("Stop", S_API, worktreeDir(root, "api"), { transcript_path: transcript, last_assistant_message: "Created spike.txt." }));
+  const reply = { id: "msg_3", type: "assistant", content: [{ type: "text", text: said }], time: { created: T0 + 4000 } };
+  s.set({ messages: { [S_API]: [reply, ...LISTED] } });
+  await recordIn(root, "api", S_API, { kind: "said", text: said });
   await expect(conversation).toHaveCount(3);
   await expect(conversation.nth(2)).toContainText("Created spike.txt.");
   await expect(conversation.nth(2).locator("pre")).toHaveText("ls -l spike.txt");
@@ -177,7 +174,7 @@ test("Open session in the panel runs goto", async ({ page }) => {
   await page.getByRole("button", { name: "Details of Delivery API", exact: true }).click();
   await panel(page).getByRole("button", { name: "Open session" }).click();
   await expect(page.getByRole("status").filter({ hasText: "Opened" })).toHaveText("Opened Delivery API in a new terminal.");
-  await expect.poll(() => s.calls("term").map((c) => c.argv)).toEqual([["-e", "claude", "attach", JOB]]);
+  await expect.poll(() => s.calls("term").map((c) => c.argv)).toEqual([["-e", "opencode", "-s", S_API, root]]);
 });
 
 test("in a narrow window the panel is a drawer along the bottom", async ({ page }) => {
@@ -226,7 +223,7 @@ test("Enter in the finder while the panel is open puts the card clear of the pan
 test("a chip's Show on the map button puts the card clear of the open panel and focuses it", async ({ page }) => {
   await page.setViewportSize({ width: 900, height: 720 });
   const { root } = await plan();
-  await ok(root, ["mark", "needs_you"], payload("Stop", S_API, worktreeDir(root, "api")));
+  await startedIn(root, "api", S_API, "needs_you");
   const { url } = await serve(root);
   await page.goto(url);
   await page.getByRole("button", { name: "Details of Retry worker", exact: true }).click();
@@ -272,7 +269,7 @@ test("the panel names the pieces it lists as the ones it unblocks directly, besi
 });
 
 test("a failed refresh keeps the conversation on show and says so beside it", async ({ page }) => {
-  const { root, transcript } = await plan();
+  const { root } = await plan();
   const { url } = await serve(root);
   await page.goto(url);
   await page.getByRole("button", { name: "Details of Delivery API", exact: true }).click();
@@ -282,8 +279,8 @@ test("a failed refresh keeps the conversation on show and says so beside it", as
   await page.waitForTimeout(2500);
 
   await page.route("**/transcript/api", (route) => route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ error: "disk on fire" }) }));
-  const hook = () => ok(root, ["activity"], payload("Stop", S_API, worktreeDir(root, "api"), { transcript_path: transcript, last_assistant_message: `Done ${Date.now()}.` }));
-  await hook();
+  const nextEvent = () => recordIn(root, "api", S_API, { kind: "said", text: `Done ${Date.now()}.` });
+  await nextEvent();
   const notice = details.getByTestId("conversation-notice");
   await expect(notice).toHaveText("Couldn't load the conversation: disk on fire. Showing the last one loaded.");
   await expect(conversation).toHaveCount(2);
@@ -291,7 +288,7 @@ test("a failed refresh keeps the conversation on show and says so beside it", as
 
   await page.unroute("**/transcript/api");
   await page.waitForTimeout(2500);
-  await hook();
+  await nextEvent();
   await expect(notice).toHaveCount(0);
   await expect(conversation).toHaveCount(2);
 });

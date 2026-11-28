@@ -1,18 +1,20 @@
 import type { ChildProcess } from "node:child_process";
-import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import {
+  type OpenCodeConfig,
   activityPath,
   cli,
   freePort,
   graphPath,
   health,
   ok,
-  payload,
   readActivity,
   readGraph,
+  recordIn,
+  sessionStubs,
   startServe,
   stopServe,
   tempDir,
@@ -21,14 +23,8 @@ import {
   worktreeDir,
 } from "./helpers.js";
 
-const S1 = "44444444-4444-4444-8444-444444444444";
-const S2 = "77777777-7777-4777-8777-777777777777";
-
-function toolCall(event: string, id: string, root: string, tool_name: string, arg: string): string {
-  const cwd = worktreeDir(root, id);
-  const tool_input = tool_name === "Read" ? { file_path: join(cwd, arg) } : { command: arg };
-  return payload(event, S1, cwd, { tool_name, tool_input });
-}
+const S1 = "ses_server1";
+const S2 = "ses_server2";
 
 const servers: ChildProcess[] = [];
 const detachedPids: number[] = [];
@@ -42,9 +38,9 @@ afterEach(async () => {
   }
 });
 
-async function serve(root: string): Promise<number> {
+async function serve(root: string, env: Record<string, string> = {}): Promise<number> {
   const port = await freePort();
-  servers.push(await startServe(root, port));
+  servers.push(await startServe(root, port, env));
   return port;
 }
 
@@ -132,7 +128,7 @@ describe("serve", () => {
     const events = await subscribe(port);
     try {
       expect(await events.next()).toEqual(readGraph(root));
-      await ok(root, ["mark", "building"], payload("UserPromptSubmit", S1, worktreeDir(root, "a")));
+      await recordIn(root, "a", S1, { kind: "working" });
       const next = (await events.next()) as ReturnType<typeof readGraph>;
       expect(next).toEqual(readGraph(root));
       expect(next.nodes[0]).toMatchObject({ id: "a", status: "building", session_id: S1 });
@@ -156,8 +152,8 @@ describe("serve", () => {
   test("/events sends every current activity on connect, then each change", async () => {
     const root = await repoWithGraph();
     await ok(root, ["add", "b", "--title", "B", "--mode", "build"]);
-    await ok(root, ["activity"], payload("UserPromptSubmit", S1, worktreeDir(root, "a")));
-    await ok(root, ["activity"], payload("Stop", S2, worktreeDir(root, "b"), { last_assistant_message: "Done." }));
+    await recordIn(root, "a", S1, { kind: "working" });
+    await recordIn(root, "b", S2, { kind: "said", text: "Done." });
     const port = await serve(root);
     const events = await subscribe(port);
     try {
@@ -168,7 +164,7 @@ describe("serve", () => {
           { id: "b", ...readActivity(root, "b") },
         ]),
       );
-      await ok(root, ["activity"], toolCall("PreToolUse", "a", root, "Read", "README.md"));
+      await recordIn(root, "a", S1, { kind: "tool", tool: "read", input: { filePath: join(worktreeDir(root, "a"), "README.md") } });
       expect(await events.activity()).toEqual({ id: "a", ...readActivity(root, "a"), kind: "tool", text: "Reading README.md" });
     } finally {
       events.close();
@@ -181,7 +177,7 @@ describe("serve", () => {
     const events = await subscribe(port);
     try {
       await events.next();
-      await ok(root, ["activity"], toolCall("PermissionRequest", "a", root, "Bash", "ls"));
+      await recordIn(root, "a", S1, { kind: "permission", tool: "shell", input: { command: "ls" }, action: "bash", resources: ["ls"] });
       expect(await events.activity()).toMatchObject({ id: "a", kind: "permission", session_id: S1 });
     } finally {
       events.close();
@@ -190,7 +186,7 @@ describe("serve", () => {
 
   test("/events says an activity is gone when its file is deleted", async () => {
     const root = await repoWithGraph();
-    await ok(root, ["activity"], payload("UserPromptSubmit", S1, worktreeDir(root, "a")));
+    await recordIn(root, "a", S1, { kind: "working" });
     const port = await serve(root);
     const events = await subscribe(port);
     try {
@@ -206,35 +202,10 @@ describe("serve", () => {
     const root = await repoWithGraph();
     const port = await serve(root);
     expect(await (await fetch(`http://127.0.0.1:${port}/activity`)).json()).toEqual([]);
-    await ok(root, ["activity"], payload("UserPromptSubmit", S1, worktreeDir(root, "a")));
+    await recordIn(root, "a", S1, { kind: "tool", tool: "shell", input: { command: "ls" } });
     const res = await fetch(`http://127.0.0.1:${port}/activity`);
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual([{ id: "a", ...readActivity(root, "a") }]);
-  });
-
-  test("/activity and /events never send the recorded transcript path", async () => {
-    const root = await repoWithGraph();
-    const transcript = join(tempDir(), "session.jsonl");
-    const hook = (event: string, extra: Record<string, unknown> = {}) =>
-      ok(root, ["activity"], payload(event, S1, worktreeDir(root, "a"), { transcript_path: transcript, ...extra }));
-    /** The record on disk keeps the path, for /transcript, and clients get the rest. */
-    const sent = () => {
-      const { transcript: recorded, ...rest } = readActivity(root, "a")!;
-      expect(recorded).toBe(transcript);
-      return { id: "a", ...rest };
-    };
-    await hook("UserPromptSubmit");
-    const port = await serve(root);
-    const events = await subscribe(port);
-    try {
-      expect(await events.activity()).toEqual(sent());
-      await hook("PreToolUse", { tool_name: "Bash", tool_input: { command: "ls" } });
-      expect(await events.activity()).toEqual(sent());
-    } finally {
-      events.close();
-    }
-    const res = await fetch(`http://127.0.0.1:${port}/activity`);
-    expect(await res.json()).toEqual([sent()]);
   });
 
   test("serves the built viewer at / and for unknown page paths", async () => {
@@ -298,56 +269,83 @@ function get(port: number, path: string, host: string | null = `127.0.0.1:${port
   });
 }
 
-const FIXTURE = new URL("./fixtures/transcripts/bg-touch-spike.jsonl", import.meta.url);
+const T0 = Date.parse("2026-11-28T10:00:00.000Z");
+/** Two messages of a session, newest first, as GET /api/session/<id>/message lists them. */
+const LISTED = [
+  { id: "msg_2", type: "assistant", content: [{ type: "tool", name: "shell", state: { input: { command: "touch spike.txt", description: "Create spike.txt" } } }], time: { created: T0 + 2000 } },
+  { id: "msg_1", type: "user", text: "Use the shell tool to run: touch spike.txt. Then reply done.", time: { created: T0 } },
+];
 const SPIKE = [
-  { role: "user", text: "Use the Bash tool to run: touch spike.txt. Then reply done.", at: "2026-11-27T13:26:59.760Z" },
-  { role: "tool", text: "Create spike.txt in the current worktree and confirm it exists", at: "2026-11-27T13:27:02.266Z" },
+  { role: "user", text: "Use the shell tool to run: touch spike.txt. Then reply done.", at: "2026-11-28T10:00:00.000Z" },
+  { role: "tool", text: "Create spike.txt", at: "2026-11-28T10:00:02.000Z" },
 ];
 
-/** A repo whose thread a has activity that names a copy of the captured transcript. */
-async function repoWithTranscript(): Promise<{ root: string; transcript: string }> {
+/** A repo whose thread a runs in session S1, served with a stub opencode that lists S1's messages. */
+async function repoWithSession(config: OpenCodeConfig = { messages: { [S1]: LISTED } }) {
   const root = await repoWithGraph();
-  const transcript = join(tempDir(), "session.jsonl");
-  copyFileSync(FIXTURE, transcript);
-  await ok(root, ["activity"], payload("UserPromptSubmit", S1, worktreeDir(root, "a"), { transcript_path: transcript }));
-  return { root, transcript };
+  await recordIn(root, "a", S1, { kind: "working" });
+  const s = sessionStubs({ opencode: config });
+  const port = await serve(root, s.env);
+  const asked = () => s.api().map((c) => `${c.method} ${c.path}`);
+  return { root, s, port, asked };
 }
 
 describe("GET /transcript/<id>", () => {
-  test("answers the latest messages of the transcript the piece's activity recorded, with no CORS header", async () => {
-    const { root } = await repoWithTranscript();
-    const r = await get(await serve(root), "/transcript/a");
+  test("answers the latest messages of the session the graph records on the piece, with no CORS header", async () => {
+    const { root, s, port, asked } = await repoWithSession();
+    const r = await get(port, "/transcript/a");
     expect(r).toMatchObject({ status: 200, body: { messages: SPIKE } });
     expect(r.headers["content-type"]).toBe("application/json");
     expect(r.headers["access-control-allow-origin"]).toBeUndefined();
+    expect(asked()).toEqual([`get /api/session/${S1}/message?limit=100&order=desc`]);
+    expect(s.api()[0]!.cwd).toBe(root);
   });
 
-  test("reads the file on each request, so a new line shows up", async () => {
-    const { root, transcript } = await repoWithTranscript();
-    const port = await serve(root);
-    const line = { type: "assistant", isSidechain: false, timestamp: "2026-11-27T13:27:03.000Z", message: { content: [{ type: "text", text: "done" }] } };
-    appendFileSync(transcript, JSON.stringify(line) + "\n");
+  test("asks the service on each request, so a new message shows up", async () => {
+    const { s, port } = await repoWithSession();
+    expect((await get(port, "/transcript/a")).body).toEqual({ messages: SPIKE });
+    const reply = { id: "msg_3", type: "assistant", content: [{ type: "text", text: "done" }], time: { created: T0 + 3000 } };
+    s.set({ messages: { [S1]: [reply, ...LISTED] } });
     expect((await get(port, "/transcript/a")).body).toEqual({
-      messages: [...SPIKE, { role: "assistant", text: "done", at: "2026-11-27T13:27:03.000Z" }],
+      messages: [...SPIKE, { role: "assistant", text: "done", at: "2026-11-28T10:00:03.000Z" }],
     });
   });
 
-  test("is 404 when no transcript is recorded, or the recorded file is gone", async () => {
-    const root = await repoWithGraph();
+  test("is 404 when the piece has no session yet, and for a head or an unknown id, without asking the service", async () => {
+    const { root, port, asked } = await repoWithSession();
     await ok(root, ["add", "b", "--title", "B", "--mode", "build"]);
-    await ok(root, ["add", "c", "--title", "C", "--mode", "build"]);
-    await ok(root, ["activity"], payload("UserPromptSubmit", S1, worktreeDir(root, "b")));
-    const gone = join(tempDir(), "gone.jsonl");
-    await ok(root, ["activity"], payload("UserPromptSubmit", S2, worktreeDir(root, "c"), { transcript_path: gone }));
-    const port = await serve(root);
-    for (const id of ["a", "b", "c", "missing"]) {
-      expect(await get(port, `/transcript/${id}`), id).toMatchObject({ status: 404, body: { error: expect.any(String) } });
-    }
+    await ok(root, ["add", "h", "--kind", "head", "--title", "H"]);
+    expect(await get(port, "/transcript/b")).toMatchObject({ status: 404, body: { error: "no conversation recorded for b yet" } });
+    for (const id of ["h", "missing"]) expect(await get(port, `/transcript/${id}`), id).toMatchObject({ status: 404, body: { error: expect.any(String) } });
+    expect(asked()).toEqual([]);
   });
 
-  test("answers localhost too, and refuses any other Host, as goto does", async () => {
-    const { root } = await repoWithTranscript();
-    const port = await serve(root);
+  test("is 404 when the service no longer has the session", async () => {
+    const { port } = await repoWithSession({ messages: {} });
+    expect(await get(port, "/transcript/a")).toEqual(expect.objectContaining({ status: 404, body: { error: "the session for a is gone" } }));
+  });
+
+  test("is 502 with the service's message when it fails otherwise, or when there is no opencode to ask", async () => {
+    const { port } = await repoWithSession({ messagesError: "database is locked" });
+    expect(await get(port, "/transcript/a")).toMatchObject({
+      status: 502,
+      body: { error: `opencode api get /api/session/${S1}/message?limit=100&order=desc failed: database is locked` },
+    });
+
+    const root = await repoWithGraph();
+    await recordIn(root, "a", S1, { kind: "working" });
+    const bare = await serve(root, sessionStubs({}).env);
+    expect(await get(bare, "/transcript/a")).toMatchObject({ status: 502, body: { error: expect.stringMatching(/could not run opencode/) } });
+  });
+
+  test("is 404 when there is no graph", async () => {
+    const root = tempRepo();
+    const port = await serve(root, sessionStubs({ opencode: {} }).env);
+    expect(await get(port, "/transcript/a")).toMatchObject({ status: 404, body: { error: expect.stringMatching(/atree init/) } });
+  });
+
+  test("answers localhost too, and refuses any other Host, as goto does, without asking the service", async () => {
+    const { port, asked } = await repoWithSession();
     expect((await get(port, "/transcript/a", `localhost:${port}`)).status).toBe(200);
     for (const host of [`evil.example:${port}`, `127.0.0.1:${port + 1}`, "127.0.0.1"]) {
       const r = await get(port, "/transcript/a", host);
@@ -358,20 +356,19 @@ describe("GET /transcript/<id>", () => {
     const noHost = await get(port, "/transcript/a", null);
     expect(noHost.status).toBe(400);
     expect(JSON.stringify(noHost.body)).not.toContain("spike");
+    expect(asked()).toHaveLength(1);
   });
 
-  test("never reads a path from the request", async () => {
-    const { root } = await repoWithTranscript();
-    const other = join(tempDir(), "other.jsonl");
-    const secret = { type: "user", timestamp: "2026-11-27T13:00:00.000Z", message: { content: "the other session's secret" } };
-    writeFileSync(other, JSON.stringify(secret) + "\n");
-    const port = await serve(root);
-    for (const path of [`/transcript/a?path=${encodeURIComponent(other)}`, `/transcript/a?transcript=${encodeURIComponent(other)}`]) {
+  test("never asks for a session the request names", async () => {
+    const secret = [{ id: "msg_9", type: "user", text: "the other session's secret", time: { created: T0 } }];
+    const { port, asked } = await repoWithSession({ messages: { [S1]: LISTED, [S2]: secret } });
+    for (const path of [`/transcript/a?session=${S2}`, `/transcript/a?sessionID=${S2}`, `/transcript/a?limit=1000`]) {
       expect((await get(port, path)).body, path).toEqual({ messages: SPIKE });
     }
-    for (const path of [`/transcript/${encodeURIComponent(other)}`, "/transcript/..%2F..%2Fetc%2Fpasswd", "/transcript/a/extra", "/transcript/"]) {
+    for (const path of [`/transcript/${S2}`, "/transcript/..%2F..%2Fetc%2Fpasswd", "/transcript/a/extra", "/transcript/", `/transcript/a%2F..%2F${S2}`]) {
       expect((await get(port, path)).status, path).toBe(400);
     }
+    expect(new Set(asked())).toEqual(new Set([`get /api/session/${S1}/message?limit=100&order=desc`]));
   });
 });
 

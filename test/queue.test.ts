@@ -2,9 +2,9 @@ import { describe, expect, test } from "vitest";
 import { type Launch, claim, release } from "../src/launch.js";
 import { type NodeId, parseGraph } from "../src/schema.js";
 import * as store from "../src/store.js";
-import { type LaunchStubs, cli, graphText, launchStubs, node, ok, payload, readGraph, tempRepo, worktreeDir } from "./helpers.js";
+import { type LaunchStubs, cli, graphText, launchStubs, node, ok, readGraph, recordIn, startedIn, tempRepo } from "./helpers.js";
 
-const S1 = "11111111-1111-4111-8111-111111111111";
+const S1 = "ses_plugin1";
 
 const T = "2026-11-27T10:00:00.000Z";
 const thread = (id: string, mode = "build") => ({
@@ -43,10 +43,9 @@ async function plan(pieces: [id: string, mode: "build" | "discuss", after?: stri
 }
 
 const run = (root: string, s: LaunchStubs, ...args: string[]) => cli(root, args, undefined, s.env);
-const started = (s: LaunchStubs) => [
-  ...s.calls("claude").map((c) => c.argv[c.argv.indexOf("-n") + 1]),
-  ...s.calls("tmux").filter((c) => c.argv[0] !== "has-session").map((c) => c.argv[c.argv.indexOf("-n") + 1]),
-];
+/** The pieces whose sessions the stub service created, in order. */
+const started = (s: LaunchStubs) => s.api().filter((c) => c.method === "post" && c.path === "/api/session").map((c) => (c.data as { title: string }).title);
+const prompts = (s: LaunchStubs) => s.api().filter((c) => c.method === "post" && c.path.endsWith("/prompt"));
 
 describe("atree build and unbuild", () => {
   test("build starts what it can now and keeps the rest in the queue, in the order given", async () => {
@@ -155,7 +154,7 @@ describe("the pump", () => {
     const s = launchStubs();
     const root = await plan([["a", "build"], ["b", "build"]]);
     expect((await run(root, s, "build", "--all")).code).toBe(0);
-    await ok(root, ["mark", "needs_you"], payload("Stop", S1, worktreeDir(root, "a")));
+    await startedIn(root, "a", node(root, "a").session_id!, "needs_you");
     expect(node(root, "a").status).toBe("needs_you");
     expect((await run(root, s, "pump")).code).toBe(0);
     expect(started(s)).toEqual(["a"]);
@@ -181,7 +180,7 @@ describe("the pump", () => {
     expect(started(s)).toEqual(["a", "b"]);
   });
 
-  test("done starts the next ready piece, which is building before any hook fires", async () => {
+  test("done starts the next ready piece, which is building with its session recorded", async () => {
     const s = launchStubs();
     const root = await plan([["a", "build"], ["b", "build", "a"], ["c", "build"]]);
     expect((await run(root, s, "build", "--all", "--max", "1")).code).toBe(0);
@@ -191,17 +190,17 @@ describe("the pump", () => {
     expect(r.code, r.stderr).toBe(0);
     expect(r.stdout).toContain("atree: started b (build queue)");
     expect(started(s)).toEqual(["a", "b"]);
-    expect(node(root, "b")).toMatchObject({ status: "building", session_id: null });
-    expect(s.calls("claude")[1]!.argv.at(-1)).toContain("A is built.");
+    expect(node(root, "b")).toMatchObject({ status: "building", session_id: "ses_test2" });
+    expect((prompts(s)[1]!.data as { text: string }).text).toContain("A is built.");
     expect(readGraph(root).build_queue).toEqual(["c"]);
   });
 
   test("a failed spawn puts the piece back in the queue as queued", async () => {
-    const failing = launchStubs({ claudeExit: 3 });
+    const failing = launchStubs({ opencode: { failCreate: true, failMessage: "the service is down" } });
     const root = await plan([["a", "build"], ["b", "build"]]);
     const r = await run(root, failing, "build", "--all");
     expect(r.code).toBe(1);
-    expect(r.stderr).toMatch(/could not start a: claude exited 3/);
+    expect(r.stderr).toMatch(/could not start a: opencode api post \/api\/session failed: the service is down/);
     expect(node(root, "a")).toMatchObject({ status: "queued", session_id: null });
     expect(readGraph(root).build_queue).toEqual(["a", "b"]);
 
@@ -212,11 +211,11 @@ describe("the pump", () => {
   });
 
   test("a piece that keeps failing goes to the back, and the next ready piece starts in the same pump", async () => {
-    const s = launchStubs({ claudeFailFor: "a" });
+    const s = launchStubs({ opencode: { failFor: "a", failMessage: "no" } });
     const root = await plan([["a", "build"], ["b", "build"]]);
     const r = await run(root, s, "build", "a", "b");
     expect(r.code).toBe(1);
-    expect(r.stderr).toMatch(/could not start a: claude exited 3; it is back at the end of the build queue/);
+    expect(r.stderr).toMatch(/could not start a: opencode api post \/api\/session failed: no; it is back at the end of the build queue/);
     expect(started(s)).toEqual(["a", "b"]);
     expect(node(root, "b").status).toBe("building");
     expect(node(root, "a")).toMatchObject({ status: "queued", session_id: null });
@@ -237,7 +236,7 @@ describe("the pump", () => {
     const root = await plan([["x", "build"], ["a", "build"]]);
     expect((await run(root, s, "build", "x", "a", "--max", "1")).code).toBe(0);
     expect(readGraph(root).build_queue).toEqual(["a"]);
-    const r = await run(root, launchStubs({ claudeExit: 3 }), "launch", "a");
+    const r = await run(root, launchStubs({ opencode: { failCreate: true } }), "launch", "a");
     expect(r.code).toBe(1);
     expect(node(root, "a").status).toBe("queued");
     expect(readGraph(root).build_queue).toEqual(["a"]);
@@ -257,7 +256,7 @@ describe("the pump", () => {
     const s = launchStubs();
     const root = await plan([["a", "build"], ["b", "build"]]);
     expect((await run(root, s, "build", "--all")).code).toBe(0);
-    const r = await run(root, launchStubs({ claudeExit: 3 }), "done", "a");
+    const r = await run(root, launchStubs({ opencode: { failCreate: true } }), "done", "a");
     expect(r.code).toBe(0);
     expect(r.stderr).toMatch(/could not start b/);
     expect(node(root, "a").status).toBe("done");
@@ -266,18 +265,45 @@ describe("the pump", () => {
 });
 
 describe("releasing a claim after a failed start", () => {
-  test("leaves alone a piece whose session a hook already reached", async () => {
-    const root = await plan([["a", "build"]]);
+  function claimed(root: string, id: string): Launch {
     let plan_!: Launch;
     store.update(root, (g) => {
-      const claimed = claim(root, g, "a" as NodeId);
-      plan_ = claimed.launch;
-      return claimed.graph;
+      const next = claim(root, g, id as NodeId);
+      plan_ = next.launch;
+      return next.graph;
     });
-    await ok(root, ["mark", "building"], payload("UserPromptSubmit", S1, worktreeDir(root, "a")));
-    const back = release(root, [plan_], true);
+    return plan_;
+  }
+
+  test("returns a claimed piece with no session to queued, and with requeue to the back of the queue", async () => {
+    const root = await plan([["a", "build"], ["b", "build"], ["c", "build"]]);
+    store.update(root, (g) => ({ ...g, build_queue: ["c" as NodeId] }));
+    const a = claimed(root, "a");
+    expect(node(root, "a")).toMatchObject({ status: "building", session_id: null });
+    expect(release(root, [a], false).released).toEqual(["a"]);
+    expect(node(root, "a")).toMatchObject({ status: "queued", session_id: null });
+    expect(readGraph(root).build_queue).toEqual(["c"]);
+
+    const b = claimed(root, "b");
+    expect(release(root, [b], true).released).toEqual(["b"]);
+    expect(readGraph(root).build_queue).toEqual(["c", "b"]);
+  });
+
+  test("leaves alone a piece whose session started, as start or the plugin recorded it", async () => {
+    const root = await plan([["a", "build"]]);
+    const a = claimed(root, "a");
+    await recordIn(root, "a", S1, { kind: "working" });
+    const back = release(root, [a], true);
     expect(back.released).toEqual([]);
     expect(node(root, "a")).toMatchObject({ status: "building", session_id: S1 });
     expect(readGraph(root).build_queue ?? []).toEqual([]);
+  });
+
+  test("leaves alone a piece that finished, or was taken back by hand, in the meantime", async () => {
+    const root = await plan([["a", "build"]]);
+    const a = claimed(root, "a");
+    await ok(root, ["done", "a"]);
+    expect(release(root, [a], true).released).toEqual([]);
+    expect(node(root, "a").status).toBe("done");
   });
 });

@@ -8,7 +8,29 @@ import { fileURLToPath } from "node:url";
 
 export const CLI = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 
-export const ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
+/**
+ * A folder of stand-ins that fail for opencode, claude and tmux, first on every test's PATH, so a command a test runs
+ * without stubs can never reach the user's OpenCode service, Claude Code or tmux server.
+ */
+const GUARD = (() => {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "atree-guard-")));
+  for (const tool of ["opencode", "claude", "tmux"]) {
+    const file = join(dir, tool);
+    writeFileSync(file, `#!/bin/sh\nprintf '%s\\n' '{"message":"${tool} is not stubbed in this test"}'\necho "HTTP 500" >&2\nexit 1\n`);
+    chmodSync(file, 0o755);
+  }
+  return dir;
+})();
+
+/** The variables that tie a process to the session or terminal the tests run in. */
+const NESTING = ["TMUX", "TMUX_PANE", "OPENCODE_SESSION_ID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "ATREE_MODEL", "ATREE_TERMINAL", "ATREE_PORT"];
+
+export const ENV: Record<string, string | undefined> = {
+  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !NESTING.includes(k))),
+  PATH: `${GUARD}${delimiter}${process.env.PATH ?? ""}`,
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+};
 
 export type Result = { code: number | null; stdout: string; stderr: string };
 
@@ -84,57 +106,38 @@ export function node(root: string, id: string): RawNode {
   return n;
 }
 
-export function payload(event: string, sessionId: string, cwd: string, extra: Record<string, unknown> = {}): string {
-  return JSON.stringify({ session_id: sessionId, cwd, hook_event_name: event, ...extra });
-}
-
 export function worktreeDir(root: string, id: string): string {
-  return join(root, ".claude", "worktrees", id);
+  return join(root, ".atree", "worktrees", id);
 }
 
-export type HooksFile = { hooks: Record<string, { matcher?: string; hooks: { type: string; command: string; async?: boolean; asyncRewake?: boolean; timeout?: number }[] }[]> };
-/** `async`: the hook runs in the background, as `async` and `asyncRewake` hooks do. `rewake`: it may run until it wakes the session. */
-export type HookCommand = { command: string; async: boolean; rewake: boolean };
+/** A session event as the plugin sends it to `atree record`. */
+export type SessionEvent =
+  | { kind: "tool"; tool: string; input: Record<string, unknown> }
+  | { kind: "permission"; tool: string; input: Record<string, unknown>; action: string; resources: string[] }
+  | { kind: "question" }
+  | { kind: "said"; text: string }
+  | { kind: "working"; text?: string | undefined };
 
-export const pluginHooks: HooksFile = JSON.parse(
-  readFileSync(fileURLToPath(new URL("../plugin/hooks/hooks.json", import.meta.url)), "utf8"),
-);
-
-/** Every command hooks.json runs for a payload. A matcher tests notification_type on Notification and tool_name on tool events. */
-export function hookCommands(
-  file: HooksFile,
-  raw: { hook_event_name: string; notification_type?: string; tool_name?: string },
-): HookCommand[] {
-  const target = raw.notification_type ?? raw.tool_name ?? "";
-  return (file.hooks[raw.hook_event_name] ?? [])
-    .filter((e) => e.matcher === undefined || new RegExp(`^(${e.matcher})$`).test(target))
-    .flatMap((e) => e.hooks.map((h) => ({ command: h.command, async: h.async === true || h.asyncRewake === true, rewake: h.asyncRewake === true })));
+/** The JSON the plugin pipes to `atree record`: one event of one session. */
+export function recorded(sessionId: string, cwd: string, event: SessionEvent, at = new Date().toISOString()): string {
+  return JSON.stringify({ session_id: sessionId, cwd, at, event });
 }
 
-const PLUGIN_CLI = 'node "${CLAUDE_PLUGIN_ROOT}/bin/atree" ';
-
-/** The hooks a replay runs to its end: a rewake hook waits for pieces to finish, so a replay that ran it could hang. */
-export function replayable(commands: HookCommand[]): HookCommand[] {
-  return commands.filter((c) => !c.rewake);
+/** Records an event of a session in a piece's worktree, as the plugin would, and fails the test when record does not exit 0. */
+export function recordIn(root: string, id: string, sessionId: string, event: SessionEvent, at?: string): Promise<Result> {
+  return ok(root, ["record"], recorded(sessionId, worktreeDir(root, id), event, at));
 }
 
-/** The CLI arguments of each plugin hook command a replay runs, so tests can run them through the built CLI. */
-export function hookArgs(raw: { hook_event_name: string; notification_type?: string; tool_name?: string }): string[][] {
-  return replayable(hookCommands(pluginHooks, raw)).map(({ command }) => {
-    if (!command.startsWith(PLUGIN_CLI)) throw new Error(`hooks.json command does not run the plugin's CLI: ${command}`);
-    return command.slice(PLUGIN_CLI.length).split(" ");
-  });
-}
-
-export function hookMarkArgs(raw: { hook_event_name: string; notification_type?: string }): string[] | null {
-  return hookArgs(raw).find((args) => args[0] === "mark") ?? null;
+/** Gives a thread a session, as the plugin's first events would: `building` from a working event, `needs_you` from its last words. */
+export function startedIn(root: string, id: string, sessionId: string, status: "building" | "needs_you" = "building"): Promise<Result> {
+  return recordIn(root, id, sessionId, status === "building" ? { kind: "working" } : { kind: "said", text: "Done for now." });
 }
 
 export function activityPath(root: string, id: string): string {
   return join(root, ".atree", "activity", `${id}.json`);
 }
 
-export function readActivity(root: string, id: string): { session_id: string; at: string; kind: string; text: string; transcript?: string } | null {
+export function readActivity(root: string, id: string): { session_id: string; at: string; kind: string; text: string } | null {
   return existsSync(activityPath(root, id)) ? JSON.parse(readFileSync(activityPath(root, id), "utf8")) : null;
 }
 
@@ -197,21 +200,128 @@ export function stopServe(child: ChildProcess): Promise<void> {
 export type StubReplies = Record<string, { stdout?: string; exit?: number }>;
 export type StubCall = { argv: string[]; cwd: string };
 
-/** The tools `goto` may run. Under a goto stub env each one is a stub or missing, never the real program. */
-const SESSION_TOOLS = ["tmux", "claude", "ps", "hyprctl", "xdg-terminal-exec", "term"] as const;
+/**
+ * How the stub `opencode` answers `opencode api`. It reads this from a file on each run, so a test can change it while
+ * a server it started keeps running. A failure exits 1 with the service's JSON body on stdout and `HTTP 500` on stderr.
+ */
+export type OpenCodeConfig = {
+  /** POST /api/session fails. */
+  failCreate?: boolean;
+  /** POST .../prompt fails: every prompt, or only prompts with this delivery. */
+  failPrompt?: boolean | "steer" | "queue";
+  /** Every call fails whose session title, or whose folder's name, is this. */
+  failFor?: string;
+  /** The message a failure carries. */
+  failMessage?: string;
+  /** What GET /api/session/<id>/message lists, newest first, by session id. A session with no entry is not found. */
+  messages?: Record<string, unknown[]>;
+  /** GET .../message fails with this message, for every session. */
+  messagesError?: string;
+  /** The stub leaves a child running that holds its stdout and stderr open, as a service it starts might. */
+  leavesChild?: boolean;
+};
+
+/** One `opencode api` call the stub answered, with the JSON it was sent. */
+export type ApiCall = { method: string; path: string; data: unknown; cwd: string; envKeys: string[] };
+
+/** A stub `opencode` that logs each run and answers `opencode api` the way the OpenCode service does. */
+function writeOpenCodeStub(dir: string, config: OpenCodeConfig): { set: (c: OpenCodeConfig) => void } {
+  const configFile = join(dir, "opencode.config.json");
+  const set = (c: OpenCodeConfig) => writeFileSync(configFile, JSON.stringify(c));
+  set(config);
+  const file = join(dir, "opencode");
+  writeFileSync(
+    file,
+    `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+const argv = process.argv.slice(2);
+fs.appendFileSync(${JSON.stringify(join(dir, "opencode.log"))}, JSON.stringify({ argv, cwd: process.cwd(), envKeys: Object.keys(process.env) }) + "\\n");
+const cfg = JSON.parse(fs.readFileSync(${JSON.stringify(configFile)}, "utf8"));
+if (cfg.leavesChild) require("node:child_process").spawn("sleep", ["30"], { detached: true, stdio: ["ignore", "inherit", "inherit"] }).unref();
+const answer = (body) => {
+  if (body !== undefined) process.stdout.write(JSON.stringify(body) + "\\n");
+  process.exit(0);
+};
+const fail = (message) => {
+  process.stdout.write(JSON.stringify({ name: "UnknownError", message }) + "\\n");
+  process.stderr.write("HTTP 500\\n");
+  process.exit(1);
+};
+if (argv[0] !== "api") process.exit(0);
+const [, method, url] = argv;
+const data = argv[3] === "--data" ? JSON.parse(argv[4]) : undefined;
+const failMessage = cfg.failMessage ?? "the stub service refused it";
+if (cfg.failFor !== undefined && ((data && data.title === cfg.failFor) || path.basename(process.cwd()) === cfg.failFor)) fail(failMessage);
+if (method === "post" && url === "/api/session") {
+  if (cfg.failCreate) fail(failMessage);
+  const ids = ${JSON.stringify(join(dir, "opencode.ids"))};
+  fs.mkdirSync(ids, { recursive: true });
+  for (let n = 1; ; n++) {
+    try {
+      fs.mkdirSync(path.join(ids, String(n)));
+    } catch {
+      continue;
+    }
+    answer({ data: { id: "ses_test" + n, title: data.title, location: data.location } });
+  }
+}
+const m = /^\\/api\\/session\\/([^/?]+)(\\/[^?]*)?(\\?.*)?$/.exec(url ?? "");
+if (!m) fail("no route " + method + " " + url);
+const sid = decodeURIComponent(m[1]);
+if (method === "post" && m[2] === "/prompt") {
+  if (cfg.failPrompt === true || cfg.failPrompt === data.delivery) fail(failMessage);
+  answer({ data: { id: "msg_test", sessionID: sid } });
+}
+if (method === "delete" && m[2] === undefined) answer(undefined);
+if (method === "get" && m[2] === "/message") {
+  if (cfg.messagesError !== undefined) fail(cfg.messagesError);
+  const list = (cfg.messages ?? {})[sid];
+  if (list === undefined) fail("Session not found: " + sid);
+  answer({ data: list });
+}
+fail("no route " + method + " " + url);
+`,
+  );
+  chmodSync(file, 0o755);
+  return { set };
+}
+
+function readLog<T>(file: string): T[] {
+  return existsSync(file)
+    ? readFileSync(file, "utf8")
+        .trim()
+        .split("\n")
+        .map((l) => JSON.parse(l) as T)
+    : [];
+}
+
+/** The `opencode api` calls a stub folder's opencode answered, in order. */
+function apiCalls(dir: string): ApiCall[] {
+  return readLog<LaunchCall>(join(dir, "opencode.log")).flatMap(({ argv, cwd, envKeys }) => {
+    if (argv[0] !== "api") return [];
+    const data = argv[3] === "--data" ? JSON.parse(argv[4]!) : undefined;
+    return [{ method: argv[1]!, path: argv[2]!, data, cwd, envKeys }];
+  });
+}
+
+/** The tools `goto` and the server may run. Under a goto stub env each one is a stub or missing, never the real program. */
+const SESSION_TOOLS = ["tmux", "opencode", "ps", "hyprctl", "xdg-terminal-exec", "term"] as const;
 export type SessionTool = (typeof SESSION_TOOLS)[number];
 
 /**
- * Stub programs that log their argv and answer from `replies`, on a PATH that holds only the stubs and git,
- * so the real tmux, claude, ps, Hyprland and terminal cannot run. Throws when any tool resolves outside the stub folder.
+ * Stub programs that log their argv and answer from `replies`, on a PATH that holds only the stubs, git and node,
+ * so the real tmux, opencode, ps, Hyprland and terminal cannot run. `opencode` takes an OpenCodeConfig and answers
+ * `opencode api`. Throws when any tool resolves outside the stub folder.
  */
 export function sessionStubs(
-  tools: Partial<Record<SessionTool, StubReplies>>,
+  tools: Partial<Record<Exclude<SessionTool, "opencode">, StubReplies>> & { opencode?: OpenCodeConfig },
   env: { TMUX?: string; ATREE_TERMINAL?: string; HYPRLAND_INSTANCE_SIGNATURE?: string } = {},
-): { env: Record<string, string>; calls: (tool: SessionTool) => StubCall[] } {
+): { env: Record<string, string>; calls: (tool: SessionTool) => StubCall[]; api: () => ApiCall[]; set: (c: OpenCodeConfig) => void } {
   const dir = tempDir();
   const log = (tool: string) => join(dir, `${tool}.log`);
-  for (const [tool, replies] of Object.entries(tools)) {
+  const { opencode, ...rest } = tools;
+  for (const [tool, replies] of Object.entries(rest)) {
     const file = join(dir, tool);
     writeFileSync(
       file,
@@ -227,7 +337,10 @@ process.exit(reply.exit ?? 0);
     );
     chmodSync(file, 0o755);
   }
+  const stub = opencode === undefined ? { set: () => {} } : writeOpenCodeStub(dir, opencode);
   symlinkSync(execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim(), join(dir, "git"));
+  // The plugin and the stubs run node by name.
+  symlinkSync(process.execPath, join(dir, "node"));
 
   const full = {
     PATH: dir,
@@ -241,27 +354,9 @@ process.exit(reply.exit ?? 0);
     const expected = tool in tools ? join(dir, tool) : null;
     if (found !== expected) throw new Error(`${tool} resolves to ${found ?? "nothing"}, expected ${expected ?? "nothing"}`);
   }
-  const calls = (tool: SessionTool): StubCall[] =>
-    existsSync(log(tool))
-      ? readFileSync(log(tool), "utf8")
-          .trim()
-          .split("\n")
-          .map((l) => JSON.parse(l) as StubCall)
-      : [];
-  return { env: full, calls };
+  const calls = (tool: SessionTool): StubCall[] => readLog<StubCall>(log(tool)).map(({ argv, cwd }) => ({ argv, cwd }));
+  return { env: full, calls, api: () => apiCalls(dir), set: stub.set };
 }
-
-/** One `claude agents --json --all` background entry, in the shape Claude Code 2.1.332 prints. */
-export function backgroundAgent(name: string, id: string, state = "working", startedAt = 1795790000000, cwd = "/repo"): Record<string, unknown> {
-  return { pid: 4242, id, cwd, kind: "background", startedAt, sessionId: "11111111-1111-4111-8111-111111111111", name, status: "idle", state };
-}
-
-/** One interactive entry, as a session started in a terminal or in T3 Code shows up. */
-export function interactiveAgent(sessionId: string, pid: number): Record<string, unknown> {
-  return { pid, cwd: "/repo", kind: "interactive", startedAt: 1795790000000, sessionId, name: "some chat", status: "idle" };
-}
-
-export const agentsReply = (agents: unknown[]): StubReplies => ({ agents: { stdout: JSON.stringify(agents, null, 2) + "\n" } });
 
 const lines = (rows: (string | number)[][]) => rows.map((r) => r.join("\t") + "\n").join("");
 
@@ -288,14 +383,20 @@ export const hyprReply = (windows: [pid: number, cls: string][]): StubReplies =>
 /** One run of a launch stub: its arguments, folder, and the names of the environment variables it was given. */
 export type LaunchCall = { argv: string[]; cwd: string; envKeys: string[] };
 
+export type LaunchTool = "opencode" | "tmux" | "xdg-terminal-exec";
+
 export type LaunchStubs = {
   env: Record<string, string>;
-  calls: (tool: "claude" | "tmux") => LaunchCall[];
+  calls: (tool: LaunchTool) => LaunchCall[];
+  /** The `opencode api` calls, parsed. */
+  api: () => ApiCall[];
+  /** Changes how the stub opencode answers from now on. */
+  set: (c: OpenCodeConfig) => void;
 };
 
 /**
- * Stub claude and tmux, plus an `atree` shim, first on PATH, so launch and the build queue never start a real session
- * or touch the user's tmux server. Throws when any of them resolves elsewhere.
+ * Stub opencode, tmux and xdg-terminal-exec, plus an `atree` shim, first on PATH, so launch and the build queue never
+ * reach the OpenCode service, the user's tmux server or a real terminal. Throws when any of them resolves elsewhere.
  */
 export function launchStubs(
   opts: {
@@ -303,24 +404,19 @@ export function launchStubs(
     tmuxHasSession?: boolean;
     /** The tmux server $TMUX names is gone: tmux fails whenever $TMUX is set. */
     tmuxGone?: boolean;
-    claudeExit?: number;
-    claudeFailFor?: string;
-    claudeStderr?: string;
-    /** claude leaves a child running that holds its stderr open, as a daemon that forgets to close it would. */
-    claudeLeavesChild?: boolean;
     tmuxExit?: number;
+    opencode?: OpenCodeConfig;
   } = {},
 ): LaunchStubs {
   const dir = tempDir();
   const log = (tool: string) => join(dir, `${tool}.log`);
-  const stub = (tool: string, exit: string, stderr = "", before = "") => {
+  const stub = (tool: string, exit: string, stderr = "") => {
     const file = join(dir, tool);
     writeFileSync(
       file,
       `#!${process.execPath}
 const argv = process.argv.slice(2);
 require("node:fs").appendFileSync(${JSON.stringify(log(tool))}, JSON.stringify({ argv, cwd: process.cwd(), envKeys: Object.keys(process.env) }) + "\\n");
-${before}
 const code = ${exit};
 if (code !== 0) process.stderr.write(${JSON.stringify(stderr)});
 process.exit(code);
@@ -328,34 +424,29 @@ process.exit(code);
     );
     chmodSync(file, 0o755);
   };
-  const failFor = opts.claudeFailFor === undefined ? "false" : `argv[argv.indexOf("-n") + 1] === ${JSON.stringify(opts.claudeFailFor)}`;
-  const leaveChild = `require("node:child_process").spawn("sleep", ["30"], { detached: true, stdio: ["ignore", "ignore", "inherit"] }).unref();`;
-  stub("claude", `${failFor} ? 3 : ${opts.claudeExit ?? 0}`, opts.claudeStderr, opts.claudeLeavesChild ? leaveChild : "");
+  const { set } = writeOpenCodeStub(dir, opts.opencode ?? {});
   const gone = opts.tmuxGone ? `process.env.TMUX ? 1 : ` : "";
   stub("tmux", `${gone}argv[0] === "has-session" ? ${opts.tmuxHasSession ? 0 : 1} : ${opts.tmuxExit ?? 0}`, "no server running on /tmp/tmux-test/default\n");
+  stub("xdg-terminal-exec", "0");
   const shim = join(dir, "atree");
   writeFileSync(shim, `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(CLI)} "$@"\n`);
   chmodSync(shim, 0o755);
 
+  const tools = ["opencode", "tmux", "xdg-terminal-exec", "atree"];
   const env = {
-    PATH: `${dir}${delimiter}${process.env.PATH ?? ""}`,
+    PATH: `${dir}${delimiter}${ENV.PATH ?? ""}`,
     TMUX: opts.TMUX ?? "/tmp/tmux-test/default,1,0",
+    ATREE_TERMINAL: "",
+    HYPRLAND_INSTANCE_SIGNATURE: "",
   };
-  const resolved = execFileSync("sh", ["-c", "command -v claude; command -v tmux; command -v atree"], {
+  const resolved = execFileSync("sh", ["-c", tools.map((t) => `command -v ${t}`).join("; ")], {
     env: { ...ENV, ...env },
     encoding: "utf8",
   }).trim();
-  const expected = ["claude", "tmux", "atree"].map((t) => join(dir, t)).join("\n");
+  const expected = tools.map((t) => join(dir, t)).join("\n");
   if (resolved !== expected) throw new Error(`stubs are not first on PATH:\n${resolved}\nexpected:\n${expected}`);
 
-  const calls = (tool: string): LaunchCall[] =>
-    existsSync(log(tool))
-      ? readFileSync(log(tool), "utf8")
-          .trim()
-          .split("\n")
-          .map((l) => JSON.parse(l) as LaunchCall)
-      : [];
-  return { env, calls };
+  return { env, calls: (tool) => readLog<LaunchCall>(log(tool)), api: () => apiCalls(dir), set };
 }
 
 export type Reply = { status: number; body: unknown };

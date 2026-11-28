@@ -1,195 +1,137 @@
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { readTranscript, visibleMessages } from "../src/transcript.js";
-import { tempDir } from "./helpers.js";
+import { SHOWN, visibleMessages } from "../src/transcript.js";
 
-const FIXTURE = new URL("./fixtures/transcripts/bg-touch-spike.jsonl", import.meta.url);
-const WT = "/repo/.claude/worktrees/api";
-const AT = "2026-11-27T13:00:00.000Z";
+const WT = "/repo/.atree/worktrees/api";
+const T0 = Date.parse("2026-11-28T10:00:00.000Z");
+const at = (i: number) => new Date(T0 + i * 1000).toISOString();
 
 type Extra = Record<string, unknown>;
-const line = (type: string, content: unknown, extra: Extra = {}) =>
-  JSON.stringify({ type, isSidechain: false, timestamp: AT, message: { role: type, content }, ...extra });
-const user = (content: unknown, extra?: Extra) => line("user", content, extra);
-const assistant = (content: unknown, extra?: Extra) => line("assistant", content, extra);
-const text = (t: string) => ({ type: "text", text: t });
-const toolUse = (name: string, input: Extra) => ({ type: "tool_use", id: "toolu_1", name, input });
-const jsonl = (...lines: string[]) => lines.join("\n") + "\n";
-
-describe("visibleMessages on a captured transcript", () => {
-  test("shows the prompt and the tool call, and skips thinking, attachments and bookkeeping lines", () => {
-    const messages = visibleMessages(readFileSync(FIXTURE, "utf8"), "/tmp/tmp.FFfWyYLPiX/.claude/worktrees/spike-bg");
-    expect(messages).toEqual([
-      { role: "user", text: "Use the Bash tool to run: touch spike.txt. Then reply done.", at: "2026-11-27T13:26:59.760Z" },
-      { role: "tool", text: "Create spike.txt in the current worktree and confirm it exists", at: "2026-11-27T13:27:02.266Z" },
-    ]);
-  });
+/** Messages in the shape GET /api/session/<id>/message lists them. `i` orders them and sets their time. */
+const user = (i: number, text: string, extra: Extra = {}) => ({ id: `msg_${i}`, sessionID: "ses_api1", type: "user", text, time: { created: T0 + i * 1000 }, ...extra });
+const assistant = (i: number, content: unknown[], extra: Extra = {}) => ({
+  id: `msg_${i}`,
+  sessionID: "ses_api1",
+  type: "assistant",
+  agent: "build",
+  model: { id: "claude-opus-5-5", providerID: "anthropic" },
+  content,
+  time: { created: T0 + i * 1000, completed: T0 + i * 1000 + 500 },
+  ...extra,
 });
+const text = (t: string) => ({ type: "text", text: t });
+const reasoning = (t: string) => ({ type: "reasoning", text: t });
+const toolCall = (name: string, input: Extra, status = "completed") => ({
+  type: "tool",
+  id: "call_1",
+  name,
+  state: { status, input, ...(status === "completed" ? { output: "the tool's output", title: "t" } : {}) },
+});
+/** The service lists newest first. */
+const newestFirst = (...oldestFirst: unknown[]) => [...oldestFirst].reverse();
 
 describe("visibleMessages", () => {
-  test("keeps user and assistant text in full, paragraphs and code fences included", () => {
-    const said = "First paragraph.\n\nSecond one:\n\n```ts\nconst x = 1;\n```\n";
-    expect(visibleMessages(jsonl(user("Fix the retry cap.\nIt should be per tenant."), assistant([text(said)])), WT)).toEqual([
-      { role: "user", text: "Fix the retry cap.\nIt should be per tenant.", at: AT },
-      { role: "assistant", text: said, at: AT },
+  test("turns a session's messages, newest first, into the conversation, oldest first", () => {
+    const listed = newestFirst(
+      user(0, "Use the shell tool to run: touch spike.txt. Then reply done."),
+      assistant(1, [reasoning("The user wants a file."), toolCall("shell", { command: "touch spike.txt", description: "Create spike.txt" }), text("done")]),
+    );
+    expect(visibleMessages(listed, WT)).toEqual([
+      { role: "user", text: "Use the shell tool to run: touch spike.txt. Then reply done.", at: at(0) },
+      { role: "tool", text: "Create spike.txt", at: at(1) },
+      { role: "assistant", text: "done", at: at(1) },
     ]);
   });
 
-  test("takes content as a string or as blocks, on either side", () => {
-    expect(visibleMessages(jsonl(user([text("as blocks")]), assistant("as a string")), WT)).toEqual([
-      { role: "user", text: "as blocks", at: AT },
-      { role: "assistant", text: "as a string", at: AT },
+  test("keeps user and assistant text in full, paragraphs and code fences included", () => {
+    const said = "First paragraph.\n\nSecond one:\n\n```ts\nconst x = 1;\n```\n";
+    expect(visibleMessages(newestFirst(user(0, "Fix the retry cap.\nIt should be per tenant."), assistant(1, [text(said)])), WT)).toEqual([
+      { role: "user", text: "Fix the retry cap.\nIt should be per tenant.", at: at(0) },
+      { role: "assistant", text: said, at: at(1) },
     ]);
   });
 
   test("shows each tool call as one line in the activity's words, with paths relative to the worktree", () => {
-    const calls = assistant([
+    const calls = assistant(0, [
       text("Let me look."),
-      toolUse("Read", { file_path: `${WT}/src/retry.ts` }),
-      toolUse("Bash", { command: "npm test\nnpm run lint", description: "Run the test suite" }),
-      toolUse("Bash", { command: "git status\ngit diff" }),
-      toolUse("mcp__github__get_issue", { number: 3 }),
+      toolCall("read", { filePath: `${WT}/src/retry.ts` }),
+      toolCall("shell", { command: "npm test\nnpm run lint", description: "Run the test suite" }, "running"),
+      toolCall("shell", { command: "git status\ngit diff" }, "pending"),
+      toolCall("github_get_issue", { number: 3 }, "error"),
+      { type: "tool", name: "grep" },
+      { type: "tool", name: "glob", state: {} },
     ]);
-    expect(visibleMessages(jsonl(calls), WT)).toEqual([
-      { role: "assistant", text: "Let me look.", at: AT },
-      { role: "tool", text: "Reading src/retry.ts", at: AT },
-      { role: "tool", text: "Run the test suite", at: AT },
-      { role: "tool", text: "git status", at: AT },
-      { role: "tool", text: "mcp__github__get_issue", at: AT },
+    expect(visibleMessages([calls], WT)).toEqual([
+      { role: "assistant", text: "Let me look.", at: at(0) },
+      { role: "tool", text: "Reading src/retry.ts", at: at(0) },
+      { role: "tool", text: "Run the test suite", at: at(0) },
+      { role: "tool", text: "git status", at: at(0) },
+      { role: "tool", text: "github_get_issue", at: at(0) },
+      { role: "tool", text: "grep", at: at(0) },
+      { role: "tool", text: "glob", at: at(0) },
     ]);
   });
 
-  test("hides thinking, tool results, meta lines, subagent lines and empty text", () => {
-    const hidden = jsonl(
-      assistant([{ type: "thinking", thinking: "secret reasoning", signature: "x" }]),
-      user([{ type: "tool_result", tool_use_id: "toolu_1", content: "file contents" }]),
-      user("<local-command-caveat>Caveat</local-command-caveat>", { isMeta: true }),
-      assistant([text("a subagent talking")], { isSidechain: true }),
-      user("a subagent's prompt", { isSidechain: true }),
-      assistant([text("   \n ")]),
-      user(""),
+  test("hides reasoning, other kinds of content, other kinds of message and empty text", () => {
+    const hidden = newestFirst(
+      assistant(0, [reasoning("secret reasoning"), { type: "file", url: "file:///x" }, { type: "step-start" }, text("   \n ")]),
+      user(1, ""),
+      user(2, "  \n"),
+      { id: "msg_3", type: "compaction", text: "A summary of the session so far.", time: { created: T0 } },
+      { id: "msg_4", type: "system", text: "You are an agent.", time: { created: T0 } },
+      { id: "msg_5", type: "synthetic", text: "atree viewer: http://127.0.0.1:4317/", time: { created: T0 } },
     );
     expect(visibleMessages(hidden, WT)).toEqual([]);
   });
 
-  test("skips blank lines, lines that are not JSON, unknown types and unknown blocks, and keeps the rest", () => {
-    const messy = [
-      "",
-      "   ",
-      "not json",
-      "42",
-      "null",
-      "[]",
-      JSON.stringify({ type: "summary", summary: "x" }),
-      JSON.stringify({ type: "system", content: "x", timestamp: AT }),
-      JSON.stringify({ type: "user", timestamp: AT }),
-      JSON.stringify({ type: "user", timestamp: 7, message: { content: "bad time" } }),
-      JSON.stringify({ type: "assistant", timestamp: AT, message: { content: 5 } }),
-      assistant([{ type: "server_tool_use", name: "web_search" }, text("kept"), { type: "image", source: {} }, "a bare string"]),
-      assistant([{ type: "tool_use", name: "Bash" }, toolUse("Grep", { pattern: "TODO" })]),
-    ].join("\n");
+  test("skips anything that does not fit, and keeps the rest", () => {
+    const messy = newestFirst(
+      null,
+      42,
+      "a string",
+      [],
+      {},
+      { type: "user", time: { created: T0 } },
+      { type: "user", text: "bad time", time: { created: "yesterday" } },
+      { type: "user", text: "no time" },
+      { type: "assistant", content: "not an array", time: { created: T0 } },
+      { type: "assistant", content: [text("no time")] },
+      assistant(1, [{ type: "text" }, { type: "text", text: 5 }, text("kept"), "a bare string", null, { type: "tool", name: 7 }, toolCall("grep", { pattern: "TODO" })]),
+    );
     expect(visibleMessages(messy, WT)).toEqual([
-      { role: "assistant", text: "kept", at: AT },
-      { role: "tool", text: "Searching for TODO", at: AT },
+      { role: "assistant", text: "kept", at: at(1) },
+      { role: "tool", text: "Searching for TODO", at: at(1) },
     ]);
   });
 
-  test("skips a last line cut off mid-write", () => {
-    const whole = assistant([text("whole")]);
-    const cut = assistant([text("cut off")]).slice(0, 30);
-    expect(visibleMessages(`${whole}\n${cut}`, WT)).toEqual([{ role: "assistant", text: "whole", at: AT }]);
-  });
-
-  test("hides the text Claude Code puts in a user line itself, on its own or as a block", () => {
-    const tags = [
-      "task-notification",
-      "command-name",
-      "command-message",
-      "command-args",
-      "local-command-stdout",
-      "local-command-stderr",
-      "local-command-caveat",
-      "system-reminder",
-      "bash-input",
-      "bash-stdout",
-      "bash-stderr",
-      "user-prompt-submit-hook",
-    ];
-    const injected = tags.flatMap((tag) => [
-      user(`\n  <${tag}>from Claude Code</${tag}>`, { origin: { kind: "task-notification" } }),
-      user([text(`<${tag}>from Claude Code</${tag}>`), text("typed beside it")]),
+  test("ignores fields it does not name", () => {
+    const extra = { parentID: "msg_0", cost: 0.01, tokens: { input: 3 }, error: null };
+    expect(visibleMessages([user(0, "hi", extra), assistant(1, [text("hello")], extra)].reverse(), WT)).toEqual([
+      { role: "user", text: "hi", at: at(0) },
+      { role: "assistant", text: "hello", at: at(1) },
     ]);
-    expect(visibleMessages(jsonl(...injected), WT).map((m) => m.text)).toEqual(tags.map(() => "typed beside it"));
   });
 
-  test("hides the summary a compaction writes as a user line", () => {
-    const summary = user("This session is being continued from a previous conversation.", { isCompactSummary: true });
-    expect(visibleMessages(jsonl(summary), WT)).toEqual([]);
-  });
-
-  test("keeps a typed prompt that carries an origin, or that names a tag after its start", () => {
-    const typed = user("Fix the retry cap.", { origin: { kind: "human" }, promptSource: "typed" });
-    const mentions = user("Why does <system-reminder> show up in the log?");
-    expect(visibleMessages(jsonl(typed, mentions), WT).map((m) => m.text)).toEqual(["Fix the retry cap.", "Why does <system-reminder> show up in the log?"]);
-  });
-
-  test("keeps the latest 40 messages, oldest first", () => {
-    const lines = Array.from({ length: 45 }, (_, i) => user(`message ${i}`));
-    const messages = visibleMessages(jsonl(...lines), WT);
+  test(`keeps the latest ${SHOWN} lines, oldest first`, () => {
+    const listed = newestFirst(...Array.from({ length: 45 }, (_, i) => user(i, `message ${i}`)));
+    const messages = visibleMessages(listed, WT);
+    expect(SHOWN).toBe(40);
     expect(messages).toHaveLength(40);
     expect(messages[0]?.text).toBe("message 5");
     expect(messages.at(-1)?.text).toBe("message 44");
   });
-});
 
-describe("readTranscript", () => {
-  test("reads a small file whole", () => {
-    const file = join(tempDir(), "t.jsonl");
-    writeFileSync(file, jsonl(user("first"), assistant([text("second")])));
-    expect(readTranscript(file, WT).map((m) => m.text)).toEqual(["first", "second"]);
+  test("counts lines, not messages, so a message with many tool calls shows its latest ones", () => {
+    const busy = assistant(1, Array.from({ length: 50 }, (_, i) => toolCall("shell", { command: `step ${i}` })));
+    const messages = visibleMessages(newestFirst(user(0, "go"), busy), WT);
+    expect(messages).toHaveLength(40);
+    expect(messages[0]?.text).toBe("step 10");
+    expect(messages.at(-1)?.text).toBe("step 49");
   });
 
-  test("reads only the tail of a large file and drops the line the cut lands in", () => {
-    const file = join(tempDir(), "t.jsonl");
-    const old = user(`old ${"x".repeat(5000)}`);
-    const recent = [user("recent one"), assistant([text("recent two")])];
-    writeFileSync(file, jsonl(old, ...recent));
-    const tail = recent.join("\n").length + 20;
-    expect(readTranscript(file, WT, tail).map((m) => m.text)).toEqual(["recent one", "recent two"]);
-  });
-
-  test("keeps a whole line that starts exactly where the tail starts", () => {
-    const file = join(tempDir(), "t.jsonl");
-    const kept = user("starts at the cut");
-    writeFileSync(file, jsonl(user("before"), kept));
-    expect(readTranscript(file, WT, Buffer.byteLength(kept) + 1).map((m) => m.text)).toEqual(["starts at the cut"]);
-  });
-
-  test("reads back past lines of several MB until it has the latest 40 messages", () => {
-    const file = join(tempDir(), "t.jsonl");
-    const mb = (n: number) => "x".repeat(n * 1024 * 1024);
-    const said = Array.from({ length: 45 }, (_, i) => user(`message ${i}`));
-    const blobs = [
-      JSON.stringify({ type: "api-request-blob", timestamp: AT, blob: mb(2.3) }),
-      user([{ type: "tool_result", tool_use_id: "toolu_1", content: [{ type: "image", source: { data: mb(2.1) } }] }]),
-      JSON.stringify({ type: "api-request-blob", timestamp: AT, blob: mb(1.3) }),
-    ];
-    writeFileSync(file, jsonl(...said.slice(0, 20), ...blobs, ...said.slice(20), ...blobs));
-    const texts = readTranscript(file, WT).map((m) => m.text);
-    expect(texts).toHaveLength(40);
-    expect(texts[0]).toBe("message 5");
-    expect(texts.at(-1)).toBe("message 44");
-  });
-
-  test("keeps each message whole when lines cross the chunks it reads", () => {
-    const file = join(tempDir(), "t.jsonl");
-    const said = Array.from({ length: 45 }, (_, i) => `message ${i} ${"y".repeat(300 * 1024)}`);
-    writeFileSync(file, jsonl(...said.map((t) => user(t))));
-    expect(readTranscript(file, WT)).toEqual(said.slice(5).map((t) => ({ role: "user", text: t, at: AT })));
-  });
-
-  test("throws for a file that does not exist", () => {
-    expect(() => readTranscript(join(tempDir(), "missing.jsonl"), WT)).toThrow(expect.objectContaining({ code: "ENOENT" }));
+  test("leaves the list it is given as it was", () => {
+    const listed = newestFirst(user(0, "a"), user(1, "b"));
+    const copy = structuredClone(listed);
+    visibleMessages(listed, WT);
+    expect(listed).toEqual(copy);
   });
 });

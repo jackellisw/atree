@@ -1,16 +1,17 @@
-import { type ChildProcess, execFile, execFileSync, spawn, spawnSync } from "node:child_process";
+import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, cpSync, existsSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
-import { type Server, createServer } from "node:http";
+import { chmodSync, cpSync, existsSync, readFileSync, readdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { builtinModules } from "node:module";
 import { delimiter, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterAll, describe, expect, test } from "vitest";
 import { schemaMarkdown } from "../scripts/schema.ts";
-import { ENV, type HooksFile, freePort, git, health, hookCommands, readActivity, replayable, tempDir, tempRepo, worktreeDir } from "./helpers.js";
+import { ENV, freePort, git, health, readActivity, tempDir, tempRepo, worktreeDir } from "./helpers.js";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const pkg = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8")) as { name: string; version: string };
+const hash = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
 const run = promisify(execFile);
 
 describe("SCHEMA.md", () => {
@@ -52,86 +53,213 @@ describe("the npm package", () => {
 });
 
 describe("the plugin bundle", () => {
-  test("plugin/bin is a fresh build of src/cli.ts and the viewer (run npm run build:plugin when this fails)", async () => {
+  test("plugin/server.js and plugin/bin are a fresh build of src/plugin.ts, src/cli.ts and the viewer (run npm run build:plugin when this fails)", async () => {
     const out = tempDir();
     await run(process.execPath, [join(ROOT, "scripts", "build-plugin.mjs"), out], { cwd: ROOT, env: ENV });
-    expect(tree(join(ROOT, "plugin", "bin"))).toEqual(tree(out));
+    expect(readdirSync(out).sort()).toEqual(["bin", "server.js"]);
+    expect(tree(join(ROOT, "plugin", "bin"))).toEqual(tree(join(out, "bin")));
+    expect(hash(join(ROOT, "plugin", "server.js"))).toBe(hash(join(out, "server.js")));
   });
 
-  test("plugin.json carries the package version, so an install picks up each release", () => {
-    const manifest = JSON.parse(readFileSync(join(ROOT, "plugin", ".claude-plugin", "plugin.json"), "utf8"));
-    expect(manifest.version).toBe(pkg.version);
+  test("the build leaves the hand-written skills beside it alone", async () => {
+    const out = tempDir();
+    cpSync(join(ROOT, "plugin", "skills"), join(out, "skills"), { recursive: true });
+    await run(process.execPath, [join(ROOT, "scripts", "build-plugin.mjs"), out], { cwd: ROOT, env: ENV });
+    expect(tree(join(out, "skills"))).toEqual(tree(join(ROOT, "plugin", "skills")));
+  });
+
+  test("plugin/server.js imports only Node built-ins, so OpenCode can load it with no dependencies installed", () => {
+    const text = readFileSync(join(ROOT, "plugin", "server.js"), "utf8");
+    const specifiers = [...text.matchAll(/^\s*(?:import|export)\b[^"'`;]*?\bfrom\s*["']([^"']+)["']|^\s*import\s*["']([^"']+)["']|\bimport\(\s*["']([^"']+)["']\s*\)|\brequire\(\s*["']([^"']+)["']\s*\)/gm)].map(
+      (m) => m[1] ?? m[2] ?? m[3] ?? m[4]!,
+    );
+    expect(specifiers.length).toBeGreaterThan(0);
+    for (const spec of specifiers) expect(builtinModules, spec).toContain(spec.replace(/^node:/, ""));
+  });
+
+  test("plugin/server.js's default export is the atree plugin", async () => {
+    const mod = await import(pathToFileURL(join(ROOT, "plugin", "server.js")).href);
+    expect(mod.default.id).toBe("atree");
+    expect(typeof mod.default.setup).toBe("function");
   });
 });
 
-const CLAUDE = claudeBinary();
+/** A stand-in for the OpenCode plugin context: events the test sends, and a record of what the plugin registered. */
+function fakeContext(directory: string, sessions: Record<string, { parentID?: string; directory?: string }>, options?: Record<string, unknown>) {
+  const pending: unknown[] = [];
+  let wake: (() => void) | null = null;
+  const send = (e: unknown) => {
+    pending.push(e);
+    wake?.();
+  };
+  const hooks: ((e: { env: Record<string, string | undefined> }) => void)[] = [];
+  const skills: { id: string; name: string; description: string; path: string; content: string }[] = [];
+  const commands: { name: string; description: string; execute(i: { sessionID: string }): Promise<void> }[] = [];
+  const synthetic: { sessionID: string; text: string; description?: string; resume?: boolean }[] = [];
+  const ctx = {
+    location: { directory },
+    options,
+    event: {
+      subscribe({ signal }: { signal: AbortSignal }) {
+        return (async function* () {
+          while (!signal.aborted) {
+            if (pending.length === 0) await new Promise<void>((r) => ((wake = r), signal.addEventListener("abort", () => r(), { once: true })));
+            while (pending.length > 0) yield pending.shift();
+          }
+        })();
+      },
+    },
+    session: {
+      async get({ sessionID }: { sessionID: string }) {
+        const s = sessions[sessionID];
+        if (!s) throw new Error(`no session ${sessionID}`);
+        return { id: sessionID, ...(s.parentID ? { parentID: s.parentID } : {}), location: { directory: s.directory ?? directory } };
+      },
+      async synthetic(i: { sessionID: string; text: string; description?: string; resume?: boolean }) {
+        synthetic.push(i);
+      },
+    },
+    shell: { hook: async (_name: string, fn: (e: { env: Record<string, string | undefined> }) => void) => void hooks.push(fn) },
+    skill: { transform: async (fn: (editor: { add(s: (typeof skills)[number]): void }) => void) => fn({ add: (s) => skills.push(s) }) },
+    command: { transform: async (fn: (editor: { add(c: (typeof commands)[number]): void }) => void) => fn({ add: (c) => commands.push(c) }) },
+  };
+  const shellEnv = (env: Record<string, string | undefined>) => {
+    const e = { env: { ...env } };
+    for (const fn of hooks) fn(e);
+    return e.env;
+  };
+  return { ctx, send, shellEnv, skills, commands, synthetic };
+}
 
-describe.skipIf(CLAUDE === null)("the plugin as claude plugin install lays it out (needs claude)", () => {
-  test("validates, installs from a git marketplace, and its hooks and bin/atree work with no atree on PATH", async () => {
-    const claude = isolatedClaude(CLAUDE!);
+async function until(what: string, check: () => boolean, ms = 15_000): Promise<void> {
+  const deadline = Date.now() + ms;
+  while (!check()) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 50));
+  }
+}
 
-    const source = tempRepo();
-    for (const dir of [".claude-plugin", "plugin"]) cpSync(join(ROOT, dir), join(source, dir), { recursive: true });
-    git(source, "add", "-A");
-    git(source, "commit", "-q", "--no-verify", "-m", "atree");
-    const served = tempDir();
-    git(served, "clone", "-q", "--bare", source, join(served, "atree.git"));
-    const server = await serveGit(served);
+describe("the plugin as OpenCode loads it, from a copy of plugin/", () => {
+  async function installed() {
+    const dir = join(tempDir(), "atree");
+    cpSync(join(ROOT, "plugin"), dir, { recursive: true });
+    const mod = await import(pathToFileURL(join(dir, "server.js")).href);
+    return { dir, plugin: mod.default as { id: string; setup(ctx: unknown): Promise<(() => void) | undefined> } };
+  }
 
-    expect(await claude("plugin", "validate", source)).toMatch(/Validation passed/);
-    expect(await claude("plugin", "validate", join(source, "plugin"))).toMatch(/Validation passed/);
-    await claude("plugin", "marketplace", "add", `http://127.0.0.1:${server.port}/atree.git`);
-    await claude("plugin", "install", "atree@atree");
-
-    const installed = JSON.parse(readFileSync(join(claude.configDir, "plugins", "installed_plugins.json"), "utf8"));
-    const pluginRoot: string = installed.plugins["atree@atree"][0].installPath;
-    expect(relative(join(claude.configDir, "plugins", "cache"), pluginRoot)).toBe(join("atree", "atree", pkg.version));
-
+  test("records each session event of its location through its own bin/atree", async () => {
+    const { plugin } = await installed();
     const repo = tempRepo();
-    const path = pathWithoutAtree();
-    const atree = (...args: string[]) =>
-      run(process.execPath, [join(pluginRoot, "bin", "atree"), ...args], { cwd: repo, env: { ...ENV, PATH: path } });
+    const atree = (...args: string[]) => run(process.execPath, [join(ROOT, "plugin", "bin", "atree"), ...args], { cwd: repo, env: ENV });
     await atree("init", "Feature");
     await atree("add", "piece", "--title", "Piece", "--mode", "build");
+    const loc = worktreeDir(repo, "piece");
+    git(repo, "worktree", "add", "-q", "-b", "atree/piece", loc);
+    const f = fakeContext(loc, { ses_main: {}, ses_child: { parentID: "ses_main" }, ses_elsewhere: { directory: repo } });
+    const stop = await plugin.setup(f.ctx);
+    stopAfterAll.push(async () => stop?.());
+    const graphNode = () => (JSON.parse(readFileSync(join(repo, ".atree", "graph.json"), "utf8")).nodes[0] as { status: string; session_id: string | null });
+    const ev = (type: string, data: Record<string, unknown>, directory = loc) => ({ type, created: Date.now(), location: { directory }, data });
 
-    // Each event's hook command from the installed hooks.json, run the way Claude Code runs a
-    // shell-form hook: sh -c, CLAUDE_PLUGIN_ROOT exported, the payload on stdin.
-    const hooks: HooksFile = JSON.parse(readFileSync(join(pluginRoot, "hooks", "hooks.json"), "utf8"));
-    const status = () => (JSON.parse(readFileSync(join(repo, ".atree", "graph.json"), "utf8")).nodes[0] as { status: string }).status;
-    const steps: [fixture: string, expected: string][] = [
-      ["p-basic.UserPromptSubmit", "building"],
-      ["tmux.Notification", "needs_you"],
-      ["tmux.UserPromptSubmit", "building"],
-      ["p-basic.Stop", "needs_you"],
-    ];
-    expect(status()).toBe("queued");
-    const fire = async (name: string) => {
-      const raw = fixture(name);
-      const commands = replayable(hookCommands(hooks, raw));
-      expect(commands, name).not.toEqual([]);
-      for (const { command } of commands) {
-        const r = await runHook(command, { cwd: repo, path, pluginRoot }, { ...raw, cwd: worktreeDir(repo, "piece") });
-        expect(r, `${name}: ${command}`).toEqual({ code: 0, stdout: "", stderr: "" });
-      }
-    };
-    for (const [name, expected] of steps) {
-      const before = status();
-      await fire(name);
-      expect(status(), name).toBe(expected);
-      expect(status(), name).not.toBe(before);
+    f.send(ev("session.execution.started", { sessionID: "ses_main" }));
+    await until("building", () => graphNode().status === "building");
+    expect(graphNode()).toEqual(expect.objectContaining({ status: "building", session_id: "ses_main" }));
+
+    f.send(ev("session.tool.input.started", { sessionID: "ses_main", id: "call_1", name: "shell" }));
+    f.send(ev("session.tool.called", { sessionID: "ses_main", id: "call_1", input: { command: "npm test", description: "Run the tests" } }));
+    await until("the tool call", () => readActivity(repo, "piece")?.text === "Run the tests");
+
+    // A subagent's tool calls stay its own, but its permission asks are its piece's, as are other locations' events not.
+    f.send(ev("session.tool.called", { sessionID: "ses_child", id: "call_2", name: "read", input: { filePath: "/x" } }));
+    f.send(ev("session.execution.started", { sessionID: "ses_elsewhere" }));
+    f.send(ev("session.execution.succeeded", { sessionID: "ses_main" }, repo));
+    f.send(ev("permission.asked", { sessionID: "ses_child", source: { id: "call_9" }, action: "bash", resources: ["rm -rf build"] }));
+    await until("the subagent's permission ask", () => graphNode().status === "needs_you");
+    expect(graphNode().session_id).toBe("ses_main");
+    expect(readActivity(repo, "piece")).toMatchObject({ kind: "permission", text: "Wants permission: bash rm -rf build", session_id: "ses_main" });
+
+    f.send(ev("permission.replied", { sessionID: "ses_child" }));
+    await until("carrying on", () => readActivity(repo, "piece")?.text === "Carrying on after your answer");
+    expect(graphNode().status).toBe("building");
+    f.send(ev("session.text.ended", { sessionID: "ses_main", text: "All tests pass." }));
+    f.send(ev("session.execution.succeeded", { sessionID: "ses_main" }));
+    await until("the last words", () => readActivity(repo, "piece")?.text === "All tests pass.");
+    expect(graphNode().status).toBe("needs_you");
+  });
+
+  test("does nothing outside a repo or in a repo with no graph", async () => {
+    const { plugin } = await installed();
+    for (const dir of [tempDir(), tempRepo()]) {
+      const f = fakeContext(dir, { ses_main: {} });
+      const stop = await plugin.setup(f.ctx);
+      f.send({ type: "session.execution.started", created: Date.now(), location: { directory: dir }, data: { sessionID: "ses_main" } });
+      await new Promise((r) => setTimeout(r, 300));
+      stop?.();
+      expect(existsSync(join(dir, ".atree"))).toBe(false);
+      expect(f.skills.map((s) => s.id).sort()).toEqual(["atree", "plan-feature"]);
     }
-    await fire("tmux.PermissionRequest");
-    expect(readActivity(repo, "piece")).toMatchObject({ kind: "permission", text: "Wants permission: Create empty spike.txt file" });
-    expect(status()).toBe("needs_you");
+  });
 
-    // The skills run bare `atree`: Claude Code puts the plugin's bin/ on the Bash tool's PATH.
+  test("puts its bin/ on the agent's shell PATH once, and the model option in ATREE_MODEL unless it is set", async () => {
+    const { dir, plugin } = await installed();
+    const bin = join(dir, "bin");
+    const plain = fakeContext(tempDir(), {});
+    await plugin.setup(plain.ctx);
+    expect(plain.shellEnv({ PATH: "/usr/bin" })).toEqual({ PATH: `${bin}${delimiter}/usr/bin` });
+    expect(plain.shellEnv({ PATH: `${bin}${delimiter}/usr/bin` })).toEqual({ PATH: `${bin}${delimiter}/usr/bin` });
+
+    const withModel = fakeContext(tempDir(), {}, { model: "anthropic/claude-opus-5-5" });
+    await plugin.setup(withModel.ctx);
+    expect(withModel.shellEnv({ PATH: "/usr/bin" })).toEqual({ PATH: `${bin}${delimiter}/usr/bin`, ATREE_MODEL: "anthropic/claude-opus-5-5" });
+    expect(withModel.shellEnv({ PATH: "/usr/bin", ATREE_MODEL: "openai/gpt-6" }).ATREE_MODEL).toBe("openai/gpt-6");
+  });
+
+  test("adds the skills, and the bare atree they run is its bin/atree, with no other atree on PATH", async () => {
+    const { dir, plugin } = await installed();
+    const repo = tempRepo();
+    const f = fakeContext(repo, {});
+    await plugin.setup(f.ctx);
+    expect(f.skills.map((s) => [s.id, s.path]).sort()).toEqual([
+      ["atree", join(dir, "skills", "atree", "SKILL.md")],
+      ["plan-feature", join(dir, "skills", "plan-feature", "SKILL.md")],
+    ]);
+    for (const s of f.skills) expect(s.content, s.id).toMatch(/atree/);
+
     const port = await freePort();
     const browser = stubBrowser();
-    const skillEnv = { ...ENV, PATH: `${join(pluginRoot, "bin")}${delimiter}${path}`, ATREE_PORT: String(port), ...browser.env };
-    const opened = await run("sh", ["-c", "atree open"], { cwd: repo, env: skillEnv, encoding: "utf8" });
-    expect(opened.stdout.trim()).toBe(`http://127.0.0.1:${port}/`);
+    const path = f.shellEnv({ PATH: pathWithoutAtree() }).PATH!;
+    const shell = (cmd: string) => run("sh", ["-c", cmd], { cwd: repo, env: { ...ENV, PATH: path, ATREE_PORT: String(port), ...browser.env }, encoding: "utf8" });
+    expect((await shell("command -v atree")).stdout.trim()).toBe(join(dir, "bin", "atree"));
+    await shell('atree init Feature && atree add piece --title Piece --mode build');
+    expect((await shell("atree status")).stdout).toMatch(/piece\s+Piece\s+queued\s+ready/);
+    expect((await shell("atree open")).stdout.trim()).toBe(`http://127.0.0.1:${port}/`);
     await expectViewer(port, repo);
-  }, 120_000);
+  });
+
+  test("/atree opens the viewer for the session's repo and shows its URL without starting a turn", async () => {
+    const { plugin } = await installed();
+    const repo = tempRepo();
+    await run(process.execPath, [join(ROOT, "plugin", "bin", "atree"), "init", "Feature"], { cwd: repo, env: ENV });
+    const f = fakeContext(tempDir(), { ses_main: { directory: repo } });
+    await plugin.setup(f.ctx);
+    expect(f.commands.map((c) => c.name)).toEqual(["atree"]);
+    const port = await freePort();
+    const browser = stubBrowser();
+    const saved = { port: process.env.ATREE_PORT, browser: process.env.BROWSER };
+    process.env.ATREE_PORT = String(port);
+    process.env.BROWSER = browser.env.BROWSER;
+    try {
+      await f.commands[0]!.execute({ sessionID: "ses_main" });
+    } finally {
+      for (const [k, v] of [["ATREE_PORT", saved.port], ["BROWSER", saved.browser]] as const) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+    }
+    expect(f.synthetic).toEqual([{ sessionID: "ses_main", text: `atree viewer: http://127.0.0.1:${port}/`, description: "atree", resume: false }]);
+    expect(browser.opened()).toBe(`http://127.0.0.1:${port}/`);
+    await expectViewer(port, repo);
+  });
 });
 
 const stopAfterAll: (() => Promise<void>)[] = [];
@@ -185,96 +313,12 @@ function tree(dir: string): Record<string, string> {
       if (entry.isDirectory()) walk(file);
       else {
         const exec = (statSync(file).mode & 0o111) !== 0 ? " +x" : "";
-        out[relative(dir, file)] = createHash("sha256").update(readFileSync(file)).digest("hex") + exec;
+        out[relative(dir, file)] = hash(file) + exec;
       }
     }
   };
   walk(dir);
   return out;
-}
-
-/**
- * mise's command wrapper resolves the tool from the config under HOME, so it fails under the temp
- * HOME; ask mise for the binary instead.
- */
-function claudeBinary(): string | null {
-  if (process.env.ATREE_TEST_CLAUDE) return process.env.ATREE_TEST_CLAUDE;
-  for (const cmd of ["mise which claude", "command -v claude"]) {
-    try {
-      const found = execFileSync("sh", ["-c", cmd], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
-      if (found) return realpathSync(found);
-    } catch {}
-  }
-  return null;
-}
-
-type Claude = ((...args: string[]) => Promise<string>) & { configDir: string };
-
-function isolatedClaude(bin: string): Claude {
-  const home = tempDir();
-  const configDir = join(home, ".claude");
-  const env = {
-    PATH: process.env.PATH ?? "",
-    HOME: home,
-    CLAUDE_CONFIG_DIR: configDir,
-    HTTPS_PROXY: "http://127.0.0.1:9",
-    HTTP_PROXY: "http://127.0.0.1:9",
-    NO_PROXY: "127.0.0.1",
-    no_proxy: "127.0.0.1",
-    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
-    DISABLE_TELEMETRY: "1",
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_NOSYSTEM: "1",
-  };
-  const claude = async (...args: string[]) => {
-    try {
-      const r = await run(bin, args, { cwd: home, env, encoding: "utf8" });
-      return r.stdout + r.stderr;
-    } catch (err) {
-      const e = err as { stdout?: string; stderr?: string };
-      throw new Error(`claude ${args.join(" ")} failed:\n${e.stdout ?? ""}${e.stderr ?? ""}`);
-    }
-  };
-  return Object.assign(claude, { configDir });
-}
-
-/** claude clones marketplaces shallow, which the dumb HTTP protocol cannot do. */
-async function serveGit(root: string): Promise<{ port: number }> {
-  const server: Server = createServer((req, res) => {
-    const url = new URL(req.url ?? "/", "http://127.0.0.1");
-    const cgi: ChildProcess = spawn("git", ["http-backend"], {
-      env: {
-        ...ENV,
-        GIT_PROJECT_ROOT: root,
-        GIT_HTTP_EXPORT_ALL: "1",
-        PATH_INFO: url.pathname,
-        QUERY_STRING: url.search.slice(1),
-        REQUEST_METHOD: req.method ?? "GET",
-        CONTENT_TYPE: req.headers["content-type"] ?? "",
-        GIT_PROTOCOL: String(req.headers["git-protocol"] ?? ""),
-      },
-    });
-    req.pipe(cgi.stdin!);
-    const chunks: Buffer[] = [];
-    cgi.stdout!.on("data", (c: Buffer) => chunks.push(c));
-    cgi.on("close", () => {
-      const out = Buffer.concat(chunks);
-      const split = out.indexOf("\r\n\r\n");
-      const headers: Record<string, string> = {};
-      let status = 200;
-      for (const line of out.subarray(0, split).toString().split("\r\n")) {
-        const [name = "", ...value] = line.split(": ");
-        if (name.toLowerCase() === "status") status = Number.parseInt(value.join(": "), 10);
-        else headers[name] = value.join(": ");
-      }
-      res.writeHead(status, headers);
-      res.end(out.subarray(split + 4));
-    });
-  });
-  const port = await freePort();
-  await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
-  stopAfterAll.push(() => new Promise((resolve) => server.close(() => resolve())));
-  return { port };
 }
 
 function pathWithoutAtree(): string {
@@ -286,31 +330,4 @@ function pathWithoutAtree(): string {
     throw new Error("atree is still on PATH");
   }
   return path;
-}
-
-type HookPayload = { hook_event_name: string; notification_type?: string; [k: string]: unknown };
-
-function fixture(prefix: string): HookPayload {
-  const dir = fileURLToPath(new URL("./fixtures/hooks/", import.meta.url));
-  const file = readdirSync(dir).find((f) => f.startsWith(`${prefix}.`));
-  if (!file) throw new Error(`no fixture ${prefix}`);
-  return JSON.parse(readFileSync(join(dir, file), "utf8"));
-}
-
-async function runHook(
-  command: string,
-  opts: { cwd: string; path: string; pluginRoot: string },
-  payload: HookPayload,
-): Promise<{ code: number | null; stdout: string; stderr: string }> {
-  const child = spawn("/bin/sh", ["-c", command], {
-    cwd: opts.cwd,
-    env: { ...ENV, PATH: opts.path, CLAUDE_PLUGIN_ROOT: opts.pluginRoot, CLAUDE_PROJECT_DIR: opts.cwd },
-  });
-  let stdout = "";
-  let stderr = "";
-  child.stdout.on("data", (d: Buffer) => (stdout += d.toString()));
-  child.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
-  child.stdin.end(JSON.stringify(payload));
-  const code = await new Promise<number | null>((resolve) => child.on("close", resolve));
-  return { code, stdout, stderr };
 }

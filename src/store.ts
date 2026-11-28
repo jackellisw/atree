@@ -14,7 +14,7 @@ export class NoGraph extends Error {
 }
 
 /**
- * The main repo's root, also from inside a linked worktree such as .claude/worktrees/<id>:
+ * The main repo's root, also from inside a linked worktree such as .atree/worktrees/<id>:
  * every worktree shares one common git dir, and the main repo is its parent.
  */
 export function findRepoRoot(cwd: string): string {
@@ -96,8 +96,8 @@ const toldDir = (root: string) => join(dir(root), "told");
 const toldFile = (root: string, id: NodeId) => join(toldDir(root), `${id}.json`);
 const toldLock = (root: string, id: NodeId) => join(toldDir(root), `${id}.lock`);
 
-/** The done pieces a thread's session has been told about, by its launch prompt, by `context` or by a wake. */
-function readTold(root: string, id: NodeId): NodeId[] {
+/** The done pieces a thread's session has been told about, by its launch prompt or by a message after `done`. */
+export function readTold(root: string, id: NodeId): NodeId[] {
   let raw: unknown;
   try {
     raw = JSON.parse(readFileSync(toldFile(root, id), "utf8"));
@@ -114,8 +114,8 @@ export function writeTold(root: string, id: NodeId, told: NodeId[]): void {
 }
 
 /**
- * Records as told each of `done` the thread's session has not been told about, and returns those. `context` and a
- * waiting `await-rollup` run this side by side, so the lock keeps two of them from both reporting one piece.
+ * Records as told each of `done` the thread's session has not been told about, and returns those. Two `done`s can
+ * finish at once, so the lock keeps both from reporting one piece.
  */
 export function tell(root: string, id: NodeId, done: NodeId[]): NodeId[] {
   mkdirSync(toldDir(root), { recursive: true });
@@ -127,35 +127,12 @@ export function tell(root: string, id: NodeId, done: NodeId[]): NodeId[] {
   });
 }
 
-const waitersDir = (root: string) => join(dir(root), "waiters");
-const waiterFile = (root: string, id: NodeId) => join(waitersDir(root), `${id}.json`);
-const waiterLock = (root: string, id: NodeId) => join(waitersDir(root), `${id}.lock`);
-
-/** The `await-rollup` process that waits for a thread's roll-up. Each Stop starts one, and the newest replaces the last. */
-export type Waiter = { pid: number; session_id: SessionId; at: string };
-
-export function claimWaiter(root: string, id: NodeId, waiter: Waiter): void {
-  mkdirSync(waitersDir(root), { recursive: true });
-  withLock(waiterLock(root, id), () => writeThenRename(waiterFile(root, id), JSON.stringify(waiter) + "\n"));
-}
-
-/** The pid of the thread's current waiter, or null when there is none. */
-export function waiterPid(root: string, id: NodeId): number | null {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(readFileSync(waiterFile(root, id), "utf8"));
-  } catch {
-    return null;
-  }
-  const parsed = z.object({ pid: z.number().int() }).safeParse(raw);
-  return parsed.success ? parsed.data.pid : null;
-}
-
-/** Removes the waiter record if `pid` still holds it. The lock keeps a release from removing a newer waiter's claim. */
-export function releaseWaiter(root: string, id: NodeId, pid: number): void {
-  if (!existsSync(waiterFile(root, id))) return;
-  withLock(waiterLock(root, id), () => {
-    if (waiterPid(root, id) === pid) rmSync(waiterFile(root, id));
+/** Takes back pieces `tell` recorded, when the message that reported them never reached the session. */
+export function untell(root: string, id: NodeId, ids: NodeId[]): void {
+  mkdirSync(toldDir(root), { recursive: true });
+  withLock(toldLock(root, id), () => {
+    const told = readTold(root, id);
+    writeThenRename(toldFile(root, id), JSON.stringify(told.filter((t) => !ids.includes(t))) + "\n");
   });
 }
 

@@ -1,16 +1,40 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<p align="center">
+  <img src="assets/icon.svg" width="72" height="72" alt="">
+</p>
 
-# atree
+<h1 align="center">atree</h1>
 
-atree shows a feature's planned work as a live graph. You see which OpenCode session owns each piece, what is blocked on what, and which piece that needs you unblocks the most work.
+<p align="center">Plan a feature as a graph of pieces, run each piece in its own OpenCode session, and watch what blocks what.</p>
 
-The plan lives in one file, `.atree/graph.json`. The atree plugin for OpenCode keeps each piece's status current as its session works, waits for you or finishes. A local viewer draws the graph and updates as the file changes.
+![The atree viewer showing a plan with pieces that are building, waiting for you, ready to start and done](docs/screenshots/graph.png)
 
-## Install
+atree is an [OpenCode](https://opencode.ai) plugin and CLI for running a feature across many agent sessions at once. Your planning session splits the feature into pieces, each with a short brief and the files it owns. atree stores the plan in `.atree/graph.json` and starts one session per piece, each in its own git worktree. A local viewer shows every piece live: which are building, which need you, and which one unblocks the most work.
 
-atree needs OpenCode 2, Node.js 22 or later, and git. Discuss pieces open in tmux.
+## Features
 
-Add the plugin to the `plugins` list in your global `~/.config/opencode/opencode.json`. From a clone of this repo, point it at the clone's `plugin` folder:
+- **Plans from your own planning skills.** atree adds a final step to `architect` and `grilling`, so an agreed design becomes atree pieces without a separate command.
+- **You decide what runs.** Nothing starts until you press **Start** on a card or queue pieces. A queue starts each piece once the pieces it depends on are done.
+- **One worktree per piece.** Each session works on its own branch, `atree/<id>`, in `.atree/worktrees/<id>`.
+- **Live status.** The plugin follows each session's events: working, asking permission, waiting for you, finished. Running pieces' lines are animated towards the work they unblock.
+- **Results flow downstream.** When a piece finishes, its summary goes to the sessions that depend on it.
+- **Open any session in one click,** in a terminal with the OpenCode TUI, or as a tab in OpenCode Desktop.
+
+![The details panel for a running piece, with its formatted brief, dependencies and recent conversation](docs/screenshots/details.png)
+
+## Requirements
+
+- [OpenCode](https://opencode.ai) 2.x
+- Node.js 22 or later
+- git
+- tmux, for discuss pieces (optional)
+
+## Installation
+
+Clone the repo and add its `plugin` folder to the `plugins` list in `~/.config/opencode/opencode.json`:
+
+```sh
+git clone https://github.com/jackellisw/atree.git
+```
 
 ```json
 {
@@ -19,61 +43,121 @@ Add the plugin to the `plugins` list in your global `~/.config/opencode/opencode
 }
 ```
 
-OpenCode reloads its config on save, so new sessions have the plugin straight away. OpenCode Desktop also loads the plugin's Desktop part from that folder, which lets atree open a session there. The plugin carries the CLI and puts `atree` on the agent's shell `PATH`, and adds the `atree` and `atree-plan` skills and the `/atree` and `/atree-plan` commands. To run the CLI outside OpenCode, use npm:
+OpenCode reloads its config on save. The plugin includes a self-contained build of the CLI and puts `atree` on the agent's `PATH`, so nothing else needs installing.
+
+To use the CLI outside OpenCode, run the bundled copy, or put `plugin/bin` on your `PATH`:
 
 ```sh
-npx atree-cli open
+node /path/to/atree/plugin/bin/atree open
 ```
 
-## Use it
+## Usage
 
-In an OpenCode session in your repo:
+### Plan
 
-- Plan as you already do, with your `architect` or `grilling` skill (or `grill-me` and `grill-with-docs`, which load it). The plugin ends those skills with an atree step: once you agree the design, and it splits into pieces that each need their own session, the agent records them in atree. It never edits the skill files, so updating them keeps the step. `/atree-plan <the feature>` does the same planning on its own. The plugin's `extend` option picks the skills, for example `"extend": ["architect", "domain-modeling"]`, and `false` turns the step off. Either way the agent splits the feature into pieces and writes the graph, with a short brief for each piece: what it gives the project in plain words, then what to build, the files it owns and when it is done. Once you confirm the plan, it asks how to start the pieces: from the viewer one at a time, or all queued. Queued pieces each start their own session as soon as the pieces they wait on are done, one build at a time.
-- Run `/atree` to open the viewer. Each ready card has a **Start** button that starts its session, so you choose which pieces spend your usage. A running piece's lines flow towards the pieces that wait on it. Clicking a running card brings up its session, and its details panel shows its brief, formatted.
-- Pick where sessions open with **Open sessions in** in the viewer's top bar: **Terminal** runs the OpenCode TUI in a terminal, **Desktop** opens the session as a tab in OpenCode Desktop. A card click follows the choice, and the details panel has a button for each. The viewer remembers the choice.
+Design the feature as you normally would, with `architect` or `grilling` (`grill-me` and `grill-with-docs` load `grilling`). Once you agree the design, and if it is too big for one session, the agent records it in atree. It writes each piece with a brief:
 
-Each piece runs in its own git worktree at `.atree/worktrees/<id>`, on the branch `atree/<id>`, branched from the repo's current `HEAD`. A piece that depends on another sees its code only once that piece's branch is merged. Its prompt carries the earlier pieces' summaries either way.
+```markdown
+Stores every webhook delivery and its attempts, so the worker and the log page share one record.
 
-Build pieces run in the background in the OpenCode service. Discuss pieces also open in a tmux window, because they need you. Sessions use OpenCode's default model. To pick another, give the plugin a `model` option, which reaches every `atree` the agent runs and the viewer that `/atree` starts:
+### Build
+- A `deliveries` table, with its migration.
+- Queries to add a delivery, record an attempt and list deliveries.
+
+### Owns
+- `src/db/migrations/`
+- `src/db/deliveries.ts`
+
+### Done when
+- The migration runs and the queries have tests that pass.
+```
+
+You can also plan with `/atree-plan <feature>`.
+
+Pieces come in two modes. A **build** piece is work a session can do alone and runs in the background. A **discuss** piece needs your decisions, so it also opens in a tmux window. Related pieces can sit under a **head**, which groups them and has no session of its own.
+
+### Run
+
+Run `/atree` in OpenCode to open the viewer. Then either:
+
+- press **Start** on a ready card, one piece at a time, or
+- ask the agent to queue pieces (`atree build --all`). One build piece runs at a time unless you raise the limit with `--max`.
+
+Click a running card to open its session. **Open sessions in** in the top bar chooses between the terminal and OpenCode Desktop.
+
+### Finish
+
+A session runs `atree done <id> --summary "..."` when its piece is finished. The summary is sent to the running sessions that depend on that piece, and the next queued pieces start.
+
+> [!NOTE]
+> Each piece branches from the repo's `HEAD` when it starts. A piece sees the code of the pieces it depends on only after their branches are merged, so merge before you start dependent pieces.
+
+## Configuration
+
+Plugin options go in the plugin's entry in `opencode.json`:
 
 ```json
-{ "plugins": [{ "package": "/path/to/atree/plugin", "options": { "model": "anthropic/claude-sonnet-5-5" } }] }
+{
+  "plugins": [
+    {
+      "package": "/path/to/atree/plugin",
+      "options": {
+        "model": "anthropic/claude-sonnet-5-5",
+        "extend": ["architect", "grilling", "domain-modeling"]
+      }
+    }
+  ]
+}
 ```
 
-`ATREE_MODEL` does the same for an `atree` you run yourself.
+| Option | Default | Description |
+| --- | --- | --- |
+| `model` | OpenCode's default model | Model for the sessions atree starts, as `provider/model` or `provider/model#variant` |
+| `extend` | `["architect", "grilling"]` | Skills that end with the atree planning step. `false` turns it off |
 
-## Commands
+Environment variables:
 
-| Command | What it does |
+| Variable | Description |
 | --- | --- |
-| `atree init "<feature>"` | Creates `.atree/graph.json` |
-| `atree add <id> --title <title> --mode discuss\|build [--parent <id>] [--brief <text>]` | Adds a piece. `--kind head` adds a grouping instead. `--parent` names a head or a thread; a thread with children waits on them. `--brief -` reads a markdown brief from stdin |
-| `atree brief <id> [--set]` | Prints a piece's brief. `--set` replaces it with the markdown on stdin, while the piece has not started |
-| `atree depends <id> <on-id>` | Makes `<id>` wait on `<on-id>` |
-| `atree launch <id>` | Starts the session for a ready piece, as the viewer's Start button does. Build pieces run in the background. Discuss pieces also open in a tmux window |
-| `atree build <id>... \| --all [--max <n>]` | Queues pieces. Each starts as soon as the pieces it waits on are done and a build slot is free. `--max` sets how many build pieces run at once (default 1). Discuss pieces never wait for a slot |
-| `atree unbuild <id>` | Takes a piece out of the build queue |
-| `atree pump` | Starts what the build queue can start now. `build`, `unbuild` and `done` already do this |
-| `atree goto <id> [--in terminal\|desktop] [--print]` | Brings up a piece's session. In a terminal (the default): focuses the window it is open in, or opens `opencode -s <session>` in a new terminal (`$ATREE_TERMINAL`, else `xdg-terminal-exec`). In Desktop: opens it as a tab in OpenCode Desktop, starting Desktop if it is not running. Clicking a card in the viewer does the same |
-| `atree done <id> [--summary <text>]` | Marks a piece done. The summary goes as a message to the running sessions that wait on it, and the next queued pieces start |
-| `atree status` | Prints the graph |
-| `atree open` | Opens this repo's viewer, and starts its server if it is not running. Each repo gets its own port: the first from 4317 up that serves the repo, else the first free one. `ATREE_PORT` pins one port instead |
-| `atree serve` | Runs the viewer's server on port 4317, or on `ATREE_PORT` |
+| `ATREE_MODEL` | Model for sessions started by an `atree` you run yourself |
+| `ATREE_PORT` | Fixed port for the viewer. Without it, each repo gets its own port from 4317 up |
+| `ATREE_TERMINAL` | Command prefix for opening a terminal, such as `ghostty -e`. Defaults to `xdg-terminal-exec` |
 
-## Try it without a project
+## CLI
 
-From a clone of this repo, run:
+| Command | Description |
+| --- | --- |
+| `atree init "<feature>"` | Create `.atree/graph.json` |
+| `atree add <id> --title <title> --mode build\|discuss` | Add a piece. `--parent <id>` puts it under a head or a piece; `--kind head` adds a head; `--brief <text>` sets its brief, and `--brief -` reads it from stdin |
+| `atree depends <id> <on-id>` | Make `<id>` wait for `<on-id>` |
+| `atree brief <id> [--set]` | Print a brief, or replace it from stdin before the piece starts |
+| `atree status` | Print the plan |
+| `atree launch <id>` | Start a ready piece |
+| `atree build <id>... \| --all [--max <n>]` | Queue pieces to start as soon as they are ready |
+| `atree unbuild <id>` | Remove a piece from the queue |
+| `atree pump` | Start whatever the queue can start now |
+| `atree goto <id> [--in terminal\|desktop]` | Open a piece's session. `--print` prints the terminal commands instead |
+| `atree done <id> [--summary <text>]` | Mark a piece done and pass its summary on |
+| `atree open` | Open the viewer, starting its server if needed |
+| `atree serve` | Run the viewer's server in the foreground |
+
+The plan format, including its JSON Schema, is documented in [SCHEMA.md](SCHEMA.md).
+
+## Development
 
 ```sh
 npm install
-npm run demo
+npm run demo        # the viewer on a sample plan, with pretend sessions
+npm test            # unit tests
+npm run test:e2e    # browser tests (Playwright)
+npm run typecheck
+npm run build       # dist/ and the plugin bundle in plugin/
 ```
 
-The demo creates a throwaway git repo with a sample plan, serves the viewer and opens it in your browser. Pretend sessions then move one piece every 2.5 seconds: pieces start building, ask for permission, wait for you and finish. Each change goes through `atree record` and `atree done`, the same as the OpenCode plugin's records. No OpenCode session runs: the demo answers the viewer from a stub `opencode` of its own. Press Ctrl-C to stop the demo and delete the repo.
+`npm run demo -- --static` keeps the sample plan still; `--every <ms>`, `--port <n>` and `--no-open` are also accepted. The demo runs no real sessions.
 
-Options go after `--`: `npm run demo -- --static` keeps the plan still, `--every 1000` sets the pace in milliseconds, `--port 4400` picks the port and `--no-open` skips the browser.
+The plugin bundle in `plugin/` is committed, so the plugin works straight from a clone. Run `npm run build` after changing `src/` or `web/`; a test fails if the bundle is out of date. Design decisions are recorded in [DECISIONS.md](DECISIONS.md).
 
-## Graph format
+## License
 
-[SCHEMA.md](SCHEMA.md) documents `graph.json`, including its JSON Schema, so other tools can read and write it.
+MIT

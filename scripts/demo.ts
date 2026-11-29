@@ -145,10 +145,42 @@ const REPLIES = ["Per tenant. Keep the global cap as a ceiling.", "Fold them int
 
 const prompt = (title: string) =>
   `You own the piece "${title}" in the plan. Read your brief, build it, and finish with atree done and a summary of what you decided.`;
-const brief = (p: SamplePlan["pieces"][number]) =>
-  p.kind === "head" ? undefined : p.mode === "build"
-    ? `Build ${p.title.toLowerCase()}. You own the files under src/${p.id}/.\n\nKeep the public API as it is and add tests for each new path.`
-    : `Settle ${p.title.toLowerCase()} with the user, then write down what was decided so the build pieces can follow it.`;
+/** A brief in the shape the planning step writes: plain words first, then what to build, what it owns and when it is done. */
+const brief = (p: SamplePlan["pieces"][number]) => {
+  if (p.kind === "head") return undefined;
+  const name = p.title.toLowerCase();
+  if (p.mode === "discuss") {
+    return [
+      `Settles ${name} with you, so the build pieces have a decision to follow.`,
+      "",
+      "### Build",
+      "- Agree the open questions with the user.",
+      `- Write the decision to \`docs/${p.id}.md\`.`,
+      "",
+      "### Owns",
+      `- \`docs/${p.id}.md\``,
+      "",
+      "### Done when",
+      "- The user has agreed it and it is written down.",
+    ].join("\n");
+  }
+  return [
+    `Adds ${p.title} behind the existing public API.`,
+    "",
+    "### Build",
+    `- \`src/${p.id}/index.ts\`, the module itself.`,
+    "- Tests for each new path:",
+    "  - the happy path",
+    "  - each error the module returns",
+    "",
+    "### Owns",
+    `- \`src/${p.id}/\``,
+    `- \`test/${p.id}.test.ts\``,
+    "",
+    "### Done when",
+    "- `npm test` passes.",
+  ].join("\n");
+};
 const summary = (id: string) => `Built ${id} behind the existing interface. Tests cover the happy path and each retry case.`;
 const finish = (root: string, id: string) => {
   write(root, id, { type: "assistant", content: [{ type: "text", text: "Done. The suite passes and the summary is in." }] });

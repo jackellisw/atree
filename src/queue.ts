@@ -1,3 +1,4 @@
+import { autopilotPicks, budgetHold } from "./autopilot.js";
 import { type Launch, claim, release, start } from "./launch.js";
 import { type Graph, GraphError, type NodeId, isDone, isReady, isRunning, waitingInQueue } from "./schema.js";
 import * as store from "./store.js";
@@ -42,20 +43,23 @@ export function unqueueBuild(graph: Graph, id: NodeId): Graph {
 }
 
 /**
- * Claims, in queue order, each queued piece that is ready, while a build slot is free for a build piece.
- * Drops an entry that is no longer a queued thread: it was started by hand or finished while it waited.
+ * Claims, in queue order, each queued piece that is ready, while a build slot is free for a build piece; then, with
+ * autopilot on, each other ready build piece in graph order. Drops an entry that is no longer a queued thread: it was
+ * started by hand or finished while it waited. A piece only autopilot would take never joins the queue.
  */
 function takeFromQueue(root: string, graph: Graph, skip: ReadonlySet<NodeId>): { graph: Graph; launches: Launch[] } {
-  if (queueOf(graph).length === 0) return { graph, launches: [] };
+  const queue = queueOf(graph);
+  const picks = autopilotPicks(graph).filter((id) => !queue.includes(id));
+  if (queue.length === 0 && picks.length === 0) return { graph, launches: [] };
   let free = maxBuilds(graph) - runningBuilds(graph);
   let next = graph;
   const launches: Launch[] = [];
   const waiting: NodeId[] = [];
-  for (const id of queueOf(graph)) {
+  for (const id of [...queue, ...picks]) {
     const n = next.nodes.find((x) => x.id === id);
     if (n?.kind !== "thread" || n.status !== "queued") continue;
     if (skip.has(id) || !isReady(next, id) || (n.mode === "build" && free <= 0)) {
-      waiting.push(id);
+      if (queue.includes(id)) waiting.push(id);
       continue;
     }
     const claimed = claim(root, next, id);
@@ -63,8 +67,10 @@ function takeFromQueue(root: string, graph: Graph, skip: ReadonlySet<NodeId>): {
     launches.push(claimed.launch);
     if (n.mode === "build") free--;
   }
-  return { graph: { ...next, build_queue: waiting }, launches };
+  return { graph: sameIds(waiting, queue) ? next : { ...next, build_queue: waiting }, launches };
 }
+
+const sameIds = (a: readonly NodeId[], b: readonly NodeId[]) => a.length === b.length && a.every((id, i) => id === b[i]);
 
 /** Starts what the build queue can start now. Run after anything that can free a slot or ready a piece. */
 export async function pump(root: string, env: NodeJS.ProcessEnv): Promise<{ lines: string[]; errors: string[] }> {
@@ -75,11 +81,18 @@ export async function pump(root: string, env: NodeJS.ProcessEnv): Promise<{ line
   let graph: Graph;
   for (;;) {
     let launches: Launch[] = [];
+    let held = null as string | null;
     graph = store.update(root, (g) => {
+      held = budgetHold(root, g, new Date());
+      if (held !== null) return g;
       const taken = takeFromQueue(root, g, failedIds);
       launches = taken.launches;
       return taken.graph;
     });
+    if (held !== null) {
+      lines.push(`atree: ${held}`);
+      break;
+    }
     if (launches.length === 0) break;
     const failed: Launch[] = [];
     const why = new Map<NodeId, string>();

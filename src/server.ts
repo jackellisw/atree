@@ -3,7 +3,9 @@ import { type IncomingMessage, type ServerResponse, createServer } from "node:ht
 import { extname, join, resolve, sep } from "node:path";
 import { watch } from "chokidar";
 import { GotoRefused, type Refusal, goto } from "./goto.js";
+import { setAutopilot } from "./autopilot.js";
 import { launch } from "./launch.js";
+import { pump } from "./queue.js";
 import {
   type Activity,
   type ActivityMessage,
@@ -77,7 +79,7 @@ function ownHost(req: IncomingMessage, port: number): boolean {
  * The requests that act. A page on another site cannot send them: it has no way to set X-Atree without a CORS
  * preflight, which this server never answers, and its Origin differs.
  */
-function sameServer(req: IncomingMessage, port: number, action: "goto" | "launch"): boolean {
+function sameServer(req: IncomingMessage, port: number, action: "goto" | "launch" | "autopilot"): boolean {
   return ownHost(req, port) && req.headers.origin === `http://${req.headers.host}` && req.headers["x-atree"] === action;
 }
 
@@ -208,6 +210,19 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     }
   };
 
+  /** Turns autopilot on or off and runs the pump, so it can start sessions: only the viewer's own toggle sends it. */
+  const autopilotRoute = async (req: IncomingMessage, res: ServerResponse, rawOn: string | null) => {
+    if (!sameServer(req, port, "autopilot")) return json(res, 403, { error: "autopilot needs the X-Atree header from the viewer's own page" });
+    if (rawOn !== "true" && rawOn !== "false") return json(res, 400, { error: `on must be true or false, not "${rawOn}"` });
+    try {
+      store.update(root, (g) => setAutopilot(g, { on: rawOn === "true" }));
+      const { lines, errors } = await pump(root, process.env);
+      return json(res, 200, { lines, errors });
+    } catch (err) {
+      return json(res, err instanceof store.NoGraph ? 404 : 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+  };
+
   /** A piece's own files: its notes, and its session's conversation. Conversations can hold secrets. */
   const pieceRoute = (req: IncomingMessage, res: ServerResponse, rawId: string, answer: (id: NodeId) => void) => {
     if (!ownHost(req, port)) return json(res, 403, { error: "only the viewer's own page, at 127.0.0.1 or localhost, can read this" });
@@ -256,7 +271,8 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     const { pathname, searchParams } = new URL(req.url ?? "/", "http://localhost");
     if (req.method === "POST" && pathname.startsWith("/goto/")) return void gotoRoute(req, res, pathname.slice("/goto/".length), searchParams.get("in"));
     if (req.method === "POST" && pathname.startsWith("/launch/")) return void launchRoute(req, res, pathname.slice("/launch/".length));
-    if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "the only writes are POST /goto/<id> and POST /launch/<id>" });
+    if (req.method === "POST" && pathname === "/autopilot") return void autopilotRoute(req, res, searchParams.get("on"));
+    if (req.method !== "GET" && req.method !== "HEAD") return json(res, 405, { error: "the only writes are POST /goto/<id>, POST /launch/<id> and POST /autopilot" });
     if (pathname === "/health") return json(res, 200, { ok: true, root, pid: process.pid });
     if (pathname === "/graph") {
       const now = snapshot(root);

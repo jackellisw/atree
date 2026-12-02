@@ -1,7 +1,7 @@
-// src/plugin.ts
+// src/plugin/index.ts
 import { execFile, execFileSync, spawn } from "child_process";
-import { existsSync, readFileSync, readdirSync } from "fs";
-import { delimiter, dirname, join } from "path";
+import { existsSync as existsSync2 } from "fs";
+import { dirname, join as join2 } from "path";
 import { fileURLToPath } from "url";
 
 // src/rpc.ts
@@ -28,7 +28,100 @@ var ATREE_RPC = {
 };
 var PENDING_MS = 6e4;
 
-// src/plugin.ts
+// src/plugin/rpc.ts
+async function registerOpen(ctx) {
+  const fresh = async () => {
+    const r = await ctx.storage.get("open");
+    return typeof r?.sessionID === "string" && typeof r.at === "number" && Date.now() - r.at < PENDING_MS ? r : null;
+  };
+  const registration = await ctx.rpc.register(ATREE_RPC, {
+    open: async ({ sessionID }) => {
+      await ctx.storage.set("open", { sessionID, at: Date.now() });
+      await registration.events.emit("open", { sessionID });
+      return {};
+    },
+    pending: async () => {
+      const r = await fresh();
+      return r === null ? {} : { sessionID: r.sessionID };
+    },
+    opened: async ({ sessionID }) => {
+      if ((await fresh())?.sessionID === sessionID) await ctx.storage.remove("open");
+      return {};
+    }
+  });
+}
+
+// src/plugin/shell.ts
+import { delimiter } from "path";
+async function hookShell(ctx, bin, model) {
+  await ctx.shell.hook("create.before", (e) => {
+    const path = e.env.PATH ?? process.env.PATH ?? "";
+    if (!path.split(delimiter).includes(bin)) e.env.PATH = path === "" ? bin : `${bin}${delimiter}${path}`;
+    if (model !== void 0 && !e.env.ATREE_MODEL) e.env.ATREE_MODEL = model;
+  });
+}
+
+// src/plugin/skills.ts
+import { existsSync, readFileSync, readdirSync } from "fs";
+import { join } from "path";
+function readSkills(dir) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).flatMap((id) => {
+    const path = join(dir, id, "SKILL.md");
+    if (!existsSync(path)) return [];
+    const text = readFileSync(path, "utf8");
+    const m = /^---\n([\s\S]*?)\n---\n?/.exec(text);
+    const field = (key) => m ? new RegExp(`^${key}:\\s*(.+)$`, "m").exec(m[1])?.[1]?.trim() : void 0;
+    const hidden = field("disable-model-invocation") === "true";
+    return [{ id, name: field("name") ?? id, description: field("description") ?? "", path, content: m ? text.slice(m[0].length) : text, ...hidden && { autoinvoke: false } }];
+  });
+}
+var EXTENDED = ["architect", "grilling"];
+function planningStep(atreePlan) {
+  let fenced = false;
+  const steps = atreePlan.split("\n").flatMap((line) => {
+    if (/^\s*```/.test(line)) fenced = !fenced;
+    if (fenced || !/^#+\s/.test(line)) return [line];
+    if (/^#\s/.test(line)) return [];
+    return [`#${line}`];
+  }).join("\n").trim();
+  return [
+    "## Then, if the plan splits into pieces: record it in atree",
+    "Do this once the user has agreed the design. Skip it when the work fits one session.",
+    "The pieces come from what was just settled: one piece per module or boundary of the chosen design, keeping the files each one owns. Do not ask the user to restate the plan. If `atree status` already shows a plan for this repo, add the new pieces to it instead of running `atree init`.",
+    steps
+  ].join("\n\n");
+}
+function extendedSkills(option) {
+  if (option === void 0) return EXTENDED;
+  if (option === false) return [];
+  return Array.isArray(option) ? option.filter((x) => typeof x === "string") : EXTENDED;
+}
+var SKILLS_WAIT_MS = 1e4;
+async function extendPlanning(ctx, ids, step) {
+  const listed = async () => {
+    const r = await ctx.skill.list().catch(() => []);
+    return (Array.isArray(r) ? r : r.data ?? []).map((x) => x.id);
+  };
+  for (const deadline = Date.now() + SKILLS_WAIT_MS; Date.now() < deadline; await new Promise((r) => setTimeout(r, 100))) {
+    const now = await listed();
+    if (ids.some((id) => now.includes(id))) break;
+  }
+  await ctx.skill.transform((editor) => {
+    const present = new Set(editor.list().map((x) => x.id));
+    for (const id of ids) {
+      if (!present.has(id)) continue;
+      editor.update(id, (skill) => {
+        skill.content = `${skill.content.trimEnd()}
+
+${step}
+`;
+      });
+    }
+  });
+}
+
+// src/plugin/translate.ts
 var str = (v) => typeof v === "string" ? v : void 0;
 var obj = (v) => v !== null && typeof v === "object" && !Array.isArray(v) ? v : {};
 var Translator = class {
@@ -94,7 +187,6 @@ var Translator = class {
     return text;
   }
 };
-var CHILD_EVENTS = /* @__PURE__ */ new Set(["permission.asked", "form.created", "permission.replied", "form.replied", "form.cancelled"]);
 var RecordQueue = class {
   constructor(run) {
     this.run = run;
@@ -119,6 +211,9 @@ var RecordQueue = class {
     }
   }
 };
+
+// src/plugin/index.ts
+var CHILD_EVENTS = /* @__PURE__ */ new Set(["permission.asked", "form.created", "permission.replied", "form.replied", "form.cancelled"]);
 var RECORD_TIMEOUT_MS = 2e4;
 function runRecord(atree, cwd) {
   return (r) => new Promise((resolve) => {
@@ -143,78 +238,18 @@ function repoRoot(dir) {
     return null;
   }
 }
-function readSkills(dir) {
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir).flatMap((id) => {
-    const path = join(dir, id, "SKILL.md");
-    if (!existsSync(path)) return [];
-    const text = readFileSync(path, "utf8");
-    const m = /^---\n([\s\S]*?)\n---\n?/.exec(text);
-    const field = (key) => m ? new RegExp(`^${key}:\\s*(.+)$`, "m").exec(m[1])?.[1]?.trim() : void 0;
-    const hidden = field("disable-model-invocation") === "true";
-    return [{ id, name: field("name") ?? id, description: field("description") ?? "", path, content: m ? text.slice(m[0].length) : text, ...hidden && { autoinvoke: false } }];
-  });
-}
-var EXTENDED = ["architect", "grilling"];
-function planningStep(atreePlan) {
-  let fenced = false;
-  const steps = atreePlan.split("\n").flatMap((line) => {
-    if (/^\s*```/.test(line)) fenced = !fenced;
-    if (fenced || !/^#+\s/.test(line)) return [line];
-    if (/^#\s/.test(line)) return [];
-    return [`#${line}`];
-  }).join("\n").trim();
-  return [
-    "## Then, if the plan splits into pieces: record it in atree",
-    "Do this once the user has agreed the design. Skip it when the work fits one session.",
-    "The pieces come from what was just settled: one piece per module or boundary of the chosen design, keeping the files each one owns. Do not ask the user to restate the plan. If `atree status` already shows a plan for this repo, add the new pieces to it instead of running `atree init`.",
-    steps
-  ].join("\n\n");
-}
-function extendedSkills(option) {
-  if (option === void 0) return EXTENDED;
-  if (option === false) return [];
-  return Array.isArray(option) ? option.filter((x) => typeof x === "string") : EXTENDED;
-}
-var SKILLS_WAIT_MS = 1e4;
-async function extendPlanning(ctx, ids, step) {
-  const listed = async () => {
-    const r = await ctx.skill.list().catch(() => []);
-    return (Array.isArray(r) ? r : r.data ?? []).map((x) => x.id);
-  };
-  for (const deadline = Date.now() + SKILLS_WAIT_MS; Date.now() < deadline; await new Promise((r) => setTimeout(r, 100))) {
-    const now = await listed();
-    if (ids.some((id) => now.includes(id))) break;
-  }
-  await ctx.skill.transform((editor) => {
-    const present = new Set(editor.list().map((x) => x.id));
-    for (const id of ids) {
-      if (!present.has(id)) continue;
-      editor.update(id, (skill) => {
-        skill.content = `${skill.content.trimEnd()}
-
-${step}
-`;
-      });
-    }
-  });
-}
 var here = dirname(fileURLToPath(import.meta.url));
 var plugin_default = {
   id: "atree",
   async setup(ctx) {
     const loc = ctx.location.directory;
-    const bin = join(here, "bin");
-    const atree = join(bin, "atree");
+    const bin = join2(here, "bin");
+    const atree = join2(bin, "atree");
     const model = str(ctx.options?.model)?.trim() || void 0;
-    await ctx.shell.hook("create.before", (e) => {
-      const path = e.env.PATH ?? process.env.PATH ?? "";
-      if (!path.split(delimiter).includes(bin)) e.env.PATH = path === "" ? bin : `${bin}${delimiter}${path}`;
-      if (model !== void 0 && !e.env.ATREE_MODEL) e.env.ATREE_MODEL = model;
-    });
+    await hookShell(ctx, bin, model);
     await registerOpen(ctx).catch(() => {
     });
-    const skills = readSkills(join(here, "skills"));
+    const skills = readSkills(join2(here, "skills"));
     await ctx.skill.transform((editor) => skills.forEach((s) => editor.add(s)));
     const plan = skills.find((s) => s.id === "atree-plan");
     const extend = extendedSkills(ctx.options?.extend);
@@ -258,7 +293,7 @@ ${feature}`,
     );
     const root = repoRoot(loc);
     if (root === null) return;
-    const graph = join(root, ".atree", "graph.json");
+    const graph = join2(root, ".atree", "graph.json");
     const translator = new Translator();
     const queue = new RecordQueue(runRecord(atree, loc));
     const owners = /* @__PURE__ */ new Map();
@@ -284,7 +319,7 @@ ${feature}`,
       for await (const e of ctx.event.subscribe({ signal: controller.signal })) {
         const dir = e.location?.directory;
         if (dir !== void 0 && dir !== loc) continue;
-        if (!existsSync(graph)) continue;
+        if (!existsSync2(graph)) continue;
         const t = translator.translate(e);
         if (t === null) continue;
         void ownerOf(t.sessionID).then(({ owner, here: mine }) => {
@@ -299,27 +334,6 @@ ${feature}`,
     return () => controller.abort();
   }
 };
-async function registerOpen(ctx) {
-  const fresh = async () => {
-    const r = await ctx.storage.get("open");
-    return typeof r?.sessionID === "string" && typeof r.at === "number" && Date.now() - r.at < PENDING_MS ? r : null;
-  };
-  const registration = await ctx.rpc.register(ATREE_RPC, {
-    open: async ({ sessionID }) => {
-      await ctx.storage.set("open", { sessionID, at: Date.now() });
-      await registration.events.emit("open", { sessionID });
-      return {};
-    },
-    pending: async () => {
-      const r = await fresh();
-      return r === null ? {} : { sessionID: r.sessionID };
-    },
-    opened: async ({ sessionID }) => {
-      if ((await fresh())?.sessionID === sessionID) await ctx.storage.remove("open");
-      return {};
-    }
-  });
-}
 async function sessionDirectory(ctx, sessionID) {
   return str(obj(obj(await ctx.session.get({ sessionID })).location).directory);
 }

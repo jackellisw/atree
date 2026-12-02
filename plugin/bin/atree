@@ -1625,10 +1625,6 @@ var require_proper_lockfile = __commonJS({
   }
 });
 
-// src/cli.ts
-import { spawn as spawn4 } from "child_process";
-import { fileURLToPath as fileURLToPath2 } from "url";
-
 // node_modules/commander/lib/error.js
 var CommanderError = class extends Error {
   /**
@@ -5001,649 +4997,8 @@ function useColor() {
 // node_modules/commander/index.js
 var program = new Command();
 
-// node_modules/open/index.js
-import process10 from "process";
-import path3 from "path";
-import { fileURLToPath } from "url";
-import childProcess4 from "child_process";
-import fs7, { constants as fsConstants3 } from "fs/promises";
-
-// node_modules/wsl-utils/index.js
-import path2 from "path";
-import { promisify as promisify2 } from "util";
-import childProcess3 from "child_process";
-import fs6, { constants as fsConstants2 } from "fs/promises";
-
-// node_modules/is-wsl/index.js
-import process3 from "process";
-import os from "os";
-import fs4 from "fs";
-
-// node_modules/is-inside-container/index.js
-import fs3 from "fs";
-
-// node_modules/is-docker/index.js
-import fs2 from "fs";
-var isDockerCached;
-function hasDockerEnv() {
-  try {
-    fs2.statSync("/.dockerenv");
-    return true;
-  } catch {
-    return false;
-  }
-}
-function hasDockerCGroup() {
-  try {
-    return fs2.readFileSync("/proc/self/cgroup", "utf8").includes("docker");
-  } catch {
-    return false;
-  }
-}
-function isDocker() {
-  if (isDockerCached === void 0) {
-    isDockerCached = hasDockerEnv() || hasDockerCGroup();
-  }
-  return isDockerCached;
-}
-
-// node_modules/is-inside-container/index.js
-var cachedResult;
-var hasContainerEnv = () => {
-  try {
-    fs3.statSync("/run/.containerenv");
-    return true;
-  } catch {
-    return false;
-  }
-};
-function isInsideContainer() {
-  if (cachedResult === void 0) {
-    cachedResult = hasContainerEnv() || isDocker();
-  }
-  return cachedResult;
-}
-
-// node_modules/is-wsl/index.js
-var isWsl = () => {
-  if (process3.platform !== "linux") {
-    return false;
-  }
-  if (os.release().toLowerCase().includes("microsoft")) {
-    if (isInsideContainer()) {
-      return false;
-    }
-    return true;
-  }
-  try {
-    if (fs4.readFileSync("/proc/version", "utf8").toLowerCase().includes("microsoft")) {
-      return !isInsideContainer();
-    }
-  } catch {
-  }
-  if (fs4.existsSync("/proc/sys/fs/binfmt_misc/WSLInterop") || fs4.existsSync("/run/WSL")) {
-    return !isInsideContainer();
-  }
-  return false;
-};
-var is_wsl_default = process3.env.__IS_WSL_TEST__ ? isWsl : isWsl();
-
-// node_modules/powershell-utils/index.js
-import process4 from "process";
-import { Buffer as Buffer2 } from "buffer";
-import { promisify } from "util";
-import childProcess2 from "child_process";
-import fs5, { constants as fsConstants } from "fs/promises";
-var execFile = promisify(childProcess2.execFile);
-var powerShellPath = () => `${process4.env.SYSTEMROOT || process4.env.windir || String.raw`C:\Windows`}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
-var argumentsPrefix = [
-  "-NoProfile",
-  "-NonInteractive",
-  "-ExecutionPolicy",
-  "Bypass",
-  "-EncodedCommand"
-];
-var encodeCommand = (command2) => Buffer2.from(command2, "utf16le").toString("base64");
-var escapeArgument = (value) => `'${String(value).replaceAll(/['‘’‚‛]/g, (match) => match + match)}'`;
-var createArguments = (command2) => [...argumentsPrefix, encodeCommand(command2)];
-var createExecFileOptions = (options) => ({
-  encoding: "utf8",
-  ...options,
-  shell: false
-});
-var executePowerShell = async (command2, options = {}) => {
-  const {
-    powerShellPath: psPath,
-    ...execFileOptions
-  } = options;
-  return execFile(
-    psPath ?? powerShellPath(),
-    createArguments(command2),
-    createExecFileOptions(execFileOptions)
-  );
-};
-executePowerShell.argumentsPrefix = argumentsPrefix;
-executePowerShell.encodeCommand = encodeCommand;
-executePowerShell.escapeArgument = escapeArgument;
-executePowerShell.createArguments = createArguments;
-
-// node_modules/wsl-utils/utilities.js
-function parseMountPointFromConfig(content) {
-  for (const line of content.split("\n")) {
-    if (/^\s*#/.test(line)) {
-      continue;
-    }
-    const match = /^\s*root\s*=\s*(?<mountPoint>"[^"]*"|'[^']*'|[^#]*)/.exec(line);
-    if (!match) {
-      continue;
-    }
-    return match.groups.mountPoint.trim().replaceAll(/^["']|["']$/g, "");
-  }
-}
-
-// node_modules/wsl-utils/index.js
-var execFile2 = promisify2(childProcess3.execFile);
-var wslDrivesMountPoint = /* @__PURE__ */ (() => {
-  const defaultMountPoint = "/mnt/";
-  let mountPoint;
-  return async function() {
-    if (mountPoint) {
-      return mountPoint;
-    }
-    const configFilePath = "/etc/wsl.conf";
-    let isConfigFileExists = false;
-    try {
-      await fs6.access(configFilePath, fsConstants2.F_OK);
-      isConfigFileExists = true;
-    } catch {
-    }
-    if (!isConfigFileExists) {
-      return defaultMountPoint;
-    }
-    const configContent = await fs6.readFile(configFilePath, { encoding: "utf8" });
-    const parsedMountPoint = parseMountPointFromConfig(configContent);
-    if (parsedMountPoint === void 0) {
-      return defaultMountPoint;
-    }
-    mountPoint = parsedMountPoint;
-    mountPoint = mountPoint.endsWith("/") ? mountPoint : `${mountPoint}/`;
-    return mountPoint;
-  };
-})();
-var powerShellPathFromWsl = async () => {
-  const mountPoint = await wslDrivesMountPoint();
-  return `${mountPoint}c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe`;
-};
-var powerShellPath2 = is_wsl_default ? powerShellPathFromWsl : powerShellPath;
-var canAccessPowerShellPromise;
-var canAccessPowerShell = async () => {
-  canAccessPowerShellPromise ??= (async () => {
-    try {
-      const psPath = await powerShellPath2();
-      await fs6.access(psPath, fsConstants2.X_OK);
-      return true;
-    } catch {
-      return false;
-    }
-  })();
-  return canAccessPowerShellPromise;
-};
-var wslDefaultBrowser = async () => {
-  const psPath = await powerShellPath2();
-  const command2 = String.raw`(Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice").ProgId`;
-  const { stdout } = await executePowerShell(command2, {
-    powerShellPath: psPath,
-    cwd: path2.dirname(psPath)
-  });
-  return stdout.trim();
-};
-var isUrl = (path4) => /^[a-z]+:\/\//i.test(path4);
-var convertPath = async (flag, path4) => {
-  const wslpathArguments = path4.startsWith("-") ? [flag, "--", path4] : [flag, path4];
-  try {
-    const { stdout } = await execFile2("wslpath", wslpathArguments, { encoding: "utf8" });
-    return stdout.replace(/\r?\n$/, "") || path4;
-  } catch {
-    return path4;
-  }
-};
-var convertWslPathToWindows = async (paths) => {
-  const isBatch = Array.isArray(paths);
-  const pathArray = isBatch ? paths : [paths];
-  const results = await Promise.all(pathArray.map((path4) => isUrl(path4) ? path4 : convertPath("-aw", path4)));
-  return isBatch ? results : results[0];
-};
-
-// node_modules/define-lazy-prop/index.js
-function defineLazyProperty(object2, propertyName, valueGetter) {
-  const define = (value) => Object.defineProperty(object2, propertyName, { value, enumerable: true, writable: true });
-  Object.defineProperty(object2, propertyName, {
-    configurable: true,
-    enumerable: true,
-    get() {
-      const result = valueGetter();
-      define(result);
-      return result;
-    },
-    set(value) {
-      define(value);
-    }
-  });
-  return object2;
-}
-
-// node_modules/default-browser/index.js
-import { promisify as promisify6 } from "util";
-import process8 from "process";
-import { execFile as execFile6 } from "child_process";
-
-// node_modules/default-browser-id/index.js
-import { promisify as promisify3 } from "util";
-import process5 from "process";
-import { execFile as execFile3 } from "child_process";
-var execFileAsync = promisify3(execFile3);
-async function defaultBrowserId() {
-  if (process5.platform !== "darwin") {
-    throw new Error("macOS only");
-  }
-  const { stdout } = await execFileAsync("defaults", ["read", "com.apple.LaunchServices/com.apple.launchservices.secure", "LSHandlers"]);
-  const match = /LSHandlerRoleAll = "(?!-)(?<id>[^"]+?)";\s+?LSHandlerURLScheme = (?:http|https);/.exec(stdout);
-  const browserId = match?.groups.id ?? "com.apple.Safari";
-  if (browserId === "com.apple.safari") {
-    return "com.apple.Safari";
-  }
-  return browserId;
-}
-
-// node_modules/run-applescript/index.js
-import process6 from "process";
-import { promisify as promisify4 } from "util";
-import { execFile as execFile4, execFileSync } from "child_process";
-var execFileAsync2 = promisify4(execFile4);
-async function runAppleScript(script, { humanReadableOutput = true, signal } = {}) {
-  if (process6.platform !== "darwin") {
-    throw new Error("macOS only");
-  }
-  const outputArguments = humanReadableOutput ? [] : ["-ss"];
-  const execOptions = {};
-  if (signal) {
-    execOptions.signal = signal;
-  }
-  const { stdout } = await execFileAsync2("osascript", ["-e", script, outputArguments], execOptions);
-  return stdout.trim();
-}
-
-// node_modules/bundle-name/index.js
-var bundleIdentifierPattern = /^[^\n\r"\\]+$/u;
-async function bundleName(bundleId) {
-  if (typeof bundleId !== "string") {
-    throw new TypeError("Expected a string bundle identifier");
-  }
-  if (!bundleIdentifierPattern.test(bundleId)) {
-    throw new TypeError(`Invalid bundle identifier: ${JSON.stringify(bundleId)}`);
-  }
-  return runAppleScript(`tell application "Finder" to set app_path to application file id "${bundleId}" as string
-tell application "System Events" to get value of property list item "CFBundleName" of property list file (app_path & ":Contents:Info.plist")`);
-}
-
-// node_modules/default-browser/windows.js
-import process7 from "process";
-import { promisify as promisify5 } from "util";
-import { execFile as execFile5 } from "child_process";
-var execFileAsync3 = promisify5(execFile5);
-var windowsBrowserProgIds = {
-  MSEdgeHTM: { name: "Edge", id: "com.microsoft.edge" },
-  // The missing `L` is correct.
-  MSEdgeBHTML: { name: "Edge Beta", id: "com.microsoft.edge.beta" },
-  MSEdgeDHTML: { name: "Edge Dev", id: "com.microsoft.edge.dev" },
-  AppXq0fevzme2pys62n3e0fbqa7peapykr8v: { name: "Edge", id: "com.microsoft.edge.old" },
-  ChromeHTML: { name: "Chrome", id: "com.google.chrome" },
-  ChromeBHTML: { name: "Chrome Beta", id: "com.google.chrome.beta" },
-  ChromeDHTML: { name: "Chrome Dev", id: "com.google.chrome.dev" },
-  ChromiumHTM: { name: "Chromium", id: "org.chromium.Chromium" },
-  BraveHTML: { name: "Brave", id: "com.brave.Browser" },
-  BraveBHTML: { name: "Brave Beta", id: "com.brave.Browser.beta" },
-  BraveDHTML: { name: "Brave Dev", id: "com.brave.Browser.dev" },
-  BraveSSHTM: { name: "Brave Nightly", id: "com.brave.Browser.nightly" },
-  FirefoxURL: { name: "Firefox", id: "org.mozilla.firefox" },
-  OperaStable: { name: "Opera", id: "com.operasoftware.Opera" },
-  VivaldiHTM: { name: "Vivaldi", id: "com.vivaldi.Vivaldi" },
-  "IE.HTTP": { name: "Internet Explorer", id: "com.microsoft.ie" }
-};
-var _windowsBrowserProgIdMap = new Map(Object.entries(windowsBrowserProgIds));
-var UnknownBrowserError = class extends Error {
-};
-async function defaultBrowser(_execFileAsync = execFileAsync3) {
-  const regPath = `${process7.env.SYSTEMROOT ?? process7.env.windir ?? "C:\\Windows"}\\System32\\reg.exe`;
-  const { stdout } = await _execFileAsync(regPath, [
-    "QUERY",
-    " HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\UserChoice",
-    "/v",
-    "ProgId"
-  ]);
-  const match = /ProgId\s*REG_SZ\s*(?<id>\S+)/.exec(stdout);
-  if (!match) {
-    throw new UnknownBrowserError(`Cannot find Windows browser in stdout: ${JSON.stringify(stdout)}`);
-  }
-  const { id } = match.groups;
-  const dotIndex = id.lastIndexOf(".");
-  const hyphenIndex = id.lastIndexOf("-");
-  const baseIdByDot = dotIndex === -1 ? void 0 : id.slice(0, dotIndex);
-  const baseIdByHyphen = hyphenIndex === -1 ? void 0 : id.slice(0, hyphenIndex);
-  return windowsBrowserProgIds[id] ?? windowsBrowserProgIds[baseIdByDot] ?? windowsBrowserProgIds[baseIdByHyphen] ?? { name: id, id };
-}
-
-// node_modules/default-browser/index.js
-var execFileAsync4 = promisify6(execFile6);
-var titleize = (string4) => string4.toLowerCase().replaceAll(/(?:^|\s|-)\S/g, (x) => x.toUpperCase());
-async function defaultBrowser2() {
-  if (process8.platform === "darwin") {
-    const id = await defaultBrowserId();
-    const name = await bundleName(id);
-    return { name, id };
-  }
-  if (process8.platform === "linux") {
-    const { stdout } = await execFileAsync4("xdg-mime", ["query", "default", "x-scheme-handler/http"]);
-    const id = stdout.trim();
-    const name = titleize(id.replace(/.desktop$/, "").replace("-", " "));
-    return { name, id };
-  }
-  if (process8.platform === "win32") {
-    return defaultBrowser();
-  }
-  throw new Error("Only macOS, Linux, and Windows are supported");
-}
-
-// node_modules/is-in-ssh/index.js
-import process9 from "process";
-var isInSsh = Boolean(process9.env.SSH_CONNECTION || process9.env.SSH_CLIENT || process9.env.SSH_TTY);
-var is_in_ssh_default = isInSsh;
-
-// node_modules/open/index.js
-var fallbackAttemptSymbol = /* @__PURE__ */ Symbol("fallbackAttempt");
-var __dirname = import.meta.url ? path3.dirname(fileURLToPath(import.meta.url)) : "";
-var localXdgOpenPath = path3.join(__dirname, "xdg-open");
-var { platform, arch } = process10;
-var tryEachApp = async (apps2, opener) => {
-  if (apps2.length === 0) {
-    return;
-  }
-  const errors = [];
-  for (const app of apps2) {
-    try {
-      return await opener(app);
-    } catch (error62) {
-      errors.push(error62);
-    }
-  }
-  throw new AggregateError(errors, "Failed to open in all supported apps");
-};
-var baseOpen = async (options) => {
-  options = {
-    wait: false,
-    background: false,
-    newInstance: false,
-    allowNonzeroExitCode: false,
-    ...options
-  };
-  const isFallbackAttempt = options[fallbackAttemptSymbol] === true;
-  delete options[fallbackAttemptSymbol];
-  if (Array.isArray(options.app)) {
-    return tryEachApp(options.app, (singleApp) => baseOpen({
-      ...options,
-      app: singleApp,
-      [fallbackAttemptSymbol]: true
-    }));
-  }
-  let { name: app, arguments: appArguments = [] } = options.app ?? {};
-  appArguments = [...appArguments];
-  if (Array.isArray(app)) {
-    return tryEachApp(app, (appName2) => baseOpen({
-      ...options,
-      app: {
-        name: appName2,
-        arguments: appArguments
-      },
-      [fallbackAttemptSymbol]: true
-    }));
-  }
-  if (app === "browser" || app === "browserPrivate") {
-    const ids = {
-      "com.google.chrome": "chrome",
-      "google-chrome.desktop": "chrome",
-      "com.brave.browser": "brave",
-      "org.mozilla.firefox": "firefox",
-      "firefox.desktop": "firefox",
-      "com.microsoft.msedge": "edge",
-      "com.microsoft.edge": "edge",
-      "com.microsoft.edgemac": "edge",
-      "microsoft-edge.desktop": "edge",
-      "com.apple.safari": "safari"
-    };
-    const flags = {
-      chrome: "--incognito",
-      brave: "--incognito",
-      firefox: "--private-window",
-      edge: "--inPrivate"
-      // Safari doesn't support private mode via command line
-    };
-    let browser;
-    if (is_wsl_default) {
-      const progId = await wslDefaultBrowser();
-      const browserInfo = _windowsBrowserProgIdMap.get(progId);
-      browser = browserInfo ?? {};
-    } else {
-      browser = await defaultBrowser2();
-    }
-    const browserId = browser.id?.toLowerCase();
-    if (Object.hasOwn(ids, browserId)) {
-      const browserName = ids[browserId];
-      if (app === "browserPrivate") {
-        if (browserName === "safari") {
-          throw new Error("Safari doesn't support opening in private mode via command line");
-        }
-        appArguments.push(flags[browserName]);
-      }
-      return baseOpen({
-        ...options,
-        app: {
-          name: apps[browserName],
-          arguments: appArguments
-        }
-      });
-    }
-    throw new Error(`${browser.name} is not supported as a default browser`);
-  }
-  let command2;
-  const cliArguments = [];
-  const childProcessOptions = {};
-  let shouldUseWindowsInWsl = false;
-  if (is_wsl_default && !isInsideContainer() && !is_in_ssh_default && !app) {
-    shouldUseWindowsInWsl = await canAccessPowerShell();
-  }
-  if (platform === "darwin") {
-    command2 = "open";
-    if (options.wait) {
-      cliArguments.push("--wait-apps");
-    }
-    if (options.background) {
-      cliArguments.push("--background");
-    }
-    if (options.newInstance) {
-      cliArguments.push("--new");
-    }
-    if (app) {
-      cliArguments.push("-a", app);
-    }
-  } else if (platform === "win32" || shouldUseWindowsInWsl) {
-    command2 = await powerShellPath2();
-    cliArguments.push(...executePowerShell.argumentsPrefix);
-    if (!is_wsl_default) {
-      childProcessOptions.windowsVerbatimArguments = true;
-    }
-    if (is_wsl_default && options.target) {
-      options.target = await convertWslPathToWindows(options.target);
-    }
-    const encodedArguments = ["$ProgressPreference = 'SilentlyContinue';", "Start"];
-    if (options.wait) {
-      encodedArguments.push("-Wait");
-    }
-    if (app) {
-      encodedArguments.push(executePowerShell.escapeArgument(app));
-      if (options.target) {
-        appArguments.push(options.target);
-      }
-    } else if (options.target) {
-      encodedArguments.push(executePowerShell.escapeArgument(options.target));
-    }
-    if (appArguments.length > 0) {
-      appArguments = appArguments.map((argument) => executePowerShell.escapeArgument(argument));
-      encodedArguments.push("-ArgumentList", appArguments.join(","));
-    }
-    options.target = executePowerShell.encodeCommand(encodedArguments.join(" "));
-    if (!options.wait) {
-      childProcessOptions.stdio = "ignore";
-    }
-    if (is_wsl_default) {
-      childProcessOptions.cwd = path3.dirname(command2);
-    }
-  } else {
-    if (app) {
-      command2 = app;
-    } else {
-      const isBundled = !__dirname || __dirname === "/";
-      let exeLocalXdgOpen = false;
-      try {
-        await fs7.access(localXdgOpenPath, fsConstants3.X_OK);
-        exeLocalXdgOpen = true;
-      } catch {
-      }
-      const useSystemXdgOpen = process10.versions.electron ?? (platform === "android" || isBundled || !exeLocalXdgOpen);
-      command2 = useSystemXdgOpen ? "xdg-open" : localXdgOpenPath;
-    }
-    if (appArguments.length > 0) {
-      cliArguments.push(...appArguments);
-    }
-    if (!options.wait) {
-      childProcessOptions.stdio = "ignore";
-      childProcessOptions.detached = true;
-    }
-  }
-  if (platform === "darwin" && appArguments.length > 0) {
-    cliArguments.push("--args", ...appArguments);
-  }
-  if (options.target) {
-    cliArguments.push(options.target);
-  }
-  const subprocess = childProcess4.spawn(command2, cliArguments, childProcessOptions);
-  if (options.wait) {
-    return new Promise((resolve7, reject) => {
-      subprocess.once("error", reject);
-      subprocess.once("close", (exitCode) => {
-        if (!options.allowNonzeroExitCode && exitCode !== 0) {
-          reject(new Error(`Exited with code ${exitCode}`));
-          return;
-        }
-        resolve7(subprocess);
-      });
-    });
-  }
-  if (isFallbackAttempt || platform === "win32" || shouldUseWindowsInWsl) {
-    return new Promise((resolve7, reject) => {
-      subprocess.once("error", reject);
-      subprocess.once("spawn", () => {
-        subprocess.once("close", (exitCode) => {
-          subprocess.off("error", reject);
-          if (isFallbackAttempt && exitCode !== 0) {
-            reject(new Error(`Exited with code ${exitCode}`));
-            return;
-          }
-          subprocess.unref();
-          resolve7(subprocess);
-        });
-      });
-    });
-  }
-  subprocess.unref();
-  return new Promise((resolve7, reject) => {
-    subprocess.once("error", reject);
-    subprocess.once("spawn", () => {
-      subprocess.off("error", reject);
-      resolve7(subprocess);
-    });
-  });
-};
-var open = (target, options) => {
-  if (typeof target !== "string") {
-    throw new TypeError("Expected a `target`");
-  }
-  return baseOpen({
-    ...options,
-    target
-  });
-};
-function detectArchBinary(binary) {
-  if (typeof binary === "string" || Array.isArray(binary)) {
-    return binary;
-  }
-  const { [arch]: archBinary } = binary;
-  if (!archBinary) {
-    throw new Error(`${arch} is not supported`);
-  }
-  return archBinary;
-}
-function detectPlatformBinary({ [platform]: platformBinary }, { wsl } = {}) {
-  if (wsl && is_wsl_default) {
-    return detectArchBinary(wsl);
-  }
-  if (!platformBinary) {
-    throw new Error(`${platform} is not supported`);
-  }
-  return detectArchBinary(platformBinary);
-}
-var apps = {
-  browser: "browser",
-  browserPrivate: "browserPrivate"
-};
-defineLazyProperty(apps, "chrome", () => detectPlatformBinary({
-  darwin: "google chrome",
-  win32: "chrome",
-  // `chromium-browser` is the older deb package name used by Ubuntu/Debian before snap.
-  linux: ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]
-}, {
-  wsl: {
-    ia32: "/mnt/c/Program Files (x86)/Google/Chrome/Application/chrome.exe",
-    x64: ["/mnt/c/Program Files/Google/Chrome/Application/chrome.exe", "/mnt/c/Program Files (x86)/Google/Chrome/Application/chrome.exe"]
-  }
-}));
-defineLazyProperty(apps, "brave", () => detectPlatformBinary({
-  darwin: "brave browser",
-  win32: "brave",
-  linux: ["brave-browser", "brave"]
-}, {
-  wsl: {
-    ia32: "/mnt/c/Program Files (x86)/BraveSoftware/Brave-Browser/Application/brave.exe",
-    x64: ["/mnt/c/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe", "/mnt/c/Program Files (x86)/BraveSoftware/Brave-Browser/Application/brave.exe"]
-  }
-}));
-defineLazyProperty(apps, "firefox", () => detectPlatformBinary({
-  darwin: "firefox",
-  win32: String.raw`C:\Program Files\Mozilla Firefox\firefox.exe`,
-  linux: "firefox"
-}, {
-  wsl: "/mnt/c/Program Files/Mozilla Firefox/firefox.exe"
-}));
-defineLazyProperty(apps, "edge", () => detectPlatformBinary({
-  darwin: "microsoft edge",
-  win32: "msedge",
-  linux: ["microsoft-edge", "microsoft-edge-dev"]
-}, {
-  wsl: "/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
-}));
-defineLazyProperty(apps, "safari", () => detectPlatformBinary({
-  darwin: "Safari"
-}));
-var open_default = open;
+// src/opencode.ts
+import { spawn } from "child_process";
 
 // node_modules/zod/v4/classic/external.js
 var external_exports = {};
@@ -10861,7 +10216,7 @@ function bucketFor(state, inst) {
   return bucket;
 }
 var handoff;
-var open2 = [];
+var open = [];
 var memo = {
   alloc(_inst, payload, empty) {
     const bucket = handoff;
@@ -10870,7 +10225,7 @@ var memo = {
     handoff = void 0;
     const entry = { value: empty, issues: null };
     bucket.set(payload.value, entry);
-    open2.push(entry);
+    open.push(entry);
     return empty;
   },
   guard(inst) {
@@ -10941,10 +10296,10 @@ var memo = {
           return payload;
         }
         handoff = bucket;
-        const depth = open2.length;
+        const depth = open.length;
         const result = base(payload, ctx);
         handoff = void 0;
-        const entry = open2.length > depth ? open2.pop() : void 0;
+        const entry = open.length > depth ? open.pop() : void 0;
         if (result instanceof Promise) {
           return result.then((r) => {
             if (entry)
@@ -25362,9 +24717,95 @@ function date4(params) {
   return _coercedDate(ZodDate, params);
 }
 
-// src/hooks.ts
-import { existsSync, realpathSync } from "fs";
-import { isAbsolute, join, relative, sep } from "path";
+// src/opencode.ts
+var API_TIMEOUT_MS = 3e4;
+var EXIT_GRACE_MS = 200;
+var OpenCodeError = class extends Error {
+  name = "OpenCodeError";
+};
+var NESTING = /* @__PURE__ */ new Set(["TMUX", "TMUX_PANE", "OPENCODE_SESSION_ID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]);
+function cleanEnv(env) {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !NESTING.has(k)));
+}
+function api(method, path4, data, cwd, env) {
+  const args = ["api", method, path4, ...data === void 0 ? [] : ["--data", JSON.stringify(data)]];
+  return new Promise((resolve7, reject) => {
+    const child = spawn("opencode", args, { cwd, env: cleanEnv(env), stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (c) => out += c.toString());
+    child.stderr.on("data", (c) => err += c.toString());
+    const timer = setTimeout(() => child.kill(), API_TIMEOUT_MS);
+    child.once("error", (e) => {
+      clearTimeout(timer);
+      reject(new OpenCodeError(`could not run opencode: ${e.message}`));
+    });
+    child.once("exit", (code, signal) => {
+      clearTimeout(timer);
+      let settled = false;
+      const once = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(grace);
+        child.stdout.destroy();
+        child.stderr.destroy();
+        settle2(code, signal);
+      };
+      const grace = setTimeout(once, EXIT_GRACE_MS);
+      child.once("close", once);
+    });
+    const settle2 = (code, signal) => {
+      if (code === 0) {
+        try {
+          return resolve7(out.trim() === "" ? null : JSON.parse(out));
+        } catch {
+          return reject(new OpenCodeError(`opencode api ${method} ${path4} printed something that is not JSON`));
+        }
+      }
+      if (signal === "SIGTERM") return reject(new OpenCodeError(`opencode api ${method} ${path4} did not answer within ${API_TIMEOUT_MS / 1e3}s`));
+      reject(new OpenCodeError(`opencode api ${method} ${path4} failed: ${serviceMessage(out, err)}`));
+    };
+  });
+}
+function serviceMessage(out, err) {
+  for (const text of [out, err]) {
+    const line = text.trim().split("\n")[0] ?? "";
+    try {
+      const body = JSON.parse(line);
+      if (typeof body.message === "string") return body.message.split("\n")[0];
+    } catch {
+    }
+  }
+  return (err.trim() || out.trim()).split("\n").at(-1) || "no message";
+}
+var Created = external_exports.object({ data: external_exports.object({ id: external_exports.string() }) });
+function modelRef(spec) {
+  const m = /^([^/\s]+)\/([^#\s]+)(?:#(\S+))?$/.exec(spec.trim());
+  if (!m) throw new OpenCodeError(`ATREE_MODEL must look like provider/model, as opencode models lists it, not "${spec}"`);
+  return { providerID: m[1], id: m[2], ...m[3] ? { variant: m[3] } : {} };
+}
+async function createSession(s, env) {
+  const body = {
+    title: s.title,
+    location: { directory: s.directory },
+    metadata: s.metadata,
+    ...s.model ? { model: modelRef(s.model) } : {}
+  };
+  const created = Created.safeParse(await api("post", "/api/session", body, s.directory, env));
+  if (!created.success) throw new OpenCodeError("the service created a session but did not say its id");
+  return created.data.data.id;
+}
+async function prompt(sessionId, text, delivery, cwd, env) {
+  await api("post", `/api/session/${encodeURIComponent(sessionId)}/prompt`, { text, delivery }, cwd, env);
+}
+async function deleteSession(sessionId, cwd, env) {
+  await api("delete", `/api/session/${encodeURIComponent(sessionId)}`, void 0, cwd, env);
+}
+async function messages(sessionId, limit, cwd, env) {
+  const body = await api("get", `/api/session/${encodeURIComponent(sessionId)}/message?limit=${limit}&order=desc`, void 0, cwd, env);
+  const data = body?.data;
+  return Array.isArray(data) ? data : [];
+}
 
 // src/schema.ts
 var NodeId = external_exports.string().regex(/^[a-z0-9][a-z0-9-]*$/, "ids are lowercase slugs: letters, digits and hyphens").brand();
@@ -25599,10 +25040,224 @@ function replaceNode(graph, node2) {
   return { ...graph, nodes: graph.nodes.map((n) => n.id === node2.id ? node2 : n) };
 }
 
+// src/store.ts
+var import_proper_lockfile = __toESM(require_proper_lockfile(), 1);
+import { execFileSync } from "child_process";
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "fs";
+import { basename, dirname, join } from "path";
+var NotARepo = class extends Error {
+  name = "NotARepo";
+};
+var NoGraph = class extends Error {
+  name = "NoGraph";
+};
+function findRepoRoot(cwd) {
+  let commonDir;
+  try {
+    commonDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"]
+    }).trim();
+  } catch {
+    throw new NotARepo(`not inside a git repository: ${cwd}`);
+  }
+  return realpathSync(dirname(commonDir));
+}
+var dir = (root) => join(root, ".atree");
+var graphFile = (root) => join(dir(root), "graph.json");
+var noteFile = (root, note, id) => join(dir(root), note, `${id}.md`);
+function load(root) {
+  let text;
+  try {
+    text = readFileSync(graphFile(root), "utf8");
+  } catch {
+    throw new NoGraph(`no graph at ${graphFile(root)}; run atree init first`);
+  }
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new GraphError(`${graphFile(root)} is not valid JSON`);
+  }
+  return parseGraph(raw);
+}
+function init(root, feature) {
+  mkdirSync(dir(root), { recursive: true });
+  return withLock(graphLock(root), () => {
+    if (existsSync(graphFile(root))) throw new GraphError(`${graphFile(root)} already exists`);
+    const graph = parseGraph({ version: 1, feature, nodes: [] });
+    write(root, graph);
+    return graph;
+  });
+}
+function update(root, fn) {
+  if (!existsSync(graphFile(root))) throw new NoGraph(`no graph at ${graphFile(root)}; run atree init first`);
+  return withLock(graphLock(root), () => {
+    const before = load(root);
+    const after = parseGraph(fn(before));
+    if (JSON.stringify(after) === JSON.stringify(before)) return before;
+    write(root, after);
+    return after;
+  });
+}
+function write(root, graph) {
+  writeThenRename(graphFile(root), JSON.stringify(graph, null, 2) + "\n");
+}
+function writeNote(root, note, id, text) {
+  mkdirSync(dirname(noteFile(root, note, id)), { recursive: true });
+  writeThenRename(noteFile(root, note, id), text.trim() + "\n");
+}
+function readNote(root, note, id) {
+  return existsSync(noteFile(root, note, id)) ? readFileSync(noteFile(root, note, id), "utf8").trim() : null;
+}
+var writeBrief = (root, id, text) => writeNote(root, "briefs", id, text);
+var readBrief = (root, id) => readNote(root, "briefs", id);
+var writeSummary = (root, id, text) => writeNote(root, "summaries", id, text);
+var readSummary = (root, id) => readNote(root, "summaries", id);
+var toldDir = (root) => join(dir(root), "told");
+var toldFile = (root, id) => join(toldDir(root), `${id}.json`);
+var toldLock = (root, id) => join(toldDir(root), `${id}.lock`);
+function readTold(root, id) {
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(toldFile(root, id), "utf8"));
+  } catch {
+    return [];
+  }
+  const parsed = NodeId.array().safeParse(raw);
+  return parsed.success ? parsed.data : [];
+}
+function writeTold(root, id, told) {
+  mkdirSync(toldDir(root), { recursive: true });
+  withLock(toldLock(root, id), () => writeThenRename(toldFile(root, id), JSON.stringify(told) + "\n"));
+}
+function tell(root, id, done) {
+  mkdirSync(toldDir(root), { recursive: true });
+  return withLock(toldLock(root, id), () => {
+    const told = readTold(root, id);
+    const fresh = done.filter((d) => !told.includes(d));
+    if (fresh.length > 0) writeThenRename(toldFile(root, id), JSON.stringify([...told, ...fresh]) + "\n");
+    return fresh;
+  });
+}
+function untell(root, id, ids) {
+  mkdirSync(toldDir(root), { recursive: true });
+  withLock(toldLock(root, id), () => {
+    const told = readTold(root, id);
+    writeThenRename(toldFile(root, id), JSON.stringify(told.filter((t) => !ids.includes(t))) + "\n");
+  });
+}
+var activityDir = (root) => join(dir(root), "activity");
+var activityFile = (root, id) => join(activityDir(root), `${id}.json`);
+function writeActivity(root, id, activity) {
+  mkdirSync(activityDir(root), { recursive: true });
+  withLock(join(activityDir(root), `${id}.lock`), () => {
+    const stored = loadActivity(root, id);
+    if (stored !== null && Date.parse(stored.at) > Date.parse(activity.at)) return;
+    writeThenRename(activityFile(root, id), JSON.stringify(activity) + "\n");
+  });
+}
+function activityId(root, path4) {
+  if (dirname(path4) !== activityDir(root) || !path4.endsWith(".json")) return null;
+  const id = NodeId.safeParse(basename(path4, ".json"));
+  return id.success ? id.data : null;
+}
+function loadActivity(root, id) {
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(activityFile(root, id), "utf8"));
+  } catch {
+    return null;
+  }
+  const parsed = Activity.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+function listActivity(root) {
+  const files = existsSync(activityDir(root)) ? readdirSync(activityDir(root)) : [];
+  return files.flatMap((f) => {
+    const id = activityId(root, join(activityDir(root), f));
+    const activity = id && loadActivity(root, id);
+    return id && activity ? [{ id, activity }] : [];
+  });
+}
+function writeThenRename(file2, text) {
+  const tmp = `${file2}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, text);
+  renameSync(tmp, file2);
+}
+var graphLock = (root) => join(dir(root), "graph.lock");
+function withLock(lockfilePath, fn) {
+  const release2 = lockSync(lockfilePath);
+  try {
+    return fn();
+  } finally {
+    release2();
+  }
+}
+function lockSync(lockfilePath) {
+  const opts = { lockfilePath, realpath: false, stale: 1e4 };
+  const deadline = Date.now() + 15e3;
+  for (; ; ) {
+    try {
+      return import_proper_lockfile.default.lockSync(lockfilePath, opts);
+    } catch (err) {
+      if (err.code !== "ELOCKED" || Date.now() > deadline) throw err;
+      sleepSync(5 + Math.random() * 20);
+    }
+  }
+}
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+// src/rollup.ts
+function rollUpText(root, graph, thread, fresh) {
+  const finished = fresh.map((id) => {
+    const t = graph.nodes.find((n) => n.id === id);
+    const title = t ? ` (${t.title})` : "";
+    const summary = readSummary(root, id);
+    return summary === null ? `${id}${title} is done. It left no summary.` : `${id}${title} is done. Its summary:
+${summary}`;
+  });
+  return [
+    `atree: pieces that ${thread.id} waits on have finished.`,
+    ...finished,
+    // Woken with a bare report, a session acknowledged it and stopped (measured with a real session); it needs the ask.
+    `Carry on with ${thread.id} using what they decided: fold it into your work, or ask the user what it leaves open. Do not just acknowledge it.`
+  ].join("\n\n");
+}
+async function tellWaiting(root, env) {
+  const graph = load(root);
+  const lines = [];
+  const errors = [];
+  for (const thread of graph.nodes) {
+    if (thread.kind !== "thread" || thread.session_id === null || thread.status !== "building" && thread.status !== "needs_you") continue;
+    const done = upstream(graph, thread.id).filter((t) => t.status === "done").map((t) => t.id);
+    const fresh = tell(root, thread.id, done);
+    if (fresh.length === 0) continue;
+    try {
+      await prompt(thread.session_id, rollUpText(root, graph, thread, fresh), "queue", root, env);
+      lines.push(`atree: told ${thread.id} that ${fresh.join(", ")} finished`);
+    } catch (err) {
+      untell(root, thread.id, fresh);
+      errors.push(`atree: could not tell ${thread.id} that ${fresh.join(", ")} finished: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  }
+  return { lines, errors };
+}
+
+// src/launch.ts
+import { execFile, spawn as spawn2 } from "child_process";
+import { appendFileSync, existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync2 } from "fs";
+import { dirname as dirname2, isAbsolute as isAbsolute2, join as join3 } from "path";
+
 // src/hooks.ts
-var worktreePath = (root, id) => join(root, ".atree", "worktrees", id);
+import { existsSync as existsSync2, realpathSync as realpathSync2 } from "fs";
+import { isAbsolute, join as join2, relative, sep } from "path";
+var worktreePath = (root, id) => join2(root, ".atree", "worktrees", id);
 function worktreeNodeId(root, cwd) {
-  const real = existsSync(cwd) ? realpathSync(cwd) : cwd;
+  const real = existsSync2(cwd) ? realpathSync2(cwd) : cwd;
   const [a, b, id, ...rest] = relative(root, real).split(sep);
   if (a !== ".atree" || b !== "worktrees" || id === void 0 || rest.length > 0) return null;
   const parsed = NodeId.safeParse(id);
@@ -25719,463 +25374,7 @@ function activityFor(event, root, thread, sessionId, at) {
   }
 }
 
-// src/goto.ts
-import { execFile as execFile7, spawn as spawn2 } from "child_process";
-import { accessSync, constants, existsSync as existsSync3 } from "fs";
-import { basename as basename2, delimiter, join as join3 } from "path";
-
-// src/opencode.ts
-import { spawn } from "child_process";
-var API_TIMEOUT_MS = 3e4;
-var EXIT_GRACE_MS = 200;
-var OpenCodeError = class extends Error {
-  name = "OpenCodeError";
-};
-var NESTING = /* @__PURE__ */ new Set(["TMUX", "TMUX_PANE", "OPENCODE_SESSION_ID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]);
-function cleanEnv(env) {
-  return Object.fromEntries(Object.entries(env).filter(([k]) => !NESTING.has(k)));
-}
-function api(method, path4, data, cwd, env) {
-  const args = ["api", method, path4, ...data === void 0 ? [] : ["--data", JSON.stringify(data)]];
-  return new Promise((resolve7, reject) => {
-    const child = spawn("opencode", args, { cwd, env: cleanEnv(env), stdio: ["ignore", "pipe", "pipe"] });
-    let out = "";
-    let err = "";
-    child.stdout.on("data", (c) => out += c.toString());
-    child.stderr.on("data", (c) => err += c.toString());
-    const timer = setTimeout(() => child.kill(), API_TIMEOUT_MS);
-    child.once("error", (e) => {
-      clearTimeout(timer);
-      reject(new OpenCodeError(`could not run opencode: ${e.message}`));
-    });
-    child.once("exit", (code, signal) => {
-      clearTimeout(timer);
-      let settled = false;
-      const once = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(grace);
-        child.stdout.destroy();
-        child.stderr.destroy();
-        settle2(code, signal);
-      };
-      const grace = setTimeout(once, EXIT_GRACE_MS);
-      child.once("close", once);
-    });
-    const settle2 = (code, signal) => {
-      if (code === 0) {
-        try {
-          return resolve7(out.trim() === "" ? null : JSON.parse(out));
-        } catch {
-          return reject(new OpenCodeError(`opencode api ${method} ${path4} printed something that is not JSON`));
-        }
-      }
-      if (signal === "SIGTERM") return reject(new OpenCodeError(`opencode api ${method} ${path4} did not answer within ${API_TIMEOUT_MS / 1e3}s`));
-      reject(new OpenCodeError(`opencode api ${method} ${path4} failed: ${serviceMessage(out, err)}`));
-    };
-  });
-}
-function serviceMessage(out, err) {
-  for (const text of [out, err]) {
-    const line = text.trim().split("\n")[0] ?? "";
-    try {
-      const body = JSON.parse(line);
-      if (typeof body.message === "string") return body.message.split("\n")[0];
-    } catch {
-    }
-  }
-  return (err.trim() || out.trim()).split("\n").at(-1) || "no message";
-}
-var Created = external_exports.object({ data: external_exports.object({ id: external_exports.string() }) });
-function modelRef(spec) {
-  const m = /^([^/\s]+)\/([^#\s]+)(?:#(\S+))?$/.exec(spec.trim());
-  if (!m) throw new OpenCodeError(`ATREE_MODEL must look like provider/model, as opencode models lists it, not "${spec}"`);
-  return { providerID: m[1], id: m[2], ...m[3] ? { variant: m[3] } : {} };
-}
-async function createSession(s, env) {
-  const body = {
-    title: s.title,
-    location: { directory: s.directory },
-    metadata: s.metadata,
-    ...s.model ? { model: modelRef(s.model) } : {}
-  };
-  const created = Created.safeParse(await api("post", "/api/session", body, s.directory, env));
-  if (!created.success) throw new OpenCodeError("the service created a session but did not say its id");
-  return created.data.data.id;
-}
-async function prompt(sessionId, text, delivery, cwd, env) {
-  await api("post", `/api/session/${encodeURIComponent(sessionId)}/prompt`, { text, delivery }, cwd, env);
-}
-async function deleteSession(sessionId, cwd, env) {
-  await api("delete", `/api/session/${encodeURIComponent(sessionId)}`, void 0, cwd, env);
-}
-async function messages(sessionId, limit, cwd, env) {
-  const body = await api("get", `/api/session/${encodeURIComponent(sessionId)}/message?limit=${limit}&order=desc`, void 0, cwd, env);
-  const data = body?.data;
-  return Array.isArray(data) ? data : [];
-}
-
-// src/store.ts
-var import_proper_lockfile = __toESM(require_proper_lockfile(), 1);
-import { execFileSync as execFileSync2 } from "child_process";
-import { existsSync as existsSync2, mkdirSync, readFileSync, readdirSync, realpathSync as realpathSync2, renameSync, writeFileSync } from "fs";
-import { basename, dirname, join as join2 } from "path";
-var NotARepo = class extends Error {
-  name = "NotARepo";
-};
-var NoGraph = class extends Error {
-  name = "NoGraph";
-};
-function findRepoRoot(cwd) {
-  let commonDir;
-  try {
-    commonDir = execFileSync2("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
-      cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"]
-    }).trim();
-  } catch {
-    throw new NotARepo(`not inside a git repository: ${cwd}`);
-  }
-  return realpathSync2(dirname(commonDir));
-}
-var dir = (root) => join2(root, ".atree");
-var graphFile = (root) => join2(dir(root), "graph.json");
-var noteFile = (root, note, id) => join2(dir(root), note, `${id}.md`);
-function load(root) {
-  let text;
-  try {
-    text = readFileSync(graphFile(root), "utf8");
-  } catch {
-    throw new NoGraph(`no graph at ${graphFile(root)}; run atree init first`);
-  }
-  let raw;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    throw new GraphError(`${graphFile(root)} is not valid JSON`);
-  }
-  return parseGraph(raw);
-}
-function init(root, feature) {
-  mkdirSync(dir(root), { recursive: true });
-  return withLock(graphLock(root), () => {
-    if (existsSync2(graphFile(root))) throw new GraphError(`${graphFile(root)} already exists`);
-    const graph = parseGraph({ version: 1, feature, nodes: [] });
-    write(root, graph);
-    return graph;
-  });
-}
-function update(root, fn) {
-  if (!existsSync2(graphFile(root))) throw new NoGraph(`no graph at ${graphFile(root)}; run atree init first`);
-  return withLock(graphLock(root), () => {
-    const before = load(root);
-    const after = parseGraph(fn(before));
-    if (JSON.stringify(after) === JSON.stringify(before)) return before;
-    write(root, after);
-    return after;
-  });
-}
-function write(root, graph) {
-  writeThenRename(graphFile(root), JSON.stringify(graph, null, 2) + "\n");
-}
-function writeNote(root, note, id, text) {
-  mkdirSync(dirname(noteFile(root, note, id)), { recursive: true });
-  writeThenRename(noteFile(root, note, id), text.trim() + "\n");
-}
-function readNote(root, note, id) {
-  return existsSync2(noteFile(root, note, id)) ? readFileSync(noteFile(root, note, id), "utf8").trim() : null;
-}
-var writeBrief = (root, id, text) => writeNote(root, "briefs", id, text);
-var readBrief = (root, id) => readNote(root, "briefs", id);
-var writeSummary = (root, id, text) => writeNote(root, "summaries", id, text);
-var readSummary = (root, id) => readNote(root, "summaries", id);
-var toldDir = (root) => join2(dir(root), "told");
-var toldFile = (root, id) => join2(toldDir(root), `${id}.json`);
-var toldLock = (root, id) => join2(toldDir(root), `${id}.lock`);
-function readTold(root, id) {
-  let raw;
-  try {
-    raw = JSON.parse(readFileSync(toldFile(root, id), "utf8"));
-  } catch {
-    return [];
-  }
-  const parsed = NodeId.array().safeParse(raw);
-  return parsed.success ? parsed.data : [];
-}
-function writeTold(root, id, told) {
-  mkdirSync(toldDir(root), { recursive: true });
-  withLock(toldLock(root, id), () => writeThenRename(toldFile(root, id), JSON.stringify(told) + "\n"));
-}
-function tell(root, id, done) {
-  mkdirSync(toldDir(root), { recursive: true });
-  return withLock(toldLock(root, id), () => {
-    const told = readTold(root, id);
-    const fresh = done.filter((d) => !told.includes(d));
-    if (fresh.length > 0) writeThenRename(toldFile(root, id), JSON.stringify([...told, ...fresh]) + "\n");
-    return fresh;
-  });
-}
-function untell(root, id, ids) {
-  mkdirSync(toldDir(root), { recursive: true });
-  withLock(toldLock(root, id), () => {
-    const told = readTold(root, id);
-    writeThenRename(toldFile(root, id), JSON.stringify(told.filter((t) => !ids.includes(t))) + "\n");
-  });
-}
-var activityDir = (root) => join2(dir(root), "activity");
-var activityFile = (root, id) => join2(activityDir(root), `${id}.json`);
-function writeActivity(root, id, activity) {
-  mkdirSync(activityDir(root), { recursive: true });
-  withLock(join2(activityDir(root), `${id}.lock`), () => {
-    const stored = loadActivity(root, id);
-    if (stored !== null && Date.parse(stored.at) > Date.parse(activity.at)) return;
-    writeThenRename(activityFile(root, id), JSON.stringify(activity) + "\n");
-  });
-}
-function activityId(root, path4) {
-  if (dirname(path4) !== activityDir(root) || !path4.endsWith(".json")) return null;
-  const id = NodeId.safeParse(basename(path4, ".json"));
-  return id.success ? id.data : null;
-}
-function loadActivity(root, id) {
-  let raw;
-  try {
-    raw = JSON.parse(readFileSync(activityFile(root, id), "utf8"));
-  } catch {
-    return null;
-  }
-  const parsed = Activity.safeParse(raw);
-  return parsed.success ? parsed.data : null;
-}
-function listActivity(root) {
-  const files = existsSync2(activityDir(root)) ? readdirSync(activityDir(root)) : [];
-  return files.flatMap((f) => {
-    const id = activityId(root, join2(activityDir(root), f));
-    const activity = id && loadActivity(root, id);
-    return id && activity ? [{ id, activity }] : [];
-  });
-}
-function writeThenRename(file2, text) {
-  const tmp = `${file2}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, text);
-  renameSync(tmp, file2);
-}
-var graphLock = (root) => join2(dir(root), "graph.lock");
-function withLock(lockfilePath, fn) {
-  const release2 = lockSync(lockfilePath);
-  try {
-    return fn();
-  } finally {
-    release2();
-  }
-}
-function lockSync(lockfilePath) {
-  const opts = { lockfilePath, realpath: false, stale: 1e4 };
-  const deadline = Date.now() + 15e3;
-  for (; ; ) {
-    try {
-      return import_proper_lockfile.default.lockSync(lockfilePath, opts);
-    } catch (err) {
-      if (err.code !== "ELOCKED" || Date.now() > deadline) throw err;
-      sleepSync(5 + Math.random() * 20);
-    }
-  }
-}
-function sleepSync(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
-// src/goto.ts
-var GotoRefused = class extends Error {
-  constructor(reason, message) {
-    super(message);
-    this.reason = reason;
-  }
-  reason;
-  name = "GotoRefused";
-};
-function lineage(processes2, pid) {
-  const byPid = new Map(processes2.map((p) => [p.pid, p]));
-  const chain = [];
-  for (let p = byPid.get(pid); p && p.pid > 1 && chain.length < 64; p = byPid.get(p.ppid)) chain.push(p);
-  return chain;
-}
-var inRepo = (root, path4) => path4 === root || path4.startsWith(`${root}/`);
-var appName = (p) => basename2(p.args.split(/\s+/)[0] ?? "") || `process ${p.pid}`;
-function windowOf(chain, hypr) {
-  if (!hypr) return null;
-  const owner = chain.find((p) => hypr.includes(p.pid));
-  return owner ? { app: appName(owner), focus: ["hyprctl", "dispatch", "focuswindow", `pid:${owner.pid}`] } : null;
-}
-function viaTmux(piece, facts) {
-  const w = facts.windows.find((x) => x.name === piece.id && inRepo(facts.root, x.path));
-  if (!w) return null;
-  const client = [...facts.clients].sort((a, b) => Number(b.session === w.session) - Number(a.session === w.session) || b.activity - a.activity)[0];
-  if (!client) return { attach: ["tmux", "attach", "-t", w.target] };
-  const run2 = [["tmux", "select-window", "-t", w.target]];
-  if (client.session !== w.session) run2.push(["tmux", "switch-client", "-c", client.tty, "-t", `=${w.session}`]);
-  const shown = `Showing ${piece.title} in tmux on ${client.tty}.`;
-  const win = windowOf(lineage(facts.processes, client.pid), facts.hypr);
-  if (!win) return { run: run2, outcome: { result: "found", note: shown } };
-  return { run: [...run2, win.focus], outcome: { result: "focused", window: "terminal", note: `Focused ${win.app}. ${shown}` } };
-}
-function opensSession(args, sessionId) {
-  const words = args.split(/\s+/);
-  if (!words.some((w) => /(^|\/)opencode(\.exe)?$/.test(w))) return false;
-  return words.some((w, i) => w === `--session=${sessionId}` || (w === "-s" || w === "--session") && words[i + 1] === sessionId);
-}
-function viaOpenClient(piece, facts) {
-  if (piece.session_id === null) return null;
-  const sid = piece.session_id;
-  const client = facts.processes.find((p) => opensSession(p.args, sid));
-  if (!client) return null;
-  const chain = lineage(facts.processes, client.pid);
-  const where = client.tty !== "?" ? `on ${client.tty}` : `as process ${client.pid}`;
-  const win = windowOf(chain, facts.hypr);
-  if (win) return { run: [win.focus], outcome: { result: "focused", window: "terminal", note: `Focused ${win.app}. The session is open ${where}.` } };
-  return null;
-}
-function planGoto(piece, facts) {
-  const found = viaTmux(piece, facts) ?? viaOpenClient(piece, facts);
-  if (found) return found;
-  return piece.session_id === null ? null : { attach: ["opencode", "-s", piece.session_id, piece.dir] };
-}
-function onPath(file2, path4) {
-  return (path4 ?? "").split(delimiter).some((dir2) => {
-    if (dir2 === "") return false;
-    try {
-      accessSync(join3(dir2, file2), constants.X_OK);
-      return true;
-    } catch {
-      return false;
-    }
-  });
-}
-function terminalFor(env, platform3 = process.platform) {
-  const custom2 = env.ATREE_TERMINAL?.trim();
-  if (custom2) return custom2.split(/\s+/);
-  if (platform3 === "linux" && onPath("xdg-terminal-exec", env.PATH)) return ["xdg-terminal-exec"];
-  return null;
-}
-function shellCommand(argv) {
-  return argv.map((a) => /^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`).join(" ");
-}
-function capture(argv, env, cwd) {
-  return new Promise((resolve7) => {
-    execFile7(argv[0], argv.slice(1), { env, cwd, timeout: 1e4, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
-      if (!err) return resolve7({ ok: true, stdout });
-      const missing = err.code === "ENOENT";
-      resolve7({ ok: false, missing, message: stderr.trim() || err.message });
-    });
-  });
-}
-async function rows(argv, env, cwd, fields) {
-  const r = await capture(argv, env, cwd);
-  if (!r.ok) return [];
-  return r.stdout.split("\n").map((l) => l.split("	")).filter((f) => f.length === fields);
-}
-async function tmuxWindows(env, cwd) {
-  const found = await rows(["tmux", "list-windows", "-a", "-F", "=#{session_name}:#{window_index}	#{session_name}	#{window_name}	#{pane_start_path}"], env, cwd, 4);
-  return found.map(([target, session, name, path4]) => ({ target, session, name, path: path4 }));
-}
-async function tmuxClients(env, cwd) {
-  const found = await rows(["tmux", "list-clients", "-F", "#{client_pid}	#{client_tty}	#{session_name}	#{client_activity}"], env, cwd, 4);
-  return found.map(([pid, tty, session, activity]) => ({ pid: Number(pid), tty, session, activity: Number(activity) }));
-}
-async function processes(env, cwd) {
-  const r = await capture(["ps", "-e", "-o", "pid=", "-o", "ppid=", "-o", "tty=", "-o", "args="], env, cwd);
-  if (!r.ok) return [];
-  return r.stdout.split("\n").flatMap((line) => {
-    const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
-    return m ? [{ pid: Number(m[1]), ppid: Number(m[2]), tty: m[3], args: m[4] }] : [];
-  });
-}
-var HyprWindows = external_exports.array(external_exports.object({ pid: external_exports.number().int() }));
-async function hyprWindows(env, cwd) {
-  if (!env.HYPRLAND_INSTANCE_SIGNATURE || !onPath("hyprctl", env.PATH)) return null;
-  const r = await capture(["hyprctl", "clients", "-j"], env, cwd);
-  if (!r.ok) return null;
-  try {
-    return HyprWindows.parse(JSON.parse(r.stdout)).map((w) => w.pid);
-  } catch {
-    return null;
-  }
-}
-async function gather(env, root) {
-  const cwd = root;
-  const [windows, clients, procs, hypr] = await Promise.all([tmuxWindows(env, cwd), tmuxClients(env, cwd), processes(env, cwd), hyprWindows(env, cwd)]);
-  return { root, windows, clients, processes: procs, hypr };
-}
-async function findSession(root, id, env) {
-  const node2 = load(root).nodes.find((n) => n.id === id);
-  if (!node2) throw new GotoRefused("unknown", `unknown id "${id}"`);
-  if (node2.kind === "head") throw new GotoRefused("head", `"${id}" is a head; a head has no session`);
-  const wt = worktreePath(root, id);
-  const plan = planGoto({ ...node2, dir: existsSync3(wt) ? wt : root }, await gather(env, root));
-  if (!plan) throw new GotoRefused("no-session", `No session for ${id} yet`);
-  return plan;
-}
-var TERMINAL_GRACE_MS = 500;
-function openTerminal(argv, env, cwd) {
-  return new Promise((resolve7) => {
-    const child = spawn2(argv[0], argv.slice(1), { cwd, env: cleanEnv(env), detached: true, stdio: "ignore" });
-    const timer = setTimeout(() => {
-      child.unref();
-      resolve7(true);
-    }, TERMINAL_GRACE_MS);
-    child.once("error", () => {
-      clearTimeout(timer);
-      resolve7(false);
-    });
-    child.once("exit", (code) => {
-      clearTimeout(timer);
-      resolve7(code === 0);
-    });
-  });
-}
-var DESKTOP_CLASS = "ai.opencode.desktop";
-function desktopRunning(processes2) {
-  return processes2.some((p) => /(^|\/)opencode-desktop(\/ai\.opencode)?(\s|$)/.test(p.args) && !/\s--type=/.test(p.args));
-}
-async function gotoDesktop(root, id, env) {
-  const node2 = load(root).nodes.find((n) => n.id === id);
-  if (!node2) throw new GotoRefused("unknown", `unknown id "${id}"`);
-  if (node2.kind === "head") throw new GotoRefused("head", `"${id}" is a head; a head has no session`);
-  if (node2.session_id === null) throw new GotoRefused("no-session", `No session for ${id} yet`);
-  await api("post", "/api/rpc/atree/open", { input: { sessionID: node2.session_id } }, root, env);
-  const [procs, hypr] = await Promise.all([processes(env, root), hyprWindows(env, root)]);
-  if (!desktopRunning(procs)) {
-    if (!onPath("opencode-desktop", env.PATH)) throw new Error("OpenCode Desktop is not installed: there is no opencode-desktop on PATH");
-    if (!await openTerminal(["opencode-desktop"], env, root)) throw new Error("opencode-desktop did not start");
-    return { result: "focused", window: "desktop", note: `Starting OpenCode Desktop on ${node2.title}. It opens the session once it loads.` };
-  }
-  if (hypr !== null) await capture(["hyprctl", "dispatch", "focuswindow", `class:${DESKTOP_CLASS}`], env, root);
-  return { result: "focused", window: "desktop", note: `Opened ${node2.title} in OpenCode Desktop.` };
-}
-async function goto(root, id, env, where = "terminal") {
-  if (where === "desktop") return gotoDesktop(root, id, env);
-  const plan = await findSession(root, id, env);
-  if ("run" in plan) {
-    for (const argv of plan.run) {
-      const r = await capture(argv, env, root);
-      if (!r.ok) throw new Error(`${shellCommand(argv)} failed: ${r.message}`);
-    }
-    return plan.outcome;
-  }
-  const command2 = shellCommand(plan.attach);
-  const terminal = terminalFor(env);
-  if (terminal && await openTerminal([...terminal, ...plan.attach], env, root)) return { result: "opened", command: command2 };
-  return { result: "copy", command: command2 };
-}
-function planCommands(plan) {
-  return "run" in plan ? plan.run.map(shellCommand) : [shellCommand(plan.attach)];
-}
-
 // src/launch.ts
-import { execFile as execFile8, spawn as spawn3 } from "child_process";
-import { appendFileSync, existsSync as existsSync4, mkdirSync as mkdirSync2, readFileSync as readFileSync2 } from "fs";
-import { dirname as dirname2, isAbsolute as isAbsolute2, join as join4 } from "path";
 var TMUX_SESSION = "atree";
 var branchFor = (id) => `atree/${id}`;
 function planLaunch(graph, id, brief, readSummary2, now2) {
@@ -26282,7 +25481,7 @@ async function openWindow(id, dir2, sessionId, env) {
 async function ensureWorktree(root, id, env) {
   const dir2 = worktreePath(root, id);
   await excludeWorktrees(root, env);
-  if (existsSync4(join4(dir2, ".git"))) return dir2;
+  if (existsSync3(join3(dir2, ".git"))) return dir2;
   mkdirSync2(dirname2(dir2), { recursive: true });
   if (!await git(root, env, "rev-parse", "--verify", "--quiet", "HEAD^{commit}").then(() => true, () => false)) {
     throw new Error("the repo has no commits yet, so the piece's worktree has nothing to branch from; make a first commit, then start it");
@@ -26295,8 +25494,8 @@ async function ensureWorktree(root, id, env) {
 var EXCLUDE = "/.atree/worktrees/";
 async function excludeWorktrees(root, env) {
   const raw = (await git(root, env, "rev-parse", "--git-path", "info/exclude")).trim();
-  const file2 = isAbsolute2(raw) ? raw : join4(root, raw);
-  const text = existsSync4(file2) ? readFileSync2(file2, "utf8") : "";
+  const file2 = isAbsolute2(raw) ? raw : join3(root, raw);
+  const text = existsSync3(file2) ? readFileSync2(file2, "utf8") : "";
   if (text.split("\n").some((l) => l.trim() === EXCLUDE)) return;
   mkdirSync2(dirname2(file2), { recursive: true });
   appendFileSync(file2, `${text === "" || text.endsWith("\n") ? "" : "\n"}${EXCLUDE}
@@ -26304,7 +25503,7 @@ async function excludeWorktrees(root, env) {
 }
 function git(cwd, env, ...args) {
   return new Promise((resolve7, reject) => {
-    execFile8("git", args, { cwd, env: cleanEnv(env), encoding: "utf8" }, (err, stdout, stderr) => {
+    execFile("git", args, { cwd, env: cleanEnv(env), encoding: "utf8" }, (err, stdout, stderr) => {
       if (err) return reject(new Error(`git ${args[0]} failed: ${(stderr || err.message).trim().split("\n").at(-1)}`));
       resolve7(stdout);
     });
@@ -26329,7 +25528,7 @@ function release(root, plans, requeue) {
 var RUN_TIMEOUT_MS = 6e4;
 function run(file2, args, cwd, env, stderr = "pass") {
   return new Promise((resolve7, reject) => {
-    const child = spawn3(file2, args, { cwd, env, stdio: ["ignore", "ignore", stderr === "pass" ? "pipe" : "ignore"] });
+    const child = spawn2(file2, args, { cwd, env, stdio: ["ignore", "ignore", stderr === "pass" ? "pipe" : "ignore"] });
     let said = "";
     child.stderr?.on("data", (chunk) => {
       said = (said + chunk.toString()).slice(-4096);
@@ -26438,40 +25637,991 @@ function queueSummary(graph) {
   return `build queue: ${queue.join(", ")}; ${runningBuilds(graph)} of ${maxBuilds(graph)} builds running`;
 }
 
-// src/rollup.ts
-function rollUpText(root, graph, thread, fresh) {
-  const finished = fresh.map((id) => {
-    const t = graph.nodes.find((n) => n.id === id);
-    const title = t ? ` (${t.title})` : "";
-    const summary = readSummary(root, id);
-    return summary === null ? `${id}${title} is done. It left no summary.` : `${id}${title} is done. Its summary:
-${summary}`;
-  });
-  return [
-    `atree: pieces that ${thread.id} waits on have finished.`,
-    ...finished,
-    // Woken with a bare report, a session acknowledged it and stopped (measured with a real session); it needs the ask.
-    `Carry on with ${thread.id} using what they decided: fold it into your work, or ask the user what it leaves open. Do not just acknowledge it.`
-  ].join("\n\n");
-}
-async function tellWaiting(root, env) {
-  const graph = load(root);
-  const lines = [];
-  const errors = [];
-  for (const thread of graph.nodes) {
-    if (thread.kind !== "thread" || thread.session_id === null || thread.status !== "building" && thread.status !== "needs_you") continue;
-    const done = upstream(graph, thread.id).filter((t) => t.status === "done").map((t) => t.id);
-    const fresh = tell(root, thread.id, done);
-    if (fresh.length === 0) continue;
+// src/commands/shared.ts
+var now = () => (/* @__PURE__ */ new Date()).toISOString();
+var repo = () => findRepoRoot(process.cwd());
+function command(fn) {
+  return async (...args) => {
     try {
-      await prompt(thread.session_id, rollUpText(root, graph, thread, fresh), "queue", root, env);
-      lines.push(`atree: told ${thread.id} that ${fresh.join(", ")} finished`);
+      await fn(...args);
     } catch (err) {
-      untell(root, thread.id, fresh);
-      errors.push(`atree: could not tell ${thread.id} that ${fresh.join(", ")} finished: ${err instanceof Error ? err.message : String(err)}`);
+      console.error(`atree: ${err instanceof Error ? err.message : String(err)}`);
+      process.exitCode = 1;
+    }
+  };
+}
+function neverFail(fn) {
+  return async (...args) => {
+    try {
+      await fn(...args);
+    } catch {
+    }
+    process.exitCode = 0;
+  };
+}
+async function printPump(root) {
+  const { lines, errors } = await pump(root, process.env);
+  for (const line of lines) console.log(line);
+  for (const error62 of errors) console.error(error62);
+  return errors.length === 0;
+}
+async function readStdin() {
+  if (process.stdin.isTTY) return "";
+  let input2 = "";
+  for await (const chunk of process.stdin) input2 += chunk;
+  return input2;
+}
+
+// src/commands/done.ts
+function register(program3) {
+  program3.command("done").argument("<id>").option("--summary <text>", "what the piece decided or built; it reaches the pieces that wait on this one").description("mark a thread done").action(
+    command(async (id, opts) => {
+      const nodeId = parseNodeId(id);
+      if (opts.summary !== void 0 && opts.summary.trim() === "") throw new GraphError("--summary needs text");
+      const root = repo();
+      const summary = opts.summary;
+      update(root, (g) => {
+        const next = markDone(g, nodeId, now());
+        if (summary === void 0) return next;
+        if (next === g) throw new GraphError(`"${nodeId}" is already done; give --summary with the first done`);
+        writeSummary(root, nodeId, summary);
+        return next;
+      });
+      try {
+        const told = await tellWaiting(root, process.env);
+        for (const line of told.lines) console.log(line);
+        for (const error62 of told.errors) console.error(error62);
+      } catch (err) {
+        console.error(`atree: ${nodeId} is done, but the sessions that wait on it could not be told: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      try {
+        await printPump(root);
+      } catch (err) {
+        console.error(`atree: ${nodeId} is done, but the build queue could not start the next piece: ${err instanceof Error ? err.message : String(err)}; run atree pump`);
+      }
+    })
+  );
+}
+
+// src/commands/plan.ts
+function register2(program3) {
+  program3.command("init").argument("<feature>", "the feature this graph plans").description("create .atree/graph.json").action(command((feature) => void init(repo(), feature)));
+  program3.command("add").argument("<id>", "node id, also the session and worktree name").requiredOption("--title <title>", "shown on the node").option("--kind <kind>", "head or thread", "thread").option("--mode <mode>", "discuss or build (threads only)").option("--parent <id>", "the head or thread this node belongs to; a thread waits on its children").option("--brief <text>", "what the piece does and which files it owns, in markdown; - reads it from stdin. launch puts it in the prompt").description("add a node; threads start queued").action(
+    command(async (id, opts) => {
+      const { brief: given, ...fields } = opts;
+      const brief = given === "-" ? await readStdin() : given;
+      if (brief !== void 0 && brief.trim() === "") throw new GraphError("--brief needs text");
+      const node2 = newNode({ id, ...fields }, now());
+      const root = repo();
+      update(root, (g) => addNode(g, node2));
+      if (brief !== void 0) writeBrief(root, node2.id, brief);
+    })
+  );
+  program3.command("brief").argument("<id>").option("--set", "replace the brief with the markdown on stdin").description("print a piece's brief, or replace it with --set").action(
+    command(async (id, opts) => {
+      const nodeId = parseNodeId(id);
+      const root = repo();
+      const node2 = load(root).nodes.find((n) => n.id === nodeId);
+      if (!node2) throw new GraphError(`unknown id "${nodeId}"`);
+      if (!opts.set) {
+        const brief = readBrief(root, nodeId);
+        if (brief === null) throw new GraphError(`"${nodeId}" has no brief`);
+        return void console.log(brief);
+      }
+      if (node2.kind === "thread" && node2.status !== "queued") throw new GraphError(`"${nodeId}" has started; its session already has its brief`);
+      const text = await readStdin();
+      if (text.trim() === "") throw new GraphError("--set needs the brief on stdin");
+      writeBrief(root, nodeId, text);
+    })
+  );
+  program3.command("depends").argument("<id>").argument("<on-id>").description("make <id> wait on <on-id>; refuses cycles").action(
+    command((id, on) => {
+      const [a, b] = [parseNodeId(id), parseNodeId(on)];
+      update(repo(), (g) => addDependency(g, a, b, now()));
+    })
+  );
+  program3.command("status").description("print the graph").action(command(() => void process.stdout.write(render(load(repo())))));
+}
+function render(graph) {
+  const queue = queueSummary(graph);
+  const lines = [graph.feature, ...queue === null ? [] : [queue]];
+  const walk = (parent, depth) => {
+    for (const n of graph.nodes.filter((x) => x.parent === parent)) {
+      lines.push("  ".repeat(depth) + describe3(graph, n));
+      walk(n.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  return lines.join("\n") + "\n";
+}
+function describe3(graph, n) {
+  const parts = [n.id, n.title];
+  if (n.kind === "head") {
+    const { done, total } = headStatus(graph, n.id);
+    parts.push(isDone(graph, n.id) ? "Done" : `Waiting ${done}/${total}`);
+  } else {
+    parts.push(n.status);
+    const children = graph.nodes.filter((c) => c.parent === n.id);
+    if (children.length > 0) parts.push(`${children.filter((c) => isDone(graph, c.id)).length}/${children.length} pieces done`);
+    if (isReady(graph, n.id)) parts.push("ready");
+    const place = waitingInQueue(graph).indexOf(n.id);
+    if (n.status === "queued" && place !== -1) parts.push(`in build queue #${place + 1}`);
+  }
+  parts.push(`unblocks ${unblocks(graph, n.id)}`);
+  if (n.depends_on.length > 0) parts.push(`after ${n.depends_on.join(", ")}`);
+  return parts.join("  ");
+}
+
+// src/commands/record.ts
+function register3(program3) {
+  program3.command("record").description("plugin entry point: read a session event on stdin and update the matching thread's status and activity").allowExcessArguments().allowUnknownOption().action(neverFail(recordEvent));
+}
+async function recordEvent() {
+  const r = Recorded.safeParse(JSON.parse(await readStdin()));
+  if (!r.success) return;
+  const root = repo();
+  const found = record2(root, load(root), r.data);
+  if (found === null) return;
+  const { status, thread, activity } = found;
+  if (status !== null) update(root, (g) => applyMark(g, root, { session_id: r.data.session_id, cwd: r.data.cwd }, status, r.data.at));
+  writeActivity(root, thread.id, activity);
+}
+
+// src/commands/run.ts
+import { spawn as spawn4 } from "child_process";
+import { fileURLToPath as fileURLToPath2 } from "url";
+
+// node_modules/open/index.js
+import process10 from "process";
+import path3 from "path";
+import { fileURLToPath } from "url";
+import childProcess4 from "child_process";
+import fs7, { constants as fsConstants3 } from "fs/promises";
+
+// node_modules/wsl-utils/index.js
+import path2 from "path";
+import { promisify as promisify2 } from "util";
+import childProcess3 from "child_process";
+import fs6, { constants as fsConstants2 } from "fs/promises";
+
+// node_modules/is-wsl/index.js
+import process3 from "process";
+import os from "os";
+import fs4 from "fs";
+
+// node_modules/is-inside-container/index.js
+import fs3 from "fs";
+
+// node_modules/is-docker/index.js
+import fs2 from "fs";
+var isDockerCached;
+function hasDockerEnv() {
+  try {
+    fs2.statSync("/.dockerenv");
+    return true;
+  } catch {
+    return false;
+  }
+}
+function hasDockerCGroup() {
+  try {
+    return fs2.readFileSync("/proc/self/cgroup", "utf8").includes("docker");
+  } catch {
+    return false;
+  }
+}
+function isDocker() {
+  if (isDockerCached === void 0) {
+    isDockerCached = hasDockerEnv() || hasDockerCGroup();
+  }
+  return isDockerCached;
+}
+
+// node_modules/is-inside-container/index.js
+var cachedResult;
+var hasContainerEnv = () => {
+  try {
+    fs3.statSync("/run/.containerenv");
+    return true;
+  } catch {
+    return false;
+  }
+};
+function isInsideContainer() {
+  if (cachedResult === void 0) {
+    cachedResult = hasContainerEnv() || isDocker();
+  }
+  return cachedResult;
+}
+
+// node_modules/is-wsl/index.js
+var isWsl = () => {
+  if (process3.platform !== "linux") {
+    return false;
+  }
+  if (os.release().toLowerCase().includes("microsoft")) {
+    if (isInsideContainer()) {
+      return false;
+    }
+    return true;
+  }
+  try {
+    if (fs4.readFileSync("/proc/version", "utf8").toLowerCase().includes("microsoft")) {
+      return !isInsideContainer();
+    }
+  } catch {
+  }
+  if (fs4.existsSync("/proc/sys/fs/binfmt_misc/WSLInterop") || fs4.existsSync("/run/WSL")) {
+    return !isInsideContainer();
+  }
+  return false;
+};
+var is_wsl_default = process3.env.__IS_WSL_TEST__ ? isWsl : isWsl();
+
+// node_modules/powershell-utils/index.js
+import process4 from "process";
+import { Buffer as Buffer2 } from "buffer";
+import { promisify } from "util";
+import childProcess2 from "child_process";
+import fs5, { constants as fsConstants } from "fs/promises";
+var execFile2 = promisify(childProcess2.execFile);
+var powerShellPath = () => `${process4.env.SYSTEMROOT || process4.env.windir || String.raw`C:\Windows`}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+var argumentsPrefix = [
+  "-NoProfile",
+  "-NonInteractive",
+  "-ExecutionPolicy",
+  "Bypass",
+  "-EncodedCommand"
+];
+var encodeCommand = (command2) => Buffer2.from(command2, "utf16le").toString("base64");
+var escapeArgument = (value) => `'${String(value).replaceAll(/['‘’‚‛]/g, (match) => match + match)}'`;
+var createArguments = (command2) => [...argumentsPrefix, encodeCommand(command2)];
+var createExecFileOptions = (options) => ({
+  encoding: "utf8",
+  ...options,
+  shell: false
+});
+var executePowerShell = async (command2, options = {}) => {
+  const {
+    powerShellPath: psPath,
+    ...execFileOptions
+  } = options;
+  return execFile2(
+    psPath ?? powerShellPath(),
+    createArguments(command2),
+    createExecFileOptions(execFileOptions)
+  );
+};
+executePowerShell.argumentsPrefix = argumentsPrefix;
+executePowerShell.encodeCommand = encodeCommand;
+executePowerShell.escapeArgument = escapeArgument;
+executePowerShell.createArguments = createArguments;
+
+// node_modules/wsl-utils/utilities.js
+function parseMountPointFromConfig(content) {
+  for (const line of content.split("\n")) {
+    if (/^\s*#/.test(line)) {
+      continue;
+    }
+    const match = /^\s*root\s*=\s*(?<mountPoint>"[^"]*"|'[^']*'|[^#]*)/.exec(line);
+    if (!match) {
+      continue;
+    }
+    return match.groups.mountPoint.trim().replaceAll(/^["']|["']$/g, "");
+  }
+}
+
+// node_modules/wsl-utils/index.js
+var execFile3 = promisify2(childProcess3.execFile);
+var wslDrivesMountPoint = /* @__PURE__ */ (() => {
+  const defaultMountPoint = "/mnt/";
+  let mountPoint;
+  return async function() {
+    if (mountPoint) {
+      return mountPoint;
+    }
+    const configFilePath = "/etc/wsl.conf";
+    let isConfigFileExists = false;
+    try {
+      await fs6.access(configFilePath, fsConstants2.F_OK);
+      isConfigFileExists = true;
+    } catch {
+    }
+    if (!isConfigFileExists) {
+      return defaultMountPoint;
+    }
+    const configContent = await fs6.readFile(configFilePath, { encoding: "utf8" });
+    const parsedMountPoint = parseMountPointFromConfig(configContent);
+    if (parsedMountPoint === void 0) {
+      return defaultMountPoint;
+    }
+    mountPoint = parsedMountPoint;
+    mountPoint = mountPoint.endsWith("/") ? mountPoint : `${mountPoint}/`;
+    return mountPoint;
+  };
+})();
+var powerShellPathFromWsl = async () => {
+  const mountPoint = await wslDrivesMountPoint();
+  return `${mountPoint}c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe`;
+};
+var powerShellPath2 = is_wsl_default ? powerShellPathFromWsl : powerShellPath;
+var canAccessPowerShellPromise;
+var canAccessPowerShell = async () => {
+  canAccessPowerShellPromise ??= (async () => {
+    try {
+      const psPath = await powerShellPath2();
+      await fs6.access(psPath, fsConstants2.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+  return canAccessPowerShellPromise;
+};
+var wslDefaultBrowser = async () => {
+  const psPath = await powerShellPath2();
+  const command2 = String.raw`(Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\Shell\Associations\UrlAssociations\http\UserChoice").ProgId`;
+  const { stdout } = await executePowerShell(command2, {
+    powerShellPath: psPath,
+    cwd: path2.dirname(psPath)
+  });
+  return stdout.trim();
+};
+var isUrl = (path4) => /^[a-z]+:\/\//i.test(path4);
+var convertPath = async (flag, path4) => {
+  const wslpathArguments = path4.startsWith("-") ? [flag, "--", path4] : [flag, path4];
+  try {
+    const { stdout } = await execFile3("wslpath", wslpathArguments, { encoding: "utf8" });
+    return stdout.replace(/\r?\n$/, "") || path4;
+  } catch {
+    return path4;
+  }
+};
+var convertWslPathToWindows = async (paths) => {
+  const isBatch = Array.isArray(paths);
+  const pathArray = isBatch ? paths : [paths];
+  const results = await Promise.all(pathArray.map((path4) => isUrl(path4) ? path4 : convertPath("-aw", path4)));
+  return isBatch ? results : results[0];
+};
+
+// node_modules/define-lazy-prop/index.js
+function defineLazyProperty(object2, propertyName, valueGetter) {
+  const define = (value) => Object.defineProperty(object2, propertyName, { value, enumerable: true, writable: true });
+  Object.defineProperty(object2, propertyName, {
+    configurable: true,
+    enumerable: true,
+    get() {
+      const result = valueGetter();
+      define(result);
+      return result;
+    },
+    set(value) {
+      define(value);
+    }
+  });
+  return object2;
+}
+
+// node_modules/default-browser/index.js
+import { promisify as promisify6 } from "util";
+import process8 from "process";
+import { execFile as execFile7 } from "child_process";
+
+// node_modules/default-browser-id/index.js
+import { promisify as promisify3 } from "util";
+import process5 from "process";
+import { execFile as execFile4 } from "child_process";
+var execFileAsync = promisify3(execFile4);
+async function defaultBrowserId() {
+  if (process5.platform !== "darwin") {
+    throw new Error("macOS only");
+  }
+  const { stdout } = await execFileAsync("defaults", ["read", "com.apple.LaunchServices/com.apple.launchservices.secure", "LSHandlers"]);
+  const match = /LSHandlerRoleAll = "(?!-)(?<id>[^"]+?)";\s+?LSHandlerURLScheme = (?:http|https);/.exec(stdout);
+  const browserId = match?.groups.id ?? "com.apple.Safari";
+  if (browserId === "com.apple.safari") {
+    return "com.apple.Safari";
+  }
+  return browserId;
+}
+
+// node_modules/run-applescript/index.js
+import process6 from "process";
+import { promisify as promisify4 } from "util";
+import { execFile as execFile5, execFileSync as execFileSync2 } from "child_process";
+var execFileAsync2 = promisify4(execFile5);
+async function runAppleScript(script, { humanReadableOutput = true, signal } = {}) {
+  if (process6.platform !== "darwin") {
+    throw new Error("macOS only");
+  }
+  const outputArguments = humanReadableOutput ? [] : ["-ss"];
+  const execOptions = {};
+  if (signal) {
+    execOptions.signal = signal;
+  }
+  const { stdout } = await execFileAsync2("osascript", ["-e", script, outputArguments], execOptions);
+  return stdout.trim();
+}
+
+// node_modules/bundle-name/index.js
+var bundleIdentifierPattern = /^[^\n\r"\\]+$/u;
+async function bundleName(bundleId) {
+  if (typeof bundleId !== "string") {
+    throw new TypeError("Expected a string bundle identifier");
+  }
+  if (!bundleIdentifierPattern.test(bundleId)) {
+    throw new TypeError(`Invalid bundle identifier: ${JSON.stringify(bundleId)}`);
+  }
+  return runAppleScript(`tell application "Finder" to set app_path to application file id "${bundleId}" as string
+tell application "System Events" to get value of property list item "CFBundleName" of property list file (app_path & ":Contents:Info.plist")`);
+}
+
+// node_modules/default-browser/windows.js
+import process7 from "process";
+import { promisify as promisify5 } from "util";
+import { execFile as execFile6 } from "child_process";
+var execFileAsync3 = promisify5(execFile6);
+var windowsBrowserProgIds = {
+  MSEdgeHTM: { name: "Edge", id: "com.microsoft.edge" },
+  // The missing `L` is correct.
+  MSEdgeBHTML: { name: "Edge Beta", id: "com.microsoft.edge.beta" },
+  MSEdgeDHTML: { name: "Edge Dev", id: "com.microsoft.edge.dev" },
+  AppXq0fevzme2pys62n3e0fbqa7peapykr8v: { name: "Edge", id: "com.microsoft.edge.old" },
+  ChromeHTML: { name: "Chrome", id: "com.google.chrome" },
+  ChromeBHTML: { name: "Chrome Beta", id: "com.google.chrome.beta" },
+  ChromeDHTML: { name: "Chrome Dev", id: "com.google.chrome.dev" },
+  ChromiumHTM: { name: "Chromium", id: "org.chromium.Chromium" },
+  BraveHTML: { name: "Brave", id: "com.brave.Browser" },
+  BraveBHTML: { name: "Brave Beta", id: "com.brave.Browser.beta" },
+  BraveDHTML: { name: "Brave Dev", id: "com.brave.Browser.dev" },
+  BraveSSHTM: { name: "Brave Nightly", id: "com.brave.Browser.nightly" },
+  FirefoxURL: { name: "Firefox", id: "org.mozilla.firefox" },
+  OperaStable: { name: "Opera", id: "com.operasoftware.Opera" },
+  VivaldiHTM: { name: "Vivaldi", id: "com.vivaldi.Vivaldi" },
+  "IE.HTTP": { name: "Internet Explorer", id: "com.microsoft.ie" }
+};
+var _windowsBrowserProgIdMap = new Map(Object.entries(windowsBrowserProgIds));
+var UnknownBrowserError = class extends Error {
+};
+async function defaultBrowser(_execFileAsync = execFileAsync3) {
+  const regPath = `${process7.env.SYSTEMROOT ?? process7.env.windir ?? "C:\\Windows"}\\System32\\reg.exe`;
+  const { stdout } = await _execFileAsync(regPath, [
+    "QUERY",
+    " HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\Shell\\Associations\\UrlAssociations\\http\\UserChoice",
+    "/v",
+    "ProgId"
+  ]);
+  const match = /ProgId\s*REG_SZ\s*(?<id>\S+)/.exec(stdout);
+  if (!match) {
+    throw new UnknownBrowserError(`Cannot find Windows browser in stdout: ${JSON.stringify(stdout)}`);
+  }
+  const { id } = match.groups;
+  const dotIndex = id.lastIndexOf(".");
+  const hyphenIndex = id.lastIndexOf("-");
+  const baseIdByDot = dotIndex === -1 ? void 0 : id.slice(0, dotIndex);
+  const baseIdByHyphen = hyphenIndex === -1 ? void 0 : id.slice(0, hyphenIndex);
+  return windowsBrowserProgIds[id] ?? windowsBrowserProgIds[baseIdByDot] ?? windowsBrowserProgIds[baseIdByHyphen] ?? { name: id, id };
+}
+
+// node_modules/default-browser/index.js
+var execFileAsync4 = promisify6(execFile7);
+var titleize = (string4) => string4.toLowerCase().replaceAll(/(?:^|\s|-)\S/g, (x) => x.toUpperCase());
+async function defaultBrowser2() {
+  if (process8.platform === "darwin") {
+    const id = await defaultBrowserId();
+    const name = await bundleName(id);
+    return { name, id };
+  }
+  if (process8.platform === "linux") {
+    const { stdout } = await execFileAsync4("xdg-mime", ["query", "default", "x-scheme-handler/http"]);
+    const id = stdout.trim();
+    const name = titleize(id.replace(/.desktop$/, "").replace("-", " "));
+    return { name, id };
+  }
+  if (process8.platform === "win32") {
+    return defaultBrowser();
+  }
+  throw new Error("Only macOS, Linux, and Windows are supported");
+}
+
+// node_modules/is-in-ssh/index.js
+import process9 from "process";
+var isInSsh = Boolean(process9.env.SSH_CONNECTION || process9.env.SSH_CLIENT || process9.env.SSH_TTY);
+var is_in_ssh_default = isInSsh;
+
+// node_modules/open/index.js
+var fallbackAttemptSymbol = /* @__PURE__ */ Symbol("fallbackAttempt");
+var __dirname = import.meta.url ? path3.dirname(fileURLToPath(import.meta.url)) : "";
+var localXdgOpenPath = path3.join(__dirname, "xdg-open");
+var { platform, arch } = process10;
+var tryEachApp = async (apps2, opener) => {
+  if (apps2.length === 0) {
+    return;
+  }
+  const errors = [];
+  for (const app of apps2) {
+    try {
+      return await opener(app);
+    } catch (error62) {
+      errors.push(error62);
     }
   }
-  return { lines, errors };
+  throw new AggregateError(errors, "Failed to open in all supported apps");
+};
+var baseOpen = async (options) => {
+  options = {
+    wait: false,
+    background: false,
+    newInstance: false,
+    allowNonzeroExitCode: false,
+    ...options
+  };
+  const isFallbackAttempt = options[fallbackAttemptSymbol] === true;
+  delete options[fallbackAttemptSymbol];
+  if (Array.isArray(options.app)) {
+    return tryEachApp(options.app, (singleApp) => baseOpen({
+      ...options,
+      app: singleApp,
+      [fallbackAttemptSymbol]: true
+    }));
+  }
+  let { name: app, arguments: appArguments = [] } = options.app ?? {};
+  appArguments = [...appArguments];
+  if (Array.isArray(app)) {
+    return tryEachApp(app, (appName2) => baseOpen({
+      ...options,
+      app: {
+        name: appName2,
+        arguments: appArguments
+      },
+      [fallbackAttemptSymbol]: true
+    }));
+  }
+  if (app === "browser" || app === "browserPrivate") {
+    const ids = {
+      "com.google.chrome": "chrome",
+      "google-chrome.desktop": "chrome",
+      "com.brave.browser": "brave",
+      "org.mozilla.firefox": "firefox",
+      "firefox.desktop": "firefox",
+      "com.microsoft.msedge": "edge",
+      "com.microsoft.edge": "edge",
+      "com.microsoft.edgemac": "edge",
+      "microsoft-edge.desktop": "edge",
+      "com.apple.safari": "safari"
+    };
+    const flags = {
+      chrome: "--incognito",
+      brave: "--incognito",
+      firefox: "--private-window",
+      edge: "--inPrivate"
+      // Safari doesn't support private mode via command line
+    };
+    let browser;
+    if (is_wsl_default) {
+      const progId = await wslDefaultBrowser();
+      const browserInfo = _windowsBrowserProgIdMap.get(progId);
+      browser = browserInfo ?? {};
+    } else {
+      browser = await defaultBrowser2();
+    }
+    const browserId = browser.id?.toLowerCase();
+    if (Object.hasOwn(ids, browserId)) {
+      const browserName = ids[browserId];
+      if (app === "browserPrivate") {
+        if (browserName === "safari") {
+          throw new Error("Safari doesn't support opening in private mode via command line");
+        }
+        appArguments.push(flags[browserName]);
+      }
+      return baseOpen({
+        ...options,
+        app: {
+          name: apps[browserName],
+          arguments: appArguments
+        }
+      });
+    }
+    throw new Error(`${browser.name} is not supported as a default browser`);
+  }
+  let command2;
+  const cliArguments = [];
+  const childProcessOptions = {};
+  let shouldUseWindowsInWsl = false;
+  if (is_wsl_default && !isInsideContainer() && !is_in_ssh_default && !app) {
+    shouldUseWindowsInWsl = await canAccessPowerShell();
+  }
+  if (platform === "darwin") {
+    command2 = "open";
+    if (options.wait) {
+      cliArguments.push("--wait-apps");
+    }
+    if (options.background) {
+      cliArguments.push("--background");
+    }
+    if (options.newInstance) {
+      cliArguments.push("--new");
+    }
+    if (app) {
+      cliArguments.push("-a", app);
+    }
+  } else if (platform === "win32" || shouldUseWindowsInWsl) {
+    command2 = await powerShellPath2();
+    cliArguments.push(...executePowerShell.argumentsPrefix);
+    if (!is_wsl_default) {
+      childProcessOptions.windowsVerbatimArguments = true;
+    }
+    if (is_wsl_default && options.target) {
+      options.target = await convertWslPathToWindows(options.target);
+    }
+    const encodedArguments = ["$ProgressPreference = 'SilentlyContinue';", "Start"];
+    if (options.wait) {
+      encodedArguments.push("-Wait");
+    }
+    if (app) {
+      encodedArguments.push(executePowerShell.escapeArgument(app));
+      if (options.target) {
+        appArguments.push(options.target);
+      }
+    } else if (options.target) {
+      encodedArguments.push(executePowerShell.escapeArgument(options.target));
+    }
+    if (appArguments.length > 0) {
+      appArguments = appArguments.map((argument) => executePowerShell.escapeArgument(argument));
+      encodedArguments.push("-ArgumentList", appArguments.join(","));
+    }
+    options.target = executePowerShell.encodeCommand(encodedArguments.join(" "));
+    if (!options.wait) {
+      childProcessOptions.stdio = "ignore";
+    }
+    if (is_wsl_default) {
+      childProcessOptions.cwd = path3.dirname(command2);
+    }
+  } else {
+    if (app) {
+      command2 = app;
+    } else {
+      const isBundled = !__dirname || __dirname === "/";
+      let exeLocalXdgOpen = false;
+      try {
+        await fs7.access(localXdgOpenPath, fsConstants3.X_OK);
+        exeLocalXdgOpen = true;
+      } catch {
+      }
+      const useSystemXdgOpen = process10.versions.electron ?? (platform === "android" || isBundled || !exeLocalXdgOpen);
+      command2 = useSystemXdgOpen ? "xdg-open" : localXdgOpenPath;
+    }
+    if (appArguments.length > 0) {
+      cliArguments.push(...appArguments);
+    }
+    if (!options.wait) {
+      childProcessOptions.stdio = "ignore";
+      childProcessOptions.detached = true;
+    }
+  }
+  if (platform === "darwin" && appArguments.length > 0) {
+    cliArguments.push("--args", ...appArguments);
+  }
+  if (options.target) {
+    cliArguments.push(options.target);
+  }
+  const subprocess = childProcess4.spawn(command2, cliArguments, childProcessOptions);
+  if (options.wait) {
+    return new Promise((resolve7, reject) => {
+      subprocess.once("error", reject);
+      subprocess.once("close", (exitCode) => {
+        if (!options.allowNonzeroExitCode && exitCode !== 0) {
+          reject(new Error(`Exited with code ${exitCode}`));
+          return;
+        }
+        resolve7(subprocess);
+      });
+    });
+  }
+  if (isFallbackAttempt || platform === "win32" || shouldUseWindowsInWsl) {
+    return new Promise((resolve7, reject) => {
+      subprocess.once("error", reject);
+      subprocess.once("spawn", () => {
+        subprocess.once("close", (exitCode) => {
+          subprocess.off("error", reject);
+          if (isFallbackAttempt && exitCode !== 0) {
+            reject(new Error(`Exited with code ${exitCode}`));
+            return;
+          }
+          subprocess.unref();
+          resolve7(subprocess);
+        });
+      });
+    });
+  }
+  subprocess.unref();
+  return new Promise((resolve7, reject) => {
+    subprocess.once("error", reject);
+    subprocess.once("spawn", () => {
+      subprocess.off("error", reject);
+      resolve7(subprocess);
+    });
+  });
+};
+var open2 = (target, options) => {
+  if (typeof target !== "string") {
+    throw new TypeError("Expected a `target`");
+  }
+  return baseOpen({
+    ...options,
+    target
+  });
+};
+function detectArchBinary(binary) {
+  if (typeof binary === "string" || Array.isArray(binary)) {
+    return binary;
+  }
+  const { [arch]: archBinary } = binary;
+  if (!archBinary) {
+    throw new Error(`${arch} is not supported`);
+  }
+  return archBinary;
+}
+function detectPlatformBinary({ [platform]: platformBinary }, { wsl } = {}) {
+  if (wsl && is_wsl_default) {
+    return detectArchBinary(wsl);
+  }
+  if (!platformBinary) {
+    throw new Error(`${platform} is not supported`);
+  }
+  return detectArchBinary(platformBinary);
+}
+var apps = {
+  browser: "browser",
+  browserPrivate: "browserPrivate"
+};
+defineLazyProperty(apps, "chrome", () => detectPlatformBinary({
+  darwin: "google chrome",
+  win32: "chrome",
+  // `chromium-browser` is the older deb package name used by Ubuntu/Debian before snap.
+  linux: ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser"]
+}, {
+  wsl: {
+    ia32: "/mnt/c/Program Files (x86)/Google/Chrome/Application/chrome.exe",
+    x64: ["/mnt/c/Program Files/Google/Chrome/Application/chrome.exe", "/mnt/c/Program Files (x86)/Google/Chrome/Application/chrome.exe"]
+  }
+}));
+defineLazyProperty(apps, "brave", () => detectPlatformBinary({
+  darwin: "brave browser",
+  win32: "brave",
+  linux: ["brave-browser", "brave"]
+}, {
+  wsl: {
+    ia32: "/mnt/c/Program Files (x86)/BraveSoftware/Brave-Browser/Application/brave.exe",
+    x64: ["/mnt/c/Program Files/BraveSoftware/Brave-Browser/Application/brave.exe", "/mnt/c/Program Files (x86)/BraveSoftware/Brave-Browser/Application/brave.exe"]
+  }
+}));
+defineLazyProperty(apps, "firefox", () => detectPlatformBinary({
+  darwin: "firefox",
+  win32: String.raw`C:\Program Files\Mozilla Firefox\firefox.exe`,
+  linux: "firefox"
+}, {
+  wsl: "/mnt/c/Program Files/Mozilla Firefox/firefox.exe"
+}));
+defineLazyProperty(apps, "edge", () => detectPlatformBinary({
+  darwin: "microsoft edge",
+  win32: "msedge",
+  linux: ["microsoft-edge", "microsoft-edge-dev"]
+}, {
+  wsl: "/mnt/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe"
+}));
+defineLazyProperty(apps, "safari", () => detectPlatformBinary({
+  darwin: "Safari"
+}));
+var open_default = open2;
+
+// src/goto.ts
+import { execFile as execFile8, spawn as spawn3 } from "child_process";
+import { accessSync, constants, existsSync as existsSync4 } from "fs";
+import { basename as basename2, delimiter, join as join4 } from "path";
+var GotoRefused = class extends Error {
+  constructor(reason, message) {
+    super(message);
+    this.reason = reason;
+  }
+  reason;
+  name = "GotoRefused";
+};
+function lineage(processes2, pid) {
+  const byPid = new Map(processes2.map((p) => [p.pid, p]));
+  const chain = [];
+  for (let p = byPid.get(pid); p && p.pid > 1 && chain.length < 64; p = byPid.get(p.ppid)) chain.push(p);
+  return chain;
+}
+var inRepo = (root, path4) => path4 === root || path4.startsWith(`${root}/`);
+var appName = (p) => basename2(p.args.split(/\s+/)[0] ?? "") || `process ${p.pid}`;
+function windowOf(chain, hypr) {
+  if (!hypr) return null;
+  const owner = chain.find((p) => hypr.includes(p.pid));
+  return owner ? { app: appName(owner), focus: ["hyprctl", "dispatch", "focuswindow", `pid:${owner.pid}`] } : null;
+}
+function viaTmux(piece, facts) {
+  const w = facts.windows.find((x) => x.name === piece.id && inRepo(facts.root, x.path));
+  if (!w) return null;
+  const client = [...facts.clients].sort((a, b) => Number(b.session === w.session) - Number(a.session === w.session) || b.activity - a.activity)[0];
+  if (!client) return { attach: ["tmux", "attach", "-t", w.target] };
+  const run2 = [["tmux", "select-window", "-t", w.target]];
+  if (client.session !== w.session) run2.push(["tmux", "switch-client", "-c", client.tty, "-t", `=${w.session}`]);
+  const shown = `Showing ${piece.title} in tmux on ${client.tty}.`;
+  const win = windowOf(lineage(facts.processes, client.pid), facts.hypr);
+  if (!win) return { run: run2, outcome: { result: "found", note: shown } };
+  return { run: [...run2, win.focus], outcome: { result: "focused", window: "terminal", note: `Focused ${win.app}. ${shown}` } };
+}
+function opensSession(args, sessionId) {
+  const words = args.split(/\s+/);
+  if (!words.some((w) => /(^|\/)opencode(\.exe)?$/.test(w))) return false;
+  return words.some((w, i) => w === `--session=${sessionId}` || (w === "-s" || w === "--session") && words[i + 1] === sessionId);
+}
+function viaOpenClient(piece, facts) {
+  if (piece.session_id === null) return null;
+  const sid = piece.session_id;
+  const client = facts.processes.find((p) => opensSession(p.args, sid));
+  if (!client) return null;
+  const chain = lineage(facts.processes, client.pid);
+  const where = client.tty !== "?" ? `on ${client.tty}` : `as process ${client.pid}`;
+  const win = windowOf(chain, facts.hypr);
+  if (win) return { run: [win.focus], outcome: { result: "focused", window: "terminal", note: `Focused ${win.app}. The session is open ${where}.` } };
+  return null;
+}
+function planGoto(piece, facts) {
+  const found = viaTmux(piece, facts) ?? viaOpenClient(piece, facts);
+  if (found) return found;
+  return piece.session_id === null ? null : { attach: ["opencode", "-s", piece.session_id, piece.dir] };
+}
+function onPath(file2, path4) {
+  return (path4 ?? "").split(delimiter).some((dir2) => {
+    if (dir2 === "") return false;
+    try {
+      accessSync(join4(dir2, file2), constants.X_OK);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+function terminalFor(env, platform3 = process.platform) {
+  const custom2 = env.ATREE_TERMINAL?.trim();
+  if (custom2) return custom2.split(/\s+/);
+  if (platform3 === "linux" && onPath("xdg-terminal-exec", env.PATH)) return ["xdg-terminal-exec"];
+  return null;
+}
+function shellCommand(argv) {
+  return argv.map((a) => /^[\w@%+=:,./-]+$/.test(a) ? a : `'${a.replaceAll("'", "'\\''")}'`).join(" ");
+}
+function capture(argv, env, cwd) {
+  return new Promise((resolve7) => {
+    execFile8(argv[0], argv.slice(1), { env, cwd, timeout: 1e4, maxBuffer: 16 * 1024 * 1024 }, (err, stdout, stderr) => {
+      if (!err) return resolve7({ ok: true, stdout });
+      const missing = err.code === "ENOENT";
+      resolve7({ ok: false, missing, message: stderr.trim() || err.message });
+    });
+  });
+}
+async function rows(argv, env, cwd, fields) {
+  const r = await capture(argv, env, cwd);
+  if (!r.ok) return [];
+  return r.stdout.split("\n").map((l) => l.split("	")).filter((f) => f.length === fields);
+}
+async function tmuxWindows(env, cwd) {
+  const found = await rows(["tmux", "list-windows", "-a", "-F", "=#{session_name}:#{window_index}	#{session_name}	#{window_name}	#{pane_start_path}"], env, cwd, 4);
+  return found.map(([target, session, name, path4]) => ({ target, session, name, path: path4 }));
+}
+async function tmuxClients(env, cwd) {
+  const found = await rows(["tmux", "list-clients", "-F", "#{client_pid}	#{client_tty}	#{session_name}	#{client_activity}"], env, cwd, 4);
+  return found.map(([pid, tty, session, activity]) => ({ pid: Number(pid), tty, session, activity: Number(activity) }));
+}
+async function processes(env, cwd) {
+  const r = await capture(["ps", "-e", "-o", "pid=", "-o", "ppid=", "-o", "tty=", "-o", "args="], env, cwd);
+  if (!r.ok) return [];
+  return r.stdout.split("\n").flatMap((line) => {
+    const m = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
+    return m ? [{ pid: Number(m[1]), ppid: Number(m[2]), tty: m[3], args: m[4] }] : [];
+  });
+}
+var HyprWindows = external_exports.array(external_exports.object({ pid: external_exports.number().int() }));
+async function hyprWindows(env, cwd) {
+  if (!env.HYPRLAND_INSTANCE_SIGNATURE || !onPath("hyprctl", env.PATH)) return null;
+  const r = await capture(["hyprctl", "clients", "-j"], env, cwd);
+  if (!r.ok) return null;
+  try {
+    return HyprWindows.parse(JSON.parse(r.stdout)).map((w) => w.pid);
+  } catch {
+    return null;
+  }
+}
+async function gather(env, root) {
+  const cwd = root;
+  const [windows, clients, procs, hypr] = await Promise.all([tmuxWindows(env, cwd), tmuxClients(env, cwd), processes(env, cwd), hyprWindows(env, cwd)]);
+  return { root, windows, clients, processes: procs, hypr };
+}
+async function findSession(root, id, env) {
+  const node2 = load(root).nodes.find((n) => n.id === id);
+  if (!node2) throw new GotoRefused("unknown", `unknown id "${id}"`);
+  if (node2.kind === "head") throw new GotoRefused("head", `"${id}" is a head; a head has no session`);
+  const wt = worktreePath(root, id);
+  const plan = planGoto({ ...node2, dir: existsSync4(wt) ? wt : root }, await gather(env, root));
+  if (!plan) throw new GotoRefused("no-session", `No session for ${id} yet`);
+  return plan;
+}
+var TERMINAL_GRACE_MS = 500;
+function openTerminal(argv, env, cwd) {
+  return new Promise((resolve7) => {
+    const child = spawn3(argv[0], argv.slice(1), { cwd, env: cleanEnv(env), detached: true, stdio: "ignore" });
+    const timer = setTimeout(() => {
+      child.unref();
+      resolve7(true);
+    }, TERMINAL_GRACE_MS);
+    child.once("error", () => {
+      clearTimeout(timer);
+      resolve7(false);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timer);
+      resolve7(code === 0);
+    });
+  });
+}
+var DESKTOP_CLASS = "ai.opencode.desktop";
+function desktopRunning(processes2) {
+  return processes2.some((p) => /(^|\/)opencode-desktop(\/ai\.opencode)?(\s|$)/.test(p.args) && !/\s--type=/.test(p.args));
+}
+async function gotoDesktop(root, id, env) {
+  const node2 = load(root).nodes.find((n) => n.id === id);
+  if (!node2) throw new GotoRefused("unknown", `unknown id "${id}"`);
+  if (node2.kind === "head") throw new GotoRefused("head", `"${id}" is a head; a head has no session`);
+  if (node2.session_id === null) throw new GotoRefused("no-session", `No session for ${id} yet`);
+  await api("post", "/api/rpc/atree/open", { input: { sessionID: node2.session_id } }, root, env);
+  const [procs, hypr] = await Promise.all([processes(env, root), hyprWindows(env, root)]);
+  if (!desktopRunning(procs)) {
+    if (!onPath("opencode-desktop", env.PATH)) throw new Error("OpenCode Desktop is not installed: there is no opencode-desktop on PATH");
+    if (!await openTerminal(["opencode-desktop"], env, root)) throw new Error("opencode-desktop did not start");
+    return { result: "focused", window: "desktop", note: `Starting OpenCode Desktop on ${node2.title}. It opens the session once it loads.` };
+  }
+  if (hypr !== null) await capture(["hyprctl", "dispatch", "focuswindow", `class:${DESKTOP_CLASS}`], env, root);
+  return { result: "focused", window: "desktop", note: `Opened ${node2.title} in OpenCode Desktop.` };
+}
+async function goto(root, id, env, where = "terminal") {
+  if (where === "desktop") return gotoDesktop(root, id, env);
+  const plan = await findSession(root, id, env);
+  if ("run" in plan) {
+    for (const argv of plan.run) {
+      const r = await capture(argv, env, root);
+      if (!r.ok) throw new Error(`${shellCommand(argv)} failed: ${r.message}`);
+    }
+    return plan.outcome;
+  }
+  const command2 = shellCommand(plan.attach);
+  const terminal = terminalFor(env);
+  if (terminal && await openTerminal([...terminal, ...plan.attach], env, root)) return { result: "opened", command: command2 };
+  return { result: "copy", command: command2 };
+}
+function planCommands(plan) {
+  return "run" in plan ? plan.run.map(shellCommand) : [shellCommand(plan.attach)];
 }
 
 // src/server.ts
@@ -30274,161 +30424,72 @@ data: ${json3}
   return serverUrl(port);
 }
 
-// src/cli.ts
-var now = () => (/* @__PURE__ */ new Date()).toISOString();
-var repo = () => findRepoRoot(process.cwd());
-function command(fn) {
-  return async (...args) => {
-    try {
-      await fn(...args);
-    } catch (err) {
-      console.error(`atree: ${err instanceof Error ? err.message : String(err)}`);
-      process.exitCode = 1;
-    }
-  };
+// src/commands/run.ts
+function register4(program3) {
+  program3.command("launch").argument("<id>", "a ready thread").description("start the OpenCode session for a ready thread in its own worktree: build in the background, discuss also in a tmux window").action(command(async (id) => console.log(await launch(repo(), parseNodeId(id), process.env))));
+  program3.command("goto").argument("<id>", "a thread whose session is running").option("--print", "print the commands that bring the session up in a terminal instead of running them").option("--in <where>", "terminal (the OpenCode TUI) or desktop (OpenCode Desktop)", "terminal").description("bring up a thread's session: in a terminal running the OpenCode TUI, or as a tab in OpenCode Desktop").action(
+    command(async (id, opts) => {
+      const root = repo();
+      const nodeId = parseNodeId(id);
+      const where = OpenIn.safeParse(opts.in);
+      if (!where.success) throw new GraphError(`--in must be terminal or desktop, not "${opts.in}"`);
+      if (where.data === "desktop") {
+        if (opts.print) throw new GraphError("--print shows terminal commands; it does not go with --in desktop");
+        const r2 = await goto(root, nodeId, process.env, "desktop");
+        if ("note" in r2) console.log(`atree: ${r2.note}`);
+        return;
+      }
+      if (opts.print) {
+        const plan = await findSession(root, nodeId, process.env);
+        for (const line of planCommands(plan)) console.log(line);
+        if ("outcome" in plan) console.error(`atree: ${plan.outcome.note}`);
+        return;
+      }
+      const r = await goto(root, nodeId, process.env);
+      if (r.result === "focused" || r.result === "found") return console.log(`atree: ${r.note}`);
+      if (r.result === "opened") return console.log(`atree: opened a terminal on ${id}: ${r.command}`);
+      console.log(r.command);
+      console.error('atree: no terminal to open it in. Run the command above, or set ATREE_TERMINAL to a prefix such as "ghostty -e"');
+      process.exitCode = 2;
+    })
+  );
+  program3.command("build").argument("[ids...]", "queued threads, in the order they should start").option("--all", "every queued thread, in graph order").option("--max <n>", "how many build pieces may run at once (default 1); discuss pieces never wait for a slot").description("queue threads to start as soon as their blockers are done and a build slot is free").action(
+    command(async (ids, opts) => {
+      if (ids.length > 0 && opts.all) throw new GraphError("give ids or --all, not both");
+      if (ids.length === 0 && !opts.all && opts.max === void 0) throw new GraphError("name the threads to build, or pass --all");
+      const max = opts.max === void 0 ? void 0 : Number(opts.max);
+      if (max !== void 0 && !(Number.isInteger(max) && max >= 1)) throw new GraphError(`--max needs a whole number of 1 or more, not "${opts.max}"`);
+      const nodeIds = ids.map(parseNodeId);
+      const root = repo();
+      update(root, (g) => {
+        const next = queueBuilds(g, opts.all ? "all" : nodeIds);
+        return max === void 0 ? next : { ...next, max_builds: max };
+      });
+      if (!await printPump(root)) process.exitCode = 1;
+    })
+  );
+  program3.command("unbuild").argument("<id>").description("take a thread out of the build queue").action(
+    command(async (id) => {
+      const nodeId = parseNodeId(id);
+      const root = repo();
+      update(root, (g) => unqueueBuild(g, nodeId));
+      if (!await printPump(root)) process.exitCode = 1;
+    })
+  );
+  program3.command("pump").description("start what the build queue can start now; build, unbuild and done already do this").action(
+    command(async () => {
+      if (!await printPump(repo())) process.exitCode = 1;
+    })
+  );
+  program3.command("serve").description("serve the viewer for this repo's graph and push changes as they happen").action(
+    command(async () => {
+      const root = repo();
+      const url2 = await startServer({ root, port: serverPort(), webDir: fileURLToPath2(new URL("./web/", import.meta.url)) });
+      console.log(`atree: serving ${root} at ${url2}`);
+    })
+  );
+  program3.command("open").description("open the viewer, starting serve in the background if it is not running").action(command(openViewer));
 }
-function neverFail(fn) {
-  return async (...args) => {
-    try {
-      await fn(...args);
-    } catch {
-    }
-    process.exitCode = 0;
-  };
-}
-var program2 = new Command("atree").description("A live graph of a feature's planned work.");
-program2.command("init").argument("<feature>", "the feature this graph plans").description("create .atree/graph.json").action(command((feature) => void init(repo(), feature)));
-program2.command("add").argument("<id>", "node id, also the session and worktree name").requiredOption("--title <title>", "shown on the node").option("--kind <kind>", "head or thread", "thread").option("--mode <mode>", "discuss or build (threads only)").option("--parent <id>", "the head or thread this node belongs to; a thread waits on its children").option("--brief <text>", "what the piece does and which files it owns, in markdown; - reads it from stdin. launch puts it in the prompt").description("add a node; threads start queued").action(
-  command(async (id, opts) => {
-    const { brief: given, ...fields } = opts;
-    const brief = given === "-" ? await readStdin() : given;
-    if (brief !== void 0 && brief.trim() === "") throw new GraphError("--brief needs text");
-    const node2 = newNode({ id, ...fields }, now());
-    const root = repo();
-    update(root, (g) => addNode(g, node2));
-    if (brief !== void 0) writeBrief(root, node2.id, brief);
-  })
-);
-program2.command("brief").argument("<id>").option("--set", "replace the brief with the markdown on stdin").description("print a piece's brief, or replace it with --set").action(
-  command(async (id, opts) => {
-    const nodeId = parseNodeId(id);
-    const root = repo();
-    const node2 = load(root).nodes.find((n) => n.id === nodeId);
-    if (!node2) throw new GraphError(`unknown id "${nodeId}"`);
-    if (!opts.set) {
-      const brief = readBrief(root, nodeId);
-      if (brief === null) throw new GraphError(`"${nodeId}" has no brief`);
-      return void console.log(brief);
-    }
-    if (node2.kind === "thread" && node2.status !== "queued") throw new GraphError(`"${nodeId}" has started; its session already has its brief`);
-    const text = await readStdin();
-    if (text.trim() === "") throw new GraphError("--set needs the brief on stdin");
-    writeBrief(root, nodeId, text);
-  })
-);
-program2.command("depends").argument("<id>").argument("<on-id>").description("make <id> wait on <on-id>; refuses cycles").action(
-  command((id, on) => {
-    const [a, b] = [parseNodeId(id), parseNodeId(on)];
-    update(repo(), (g) => addDependency(g, a, b, now()));
-  })
-);
-program2.command("launch").argument("<id>", "a ready thread").description("start the OpenCode session for a ready thread in its own worktree: build in the background, discuss also in a tmux window").action(command(async (id) => console.log(await launch(repo(), parseNodeId(id), process.env))));
-program2.command("goto").argument("<id>", "a thread whose session is running").option("--print", "print the commands that bring the session up in a terminal instead of running them").option("--in <where>", "terminal (the OpenCode TUI) or desktop (OpenCode Desktop)", "terminal").description("bring up a thread's session: in a terminal running the OpenCode TUI, or as a tab in OpenCode Desktop").action(
-  command(async (id, opts) => {
-    const root = repo();
-    const nodeId = parseNodeId(id);
-    const where = OpenIn.safeParse(opts.in);
-    if (!where.success) throw new GraphError(`--in must be terminal or desktop, not "${opts.in}"`);
-    if (where.data === "desktop") {
-      if (opts.print) throw new GraphError("--print shows terminal commands; it does not go with --in desktop");
-      const r2 = await goto(root, nodeId, process.env, "desktop");
-      if ("note" in r2) console.log(`atree: ${r2.note}`);
-      return;
-    }
-    if (opts.print) {
-      const plan = await findSession(root, nodeId, process.env);
-      for (const line of planCommands(plan)) console.log(line);
-      if ("outcome" in plan) console.error(`atree: ${plan.outcome.note}`);
-      return;
-    }
-    const r = await goto(root, nodeId, process.env);
-    if (r.result === "focused" || r.result === "found") return console.log(`atree: ${r.note}`);
-    if (r.result === "opened") return console.log(`atree: opened a terminal on ${id}: ${r.command}`);
-    console.log(r.command);
-    console.error('atree: no terminal to open it in. Run the command above, or set ATREE_TERMINAL to a prefix such as "ghostty -e"');
-    process.exitCode = 2;
-  })
-);
-program2.command("done").argument("<id>").option("--summary <text>", "what the piece decided or built; it reaches the pieces that wait on this one").description("mark a thread done").action(
-  command(async (id, opts) => {
-    const nodeId = parseNodeId(id);
-    if (opts.summary !== void 0 && opts.summary.trim() === "") throw new GraphError("--summary needs text");
-    const root = repo();
-    const summary = opts.summary;
-    update(root, (g) => {
-      const next = markDone(g, nodeId, now());
-      if (summary === void 0) return next;
-      if (next === g) throw new GraphError(`"${nodeId}" is already done; give --summary with the first done`);
-      writeSummary(root, nodeId, summary);
-      return next;
-    });
-    try {
-      const told = await tellWaiting(root, process.env);
-      for (const line of told.lines) console.log(line);
-      for (const error62 of told.errors) console.error(error62);
-    } catch (err) {
-      console.error(`atree: ${nodeId} is done, but the sessions that wait on it could not be told: ${err instanceof Error ? err.message : String(err)}`);
-    }
-    try {
-      await printPump(root);
-    } catch (err) {
-      console.error(`atree: ${nodeId} is done, but the build queue could not start the next piece: ${err instanceof Error ? err.message : String(err)}; run atree pump`);
-    }
-  })
-);
-program2.command("build").argument("[ids...]", "queued threads, in the order they should start").option("--all", "every queued thread, in graph order").option("--max <n>", "how many build pieces may run at once (default 1); discuss pieces never wait for a slot").description("queue threads to start as soon as their blockers are done and a build slot is free").action(
-  command(async (ids, opts) => {
-    if (ids.length > 0 && opts.all) throw new GraphError("give ids or --all, not both");
-    if (ids.length === 0 && !opts.all && opts.max === void 0) throw new GraphError("name the threads to build, or pass --all");
-    const max = opts.max === void 0 ? void 0 : Number(opts.max);
-    if (max !== void 0 && !(Number.isInteger(max) && max >= 1)) throw new GraphError(`--max needs a whole number of 1 or more, not "${opts.max}"`);
-    const nodeIds = ids.map(parseNodeId);
-    const root = repo();
-    update(root, (g) => {
-      const next = queueBuilds(g, opts.all ? "all" : nodeIds);
-      return max === void 0 ? next : { ...next, max_builds: max };
-    });
-    if (!await printPump(root)) process.exitCode = 1;
-  })
-);
-program2.command("unbuild").argument("<id>").description("take a thread out of the build queue").action(
-  command(async (id) => {
-    const nodeId = parseNodeId(id);
-    const root = repo();
-    update(root, (g) => unqueueBuild(g, nodeId));
-    if (!await printPump(root)) process.exitCode = 1;
-  })
-);
-program2.command("pump").description("start what the build queue can start now; build, unbuild and done already do this").action(
-  command(async () => {
-    if (!await printPump(repo())) process.exitCode = 1;
-  })
-);
-async function printPump(root) {
-  const { lines, errors } = await pump(root, process.env);
-  for (const line of lines) console.log(line);
-  for (const error62 of errors) console.error(error62);
-  return errors.length === 0;
-}
-program2.command("status").description("print the graph").action(command(() => void process.stdout.write(render(load(repo())))));
-program2.command("serve").description("serve the viewer for this repo's graph and push changes as they happen").action(
-  command(async () => {
-    const root = repo();
-    const url2 = await startServer({ root, port: serverPort(), webDir: fileURLToPath2(new URL("./web/", import.meta.url)) });
-    console.log(`atree: serving ${root} at ${url2}`);
-  })
-);
-program2.command("open").description("open the viewer, starting serve in the background if it is not running").action(command(openViewer));
 var Health = external_exports.object({ ok: external_exports.literal(true), root: external_exports.string() });
 async function probe(url2) {
   let body;
@@ -30488,52 +30549,13 @@ async function openViewer() {
   await open_default(url2, browser ? { app: { name: browser } } : {});
   console.log(url2);
 }
-program2.command("record").description("plugin entry point: read a session event on stdin and update the matching thread's status and activity").allowExcessArguments().allowUnknownOption().action(neverFail(recordEvent));
-async function recordEvent() {
-  const r = Recorded.safeParse(JSON.parse(await readStdin()));
-  if (!r.success) return;
-  const root = repo();
-  const found = record2(root, load(root), r.data);
-  if (found === null) return;
-  const { status, thread, activity } = found;
-  if (status !== null) update(root, (g) => applyMark(g, root, { session_id: r.data.session_id, cwd: r.data.cwd }, status, r.data.at));
-  writeActivity(root, thread.id, activity);
-}
-async function readStdin() {
-  if (process.stdin.isTTY) return "";
-  let input2 = "";
-  for await (const chunk of process.stdin) input2 += chunk;
-  return input2;
-}
-function render(graph) {
-  const queue = queueSummary(graph);
-  const lines = [graph.feature, ...queue === null ? [] : [queue]];
-  const walk = (parent, depth) => {
-    for (const n of graph.nodes.filter((x) => x.parent === parent)) {
-      lines.push("  ".repeat(depth) + describe3(graph, n));
-      walk(n.id, depth + 1);
-    }
-  };
-  walk(null, 0);
-  return lines.join("\n") + "\n";
-}
-function describe3(graph, n) {
-  const parts = [n.id, n.title];
-  if (n.kind === "head") {
-    const { done, total } = headStatus(graph, n.id);
-    parts.push(isDone(graph, n.id) ? "Done" : `Waiting ${done}/${total}`);
-  } else {
-    parts.push(n.status);
-    const children = graph.nodes.filter((c) => c.parent === n.id);
-    if (children.length > 0) parts.push(`${children.filter((c) => isDone(graph, c.id)).length}/${children.length} pieces done`);
-    if (isReady(graph, n.id)) parts.push("ready");
-    const place = waitingInQueue(graph).indexOf(n.id);
-    if (n.status === "queued" && place !== -1) parts.push(`in build queue #${place + 1}`);
-  }
-  parts.push(`unblocks ${unblocks(graph, n.id)}`);
-  if (n.depends_on.length > 0) parts.push(`after ${n.depends_on.join(", ")}`);
-  return parts.join("  ");
-}
+
+// src/cli.ts
+var program2 = new Command("atree").description("A live graph of a feature's planned work.");
+register2(program2);
+register4(program2);
+register(program2);
+register3(program2);
 await program2.parseAsync();
 /*! Bundled license information:
 

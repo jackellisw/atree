@@ -26,6 +26,7 @@ import {
   type Node,
   NodeId,
   type Status,
+  type Subagent,
   blockers,
   headStatus,
   isDone,
@@ -84,11 +85,16 @@ const canStart = (p: Piece) => p.kind === "draft" && p.tone === "ready";
 
 const ServerError = z.object({ error: z.string() });
 
-/** Asks the server to bring up the piece's session, in a terminal or in OpenCode Desktop, and returns what to tell the user. */
-async function openSession(piece: Piece, where: OpenIn): Promise<string> {
+/**
+ * Asks the server to bring up the piece's session, or one of its subagents' sessions, in a terminal or in OpenCode
+ * Desktop, and returns what to tell the user.
+ */
+async function openSession(piece: Piece, where: OpenIn, subagent?: Subagent): Promise<string> {
+  const title = subagent === undefined ? piece.node.title : subagent.title || `${piece.node.title}'s subagent`;
+  const session = subagent === undefined ? "" : `&session=${encodeURIComponent(subagent.session_id)}`;
   let res: Response;
   try {
-    res = await fetch(`/goto/${piece.node.id}?in=${where}`, { method: "POST", headers: { "X-Atree": "goto" } });
+    res = await fetch(`/goto/${piece.node.id}?in=${where}${session}`, { method: "POST", headers: { "X-Atree": "goto" } });
   } catch {
     return "Couldn't reach atree serve.";
   }
@@ -104,7 +110,7 @@ async function openSession(piece: Piece, where: OpenIn): Promise<string> {
     case "found":
       return outcome.note;
     case "opened":
-      return `Opened ${piece.node.title} in a new terminal.`;
+      return `Opened ${title} in a new terminal.`;
     case "copy":
       try {
         await navigator.clipboard.writeText(outcome.command);
@@ -162,8 +168,8 @@ type Toast = { key: number; text: string };
 
 type Sessions = {
   toast: Toast | null;
-  /** Opens the piece's session where the user chose, or in `where` when given. */
-  open: (piece: Piece, where?: OpenIn) => void;
+  /** Opens the piece's session, or with `subagent` that subagent's, where the user chose, or in `where` when given. */
+  open: (piece: Piece, where?: OpenIn, subagent?: Subagent) => void;
   start: (piece: Piece) => void;
   openIn: OpenIn;
   setOpenIn: (where: OpenIn) => void;
@@ -206,7 +212,7 @@ function useSessions(): Sessions {
       .finally(() => (busy.current = false));
   }, []);
   const [openIn, setOpenIn] = useOpenIn();
-  const open = useCallback((piece: Piece, where?: OpenIn) => act(() => openSession(piece, where ?? openIn)), [act, openIn]);
+  const open = useCallback((piece: Piece, where?: OpenIn, subagent?: Subagent) => act(() => openSession(piece, where ?? openIn, subagent)), [act, openIn]);
   const start = useCallback((piece: Piece) => act(() => startSession(piece, openIn)), [act, openIn]);
   return { toast, open, start, openIn, setOpenIn };
 }
@@ -297,11 +303,12 @@ type CardData = {
   detailed: boolean;
   showDetails: (id: NodeId) => void;
   start: (piece: Piece) => void;
+  openSubagent: (piece: Piece, subagent: Subagent) => void;
 };
 type CardNode = FlowNode<CardData, "card">;
 
 function CardView({ data }: NodeProps<CardNode>) {
-  const { piece, progress, onRoute, pointed, changes, detailed, showDetails, start } = data;
+  const { piece, progress, onRoute, pointed, changes, detailed, showDetails, start, openSubagent } = data;
   const { node, kind, tone, label } = piece;
   const title = useRef<HTMLDivElement>(null);
   const titleLines = useLineCount(title);
@@ -371,7 +378,9 @@ function CardView({ data }: NodeProps<CardNode>) {
           </button>
         )}
       </div>
-      {kind === "thread" && <Subagents id={node.id} />}
+      {kind === "thread" && (
+        <Subagents id={node.id} live={tone === "building" || tone === "needs_you" || tone === "checking"} onOpen={(s) => openSubagent(piece, s)} />
+      )}
       <Handle type="source" position={Position.Bottom} isConnectable={false} />
     </div>
   );
@@ -484,13 +493,14 @@ type CanvasProps = View & {
   changes: Map<NodeId, number>;
   detailed: NodeId | null;
   onPoint: (id: NodeId | null) => void;
-  onOpen: (piece: Piece) => void;
+  onOpen: (piece: Piece, where?: OpenIn, subagent?: Subagent) => void;
   onStart: (piece: Piece) => void;
   showDetails: (id: NodeId) => void;
 };
 
 function Canvas(props: CanvasProps) {
   const { graph, pieces, plan, visible, focus, pointed, log, changes, detailed, onPoint, onOpen, onStart, showDetails } = props;
+  const openSubagent = useCallback((piece: Piece, subagent: Subagent) => onOpen(piece, undefined, subagent), [onOpen]);
   const nodes = useMemo<CardNode[]>(
     () =>
       pieces
@@ -517,10 +527,11 @@ function Canvas(props: CanvasProps) {
               detailed: id === detailed,
               showDetails,
               start: onStart,
+              openSubagent,
             },
           };
         }),
-    [graph, pieces, plan, visible, focus, pointed, changes, detailed, showDetails, onStart],
+    [graph, pieces, plan, visible, focus, pointed, changes, detailed, showDetails, onStart, openSubagent],
   );
   const edges = useMemo<LinkEdge[]>(() => {
     const shown = plan.links.filter((l) => visible.has(l.source) && visible.has(l.target));

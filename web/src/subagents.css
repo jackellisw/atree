@@ -1,0 +1,113 @@
+/*
+ * A running piece's subagents: small chips hanging just under its card, in the gap above the next row. They sit out
+ * of the card's flow, so the card keeps its size and its place in the plan.
+ */
+.subagents {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 8px;
+  right: 8px;
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  pointer-events: none;
+}
+
+.subagent {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+  height: 18px;
+  padding: 0 7px 0 6px;
+  border: 1px solid var(--outline);
+  border-radius: 9px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 16px;
+  white-space: nowrap;
+  pointer-events: auto;
+}
+
+button.subagent {
+  cursor: pointer;
+}
+
+button.subagent:hover,
+button.subagent:focus-visible {
+  border-color: var(--title);
+  color: var(--title);
+}
+
+.subagent__title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.subagent__dot {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--title);
+}
+
+.subagent--running .subagent__dot {
+  animation: subagent-pulse 1.6s ease-in-out infinite;
+}
+
+/* A finished subagent's chip fades away; Subagents.tsx sets how long and how far in it already is. */
+.subagent--finished {
+  animation-name: subagent-fade;
+  animation-timing-function: ease-in;
+  animation-fill-mode: forwards;
+}
+
+.subagent--finished .subagent__dot {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--muted);
+}
+
+/* Only the first chip has room for its title; the rest are dots, and the first gives way to them. */
+.subagent--compact {
+  flex: none;
+  justify-content: center;
+  width: 18px;
+  padding: 0;
+}
+
+.subagent--more {
+  flex: none;
+  color: var(--muted);
+}
+
+@keyframes subagent-pulse {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@keyframes subagent-fade {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .subagent--running .subagent__dot {
+    animation: none;
+  }
+
+  .subagent--finished {
+    animation: none;
+    opacity: 0.45;
+  }
+}

@@ -1,13 +1,22 @@
 // src/plugin/index.ts
-import { execFile as execFile3, execFileSync, spawn } from "child_process";
+import { execFile as execFile3, execFileSync, spawn as spawn2 } from "child_process";
 import { existsSync as existsSync2 } from "fs";
-import { dirname, join as join4 } from "path";
+import { dirname, join as join5 } from "path";
 import { fileURLToPath } from "url";
+
+// src/notify.ts
+import { spawn } from "child_process";
+import { accessSync, constants, mkdirSync, readFileSync, statSync, writeFileSync } from "fs";
+import { delimiter, join } from "path";
+var NOTIFY_ENV = "ATREE_NOTIFY";
+function notifyEnv(options) {
+  return options?.notify === false ? { [NOTIFY_ENV]: "0" } : {};
+}
 
 // src/plugin/reconcile.ts
 import { execFile } from "child_process";
-import { readFileSync } from "fs";
-import { join } from "path";
+import { readFileSync as readFileSync2 } from "fs";
+import { join as join2 } from "path";
 
 // src/plugin/translate.ts
 var str = (v) => typeof v === "string" ? v : void 0;
@@ -140,7 +149,7 @@ var RECONCILE_TIMEOUT_MS = 2e4;
 function readPlan(root) {
   let graph;
   try {
-    graph = obj(JSON.parse(readFileSync(join(root, ".atree", "graph.json"), "utf8")));
+    graph = obj(JSON.parse(readFileSync2(join2(root, ".atree", "graph.json"), "utf8")));
   } catch {
     return null;
   }
@@ -169,9 +178,14 @@ async function running(ctx, sessionID) {
   if (updated === void 0) return null;
   return { running: busy !== void 0 && (idle === void 0 || busy > idle), stamp: updated };
 }
-function markStopped(atree, root, piece) {
+function markStopped(atree, root, piece, env) {
   return new Promise(
-    (resolve) => execFile("node", [atree, "reconcile", piece.id, piece.session], { cwd: root, timeout: RECONCILE_TIMEOUT_MS }, () => resolve())
+    (resolve) => execFile(
+      "node",
+      [atree, "reconcile", piece.id, piece.session],
+      { cwd: root, env: { ...process.env, ...env }, timeout: RECONCILE_TIMEOUT_MS },
+      () => resolve()
+    )
   );
 }
 async function reconcile(ctx, atree, root) {
@@ -182,7 +196,7 @@ async function reconcile(ctx, atree, root) {
       try {
         const state = await running(ctx, piece.session);
         if (state === null || state.running) return;
-        if (!plan.autopilot) return await markStopped(atree, root, piece);
+        if (!plan.autopilot) return await markStopped(atree, root, piece, notifyEnv(ctx.options));
         const key = `reconciled:${piece.session}`;
         if (await ctx.storage.get(key) === state.stamp) return;
         await ctx.storage.set(key, state.stamp);
@@ -241,27 +255,28 @@ async function registerOpen(ctx) {
 }
 
 // src/plugin/shell.ts
-import { delimiter } from "path";
+import { delimiter as delimiter2 } from "path";
 var DONE_TIMEOUT_MS = 30 * 6e4;
 var runsDone = (command) => /^\s*atree\s+done(\s|$)/.test(command);
-async function hookShell(ctx, bin, model) {
+async function hookShell(ctx, bin, model, extra = {}) {
   await ctx.shell.hook("create.before", (e) => {
     const path = e.env.PATH ?? process.env.PATH ?? "";
-    if (!path.split(delimiter).includes(bin)) e.env.PATH = path === "" ? bin : `${bin}${delimiter}${path}`;
+    if (!path.split(delimiter2).includes(bin)) e.env.PATH = path === "" ? bin : `${bin}${delimiter2}${path}`;
     if (model !== void 0 && !e.env.ATREE_MODEL) e.env.ATREE_MODEL = model;
+    Object.assign(e.env, extra);
     if (e.command !== void 0 && runsDone(e.command) && (e.timeout === void 0 || e.timeout < DONE_TIMEOUT_MS)) e.timeout = DONE_TIMEOUT_MS;
   });
 }
 
 // src/plugin/skills.ts
-import { existsSync, readFileSync as readFileSync2, readdirSync } from "fs";
-import { join as join2 } from "path";
+import { existsSync, readFileSync as readFileSync3, readdirSync } from "fs";
+import { join as join3 } from "path";
 function readSkills(dir) {
   if (!existsSync(dir)) return [];
   return readdirSync(dir).flatMap((id) => {
-    const path = join2(dir, id, "SKILL.md");
+    const path = join3(dir, id, "SKILL.md");
     if (!existsSync(path)) return [];
-    const text = readFileSync2(path, "utf8");
+    const text = readFileSync3(path, "utf8");
     const m = /^---\n([\s\S]*?)\n---\n?/.exec(text);
     const field = (key) => m ? new RegExp(`^${key}:\\s*(.+)$`, "m").exec(m[1])?.[1]?.trim() : void 0;
     const hidden = field("disable-model-invocation") === "true";
@@ -315,22 +330,22 @@ ${step}
 
 // src/plugin/tick.ts
 import { execFile as execFile2 } from "child_process";
-import { readFileSync as readFileSync3, statSync, writeFileSync } from "fs";
-import { join as join3 } from "path";
+import { readFileSync as readFileSync4, statSync as statSync2, writeFileSync as writeFileSync2 } from "fs";
+import { join as join4 } from "path";
 var PUMP_TIMEOUT_MS = 5 * 6e4;
 function autopilotOn(root) {
   try {
-    return obj(obj(JSON.parse(readFileSync3(join3(root, ".atree", "graph.json"), "utf8"))).autopilot).on === true;
+    return obj(obj(JSON.parse(readFileSync4(join4(root, ".atree", "graph.json"), "utf8"))).autopilot).on === true;
   } catch {
     return false;
   }
 }
 function claimTick(root, everyMs, now) {
-  const file = join3(root, ".atree", "tick");
-  const last = statSync(file, { throwIfNoEntry: false })?.mtimeMs;
+  const file = join4(root, ".atree", "tick");
+  const last = statSync2(file, { throwIfNoEntry: false })?.mtimeMs;
   if (last !== void 0 && now - last < everyMs * 0.9) return false;
   try {
-    writeFileSync(file, new Date(now).toISOString() + "\n");
+    writeFileSync2(file, new Date(now).toISOString() + "\n");
     return true;
   } catch {
     return false;
@@ -354,9 +369,9 @@ function startTick(ctx, atree, root, everyMs = 6e4) {
 // src/plugin/index.ts
 var CHILD_EVENTS = /* @__PURE__ */ new Set(["permission.asked", "form.created", "permission.replied", "form.replied", "form.cancelled"]);
 var RECORD_TIMEOUT_MS = 2e4;
-function runRecord(atree, cwd) {
+function runRecord(atree, cwd, env) {
   return (r) => new Promise((resolve) => {
-    const child = spawn("node", [atree, "record"], { cwd, stdio: ["pipe", "ignore", "ignore"] });
+    const child = spawn2("node", [atree, "record"], { cwd, env: { ...process.env, ...env }, stdio: ["pipe", "ignore", "ignore"] });
     const timer = setTimeout(() => child.kill(), RECORD_TIMEOUT_MS);
     const done = () => {
       clearTimeout(timer);
@@ -382,13 +397,14 @@ var plugin_default = {
   id: "atree",
   async setup(ctx) {
     const loc = ctx.location.directory;
-    const bin = join4(here, "bin");
-    const atree = join4(bin, "atree");
+    const bin = join5(here, "bin");
+    const atree = join5(bin, "atree");
     const model = str(ctx.options?.model)?.trim() || void 0;
-    await hookShell(ctx, bin, model);
+    const notify = notifyEnv(ctx.options);
+    await hookShell(ctx, bin, model, notify);
     await registerOpen(ctx).catch(() => {
     });
-    const skills = readSkills(join4(here, "skills"));
+    const skills = readSkills(join5(here, "skills"));
     await ctx.skill.transform((editor) => skills.forEach((s) => editor.add(s)));
     const plan = skills.find((s) => s.id === "atree-plan");
     const extend = extendedSkills(ctx.options?.extend);
@@ -432,9 +448,9 @@ ${feature}`,
     );
     const root = repoRoot(loc);
     if (root === null) return;
-    const graph = join4(root, ".atree", "graph.json");
+    const graph = join5(root, ".atree", "graph.json");
     const translator = new Translator();
-    const queue = new RecordQueue(runRecord(atree, loc));
+    const queue = new RecordQueue(runRecord(atree, loc, notify));
     const owners = /* @__PURE__ */ new Map();
     const ownerOf = (sessionID) => {
       let known = owners.get(sessionID);

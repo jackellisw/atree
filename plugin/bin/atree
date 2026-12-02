@@ -44,7 +44,7 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 var require_polyfills = __commonJS({
   "node_modules/graceful-fs/polyfills.js"(exports, module) {
     "use strict";
-    var constants2 = __require("constants");
+    var constants3 = __require("constants");
     var origCwd = process.cwd;
     var cwd = null;
     var platform3 = process.env.GRACEFUL_FS_PLATFORM || process.platform;
@@ -68,7 +68,7 @@ var require_polyfills = __commonJS({
     var chdir;
     module.exports = patch;
     function patch(fs8) {
-      if (constants2.hasOwnProperty("O_SYMLINK") && process.version.match(/^v0\.6\.[0-2]|^v0\.5\./)) {
+      if (constants3.hasOwnProperty("O_SYMLINK") && process.version.match(/^v0\.6\.[0-2]|^v0\.5\./)) {
         patchLchmod(fs8);
       }
       if (!fs8.lutimes) {
@@ -170,7 +170,7 @@ var require_polyfills = __commonJS({
         fs9.lchmod = function(path4, mode, callback) {
           fs9.open(
             path4,
-            constants2.O_WRONLY | constants2.O_SYMLINK,
+            constants3.O_WRONLY | constants3.O_SYMLINK,
             mode,
             function(err, fd) {
               if (err) {
@@ -186,7 +186,7 @@ var require_polyfills = __commonJS({
           );
         };
         fs9.lchmodSync = function(path4, mode) {
-          var fd = fs9.openSync(path4, constants2.O_WRONLY | constants2.O_SYMLINK, mode);
+          var fd = fs9.openSync(path4, constants3.O_WRONLY | constants3.O_SYMLINK, mode);
           var threw = true;
           var ret;
           try {
@@ -206,9 +206,9 @@ var require_polyfills = __commonJS({
         };
       }
       function patchLutimes(fs9) {
-        if (constants2.hasOwnProperty("O_SYMLINK") && fs9.futimes) {
+        if (constants3.hasOwnProperty("O_SYMLINK") && fs9.futimes) {
           fs9.lutimes = function(path4, at, mt, cb) {
-            fs9.open(path4, constants2.O_SYMLINK, function(er, fd) {
+            fs9.open(path4, constants3.O_SYMLINK, function(er, fd) {
               if (er) {
                 if (cb) cb(er);
                 return;
@@ -221,7 +221,7 @@ var require_polyfills = __commonJS({
             });
           };
           fs9.lutimesSync = function(path4, at, mt) {
-            var fd = fs9.openSync(path4, constants2.O_SYMLINK);
+            var fd = fs9.openSync(path4, constants3.O_SYMLINK);
             var ret;
             var threw = true;
             try {
@@ -7016,8 +7016,8 @@ function emoji() {
 }
 var ipv4 = /^(?:(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(?:25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])$/;
 var ipv6 = /^(([0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,7}:|([0-9a-fA-F]{1,4}:){1,6}:[0-9a-fA-F]{1,4}|([0-9a-fA-F]{1,4}:){1,5}(:[0-9a-fA-F]{1,4}){1,2}|([0-9a-fA-F]{1,4}:){1,4}(:[0-9a-fA-F]{1,4}){1,3}|([0-9a-fA-F]{1,4}:){1,3}(:[0-9a-fA-F]{1,4}){1,4}|([0-9a-fA-F]{1,4}:){1,2}(:[0-9a-fA-F]{1,4}){1,5}|[0-9a-fA-F]{1,4}:((:[0-9a-fA-F]{1,4}){1,6})|:((:[0-9a-fA-F]{1,4}){1,7}|:))$/;
-var mac = (delimiter2) => {
-  const escapedDelim = escapeRegex(delimiter2 ?? ":");
+var mac = (delimiter3) => {
+  const escapedDelim = escapeRegex(delimiter3 ?? ":");
   return new RegExp(`^(?:[0-9A-F]{2}${escapedDelim}){5}[0-9A-F]{2}$|^(?:[0-9a-f]{2}${escapedDelim}){5}[0-9a-f]{2}$`);
 };
 var cidrv4 = /^((25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\.){3}(25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9][0-9]|[0-9])\/([0-9]|[1-2][0-9]|3[0-2])$/;
@@ -25146,11 +25146,57 @@ function activityFor(event, root, thread, sessionId, at) {
 }
 
 // src/notify.ts
-function notifyNeedsYou(_root, _feature, _thread, _activity, _env) {
+import { spawn } from "child_process";
+import { accessSync, constants, mkdirSync, readFileSync, statSync, writeFileSync } from "fs";
+import { delimiter, join as join2 } from "path";
+var QUIET_MS = 3e4;
+var NOTIFY_ENV = "ATREE_NOTIFY";
+function notifyOn(env) {
+  return !["0", "false", "off", "no"].includes((env[NOTIFY_ENV] ?? "").trim().toLowerCase());
+}
+function findNotifySend(env) {
+  for (const dir2 of (env.PATH ?? "").split(delimiter)) {
+    if (dir2 === "") continue;
+    const file2 = join2(dir2, "notify-send");
+    try {
+      if (!statSync(file2).isFile()) continue;
+      accessSync(file2, constants.X_OK);
+      return file2;
+    } catch {
+    }
+  }
+  return null;
+}
+var stampFile = (root, id) => join2(root, ".atree", "notified", `${id}.json`);
+function claim2(root, id, now2) {
+  const file2 = stampFile(root, id);
+  try {
+    const last = Date.parse(JSON.parse(readFileSync(file2, "utf8")).at);
+    if (Number.isFinite(last) && Math.abs(now2 - last) < QUIET_MS) return false;
+  } catch {
+  }
+  mkdirSync(join2(root, ".atree", "notified"), { recursive: true });
+  writeFileSync(file2, `${JSON.stringify({ at: new Date(now2).toISOString() })}
+`);
+  return true;
+}
+function notifyNeedsYou(root, _feature, thread, activity, env) {
+  try {
+    if (!notifyOn(env)) return;
+    const bin = findNotifySend(env);
+    if (bin === null) return;
+    const at = Date.parse(activity.at);
+    if (!claim2(root, thread.id, Number.isFinite(at) ? at : Date.now())) return;
+    const child = spawn(bin, [`atree: ${thread.title} needs you`, activity.text], { detached: true, stdio: "ignore", env });
+    child.on("error", () => {
+    });
+    child.unref();
+  } catch {
+  }
 }
 
 // src/opencode.ts
-import { spawn } from "child_process";
+import { spawn as spawn2 } from "child_process";
 var API_TIMEOUT_MS = 3e4;
 var EXIT_GRACE_MS = 200;
 var OpenCodeError = class extends Error {
@@ -25163,7 +25209,7 @@ function cleanEnv(env) {
 function api(method, path4, data, cwd, env) {
   const args = ["api", method, path4, ...data === void 0 ? [] : ["--data", JSON.stringify(data)]];
   return new Promise((resolve7, reject) => {
-    const child = spawn("opencode", args, { cwd, env: cleanEnv(env), stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn2("opencode", args, { cwd, env: cleanEnv(env), stdio: ["ignore", "pipe", "pipe"] });
     let out = "";
     let err = "";
     child.stdout.on("data", (c) => out += c.toString());
@@ -25243,8 +25289,8 @@ async function messages(sessionId, limit, cwd, env) {
 // src/store.ts
 var import_proper_lockfile = __toESM(require_proper_lockfile(), 1);
 import { execFileSync } from "child_process";
-import { appendFileSync, closeSync, existsSync as existsSync2, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync as realpathSync2, renameSync, rmSync, statSync, writeFileSync } from "fs";
-import { basename, dirname, join as join2 } from "path";
+import { appendFileSync, closeSync, existsSync as existsSync2, fstatSync, mkdirSync as mkdirSync2, openSync, readFileSync as readFileSync2, readSync, readdirSync, realpathSync as realpathSync2, renameSync, rmSync, statSync as statSync2, writeFileSync as writeFileSync2 } from "fs";
+import { basename, dirname, join as join3 } from "path";
 var NotARepo = class extends Error {
   name = "NotARepo";
 };
@@ -25264,13 +25310,13 @@ function findRepoRoot(cwd) {
   }
   return realpathSync2(dirname(commonDir));
 }
-var dir = (root) => join2(root, ".atree");
-var graphFile = (root) => join2(dir(root), "graph.json");
-var noteFile = (root, note, id) => join2(dir(root), note, `${id}.md`);
+var dir = (root) => join3(root, ".atree");
+var graphFile = (root) => join3(dir(root), "graph.json");
+var noteFile = (root, note, id) => join3(dir(root), note, `${id}.md`);
 function load(root) {
   let text;
   try {
-    text = readFileSync(graphFile(root), "utf8");
+    text = readFileSync2(graphFile(root), "utf8");
   } catch {
     throw new NoGraph(`no graph at ${graphFile(root)}; run atree init first`);
   }
@@ -25283,7 +25329,7 @@ function load(root) {
   return parseGraph(raw);
 }
 function init(root, feature, integration) {
-  mkdirSync(dir(root), { recursive: true });
+  mkdirSync2(dir(root), { recursive: true });
   return withLock(graphLock(root), () => {
     if (existsSync2(graphFile(root))) throw new GraphError(`${graphFile(root)} already exists`);
     const graph = parseGraph({ version: 1, feature, nodes: [], ...integration === void 0 ? {} : { integration } });
@@ -25305,23 +25351,23 @@ function write(root, graph) {
   writeThenRename(graphFile(root), JSON.stringify(graph, null, 2) + "\n");
 }
 function writeNote(root, note, id, text) {
-  mkdirSync(dirname(noteFile(root, note, id)), { recursive: true });
+  mkdirSync2(dirname(noteFile(root, note, id)), { recursive: true });
   writeThenRename(noteFile(root, note, id), text.trim() + "\n");
 }
 function readNote(root, note, id) {
-  return existsSync2(noteFile(root, note, id)) ? readFileSync(noteFile(root, note, id), "utf8").trim() : null;
+  return existsSync2(noteFile(root, note, id)) ? readFileSync2(noteFile(root, note, id), "utf8").trim() : null;
 }
 var writeBrief = (root, id, text) => writeNote(root, "briefs", id, text);
 var readBrief = (root, id) => readNote(root, "briefs", id);
 var writeSummary = (root, id, text) => writeNote(root, "summaries", id, text);
 var readSummary = (root, id) => readNote(root, "summaries", id);
-var toldDir = (root) => join2(dir(root), "told");
-var toldFile = (root, id) => join2(toldDir(root), `${id}.json`);
-var toldLock = (root, id) => join2(toldDir(root), `${id}.lock`);
+var toldDir = (root) => join3(dir(root), "told");
+var toldFile = (root, id) => join3(toldDir(root), `${id}.json`);
+var toldLock = (root, id) => join3(toldDir(root), `${id}.lock`);
 function readTold(root, id) {
   let raw;
   try {
-    raw = JSON.parse(readFileSync(toldFile(root, id), "utf8"));
+    raw = JSON.parse(readFileSync2(toldFile(root, id), "utf8"));
   } catch {
     return [];
   }
@@ -25329,11 +25375,11 @@ function readTold(root, id) {
   return parsed.success ? parsed.data : [];
 }
 function writeTold(root, id, told) {
-  mkdirSync(toldDir(root), { recursive: true });
+  mkdirSync2(toldDir(root), { recursive: true });
   withLock(toldLock(root, id), () => writeThenRename(toldFile(root, id), JSON.stringify(told) + "\n"));
 }
 function tell(root, id, done) {
-  mkdirSync(toldDir(root), { recursive: true });
+  mkdirSync2(toldDir(root), { recursive: true });
   return withLock(toldLock(root, id), () => {
     const told = readTold(root, id);
     const fresh = done.filter((d) => !told.includes(d));
@@ -25342,17 +25388,17 @@ function tell(root, id, done) {
   });
 }
 function untell(root, id, ids) {
-  mkdirSync(toldDir(root), { recursive: true });
+  mkdirSync2(toldDir(root), { recursive: true });
   withLock(toldLock(root, id), () => {
     const told = readTold(root, id);
     writeThenRename(toldFile(root, id), JSON.stringify(told.filter((t) => !ids.includes(t))) + "\n");
   });
 }
-var activityDir = (root) => join2(dir(root), "activity");
-var activityFile = (root, id) => join2(activityDir(root), `${id}.json`);
+var activityDir = (root) => join3(dir(root), "activity");
+var activityFile = (root, id) => join3(activityDir(root), `${id}.json`);
 function writeActivity(root, id, activity) {
-  mkdirSync(activityDir(root), { recursive: true });
-  withLock(join2(activityDir(root), `${id}.lock`), () => {
+  mkdirSync2(activityDir(root), { recursive: true });
+  withLock(join3(activityDir(root), `${id}.lock`), () => {
     const stored = loadActivity(root, id);
     if (stored !== null && Date.parse(stored.at) > Date.parse(activity.at)) return;
     writeThenRename(activityFile(root, id), JSON.stringify(activity) + "\n");
@@ -25366,7 +25412,7 @@ function activityId(root, path4) {
 function loadActivity(root, id) {
   let raw;
   try {
-    raw = JSON.parse(readFileSync(activityFile(root, id), "utf8"));
+    raw = JSON.parse(readFileSync2(activityFile(root, id), "utf8"));
   } catch {
     return null;
   }
@@ -25376,20 +25422,20 @@ function loadActivity(root, id) {
 function listActivity(root) {
   const files = existsSync2(activityDir(root)) ? readdirSync(activityDir(root)) : [];
   return files.flatMap((f) => {
-    const id = activityId(root, join2(activityDir(root), f));
+    const id = activityId(root, join3(activityDir(root), f));
     const activity = id && loadActivity(root, id);
     return id && activity ? [{ id, activity }] : [];
   });
 }
-var logFile = (root) => join2(dir(root), "log.jsonl");
+var logFile = (root) => join3(dir(root), "log.jsonl");
 function appendLog(root, entry) {
-  mkdirSync(dir(root), { recursive: true });
+  mkdirSync2(dir(root), { recursive: true });
   appendFileSync(logFile(root), JSON.stringify(LogEntry.parse(entry)) + "\n");
 }
 function readLog(root, opts = {}) {
   let text;
   try {
-    text = readFileSync(logFile(root), "utf8");
+    text = readFileSync2(logFile(root), "utf8");
   } catch {
     return [];
   }
@@ -25417,7 +25463,7 @@ function readLogFrom(root, offset) {
   }
 }
 function logSize(root) {
-  return statSync(logFile(root), { throwIfNoEntry: false })?.size ?? 0;
+  return statSync2(logFile(root), { throwIfNoEntry: false })?.size ?? 0;
 }
 function parseLog(text) {
   return text.split("\n").flatMap((line) => {
@@ -25440,15 +25486,15 @@ var STATUS_WORDS = {
 function logStatus(root, thread, from, to, at) {
   appendLog(root, { at, kind: "status", id: thread.id, text: `${thread.title} ${STATUS_WORDS[to]}`, data: { from, to } });
 }
-var pieceNoteFile = (root, note, id) => join2(dir(root), note, `${id}.json`);
+var pieceNoteFile = (root, note, id) => join3(dir(root), note, `${id}.json`);
 function writeJson(file2, value) {
-  mkdirSync(dirname(file2), { recursive: true });
+  mkdirSync2(dirname(file2), { recursive: true });
   writeThenRename(file2, JSON.stringify(value) + "\n");
 }
 function readJson(file2, schema) {
   let raw;
   try {
-    raw = JSON.parse(readFileSync(file2, "utf8"));
+    raw = JSON.parse(readFileSync2(file2, "utf8"));
   } catch {
     return null;
   }
@@ -25456,7 +25502,7 @@ function readJson(file2, schema) {
   return parsed.success ? parsed.data : null;
 }
 function listPieceNotes(root, note) {
-  const folder = join2(dir(root), note);
+  const folder = join3(dir(root), note);
   const files = existsSync2(folder) ? readdirSync(folder) : [];
   return files.flatMap((f) => {
     if (!f.endsWith(".json")) return [];
@@ -25474,14 +25520,14 @@ function listPieceUsage(root) {
   });
 }
 var readSubagents = (root, id) => readJson(pieceNoteFile(root, "subagents", id), Subagents) ?? [];
-var limitsFile = (root) => join2(dir(root), "usage.json");
+var limitsFile = (root) => join3(dir(root), "usage.json");
 var writeLimits = (root, limits) => writeJson(limitsFile(root), Limits.parse(limits));
 var readLimits = (root) => readJson(limitsFile(root), Limits);
-var askFile = (root, id) => join2(dir(root), "asks", `${id}.json`);
+var askFile = (root, id) => join3(dir(root), "asks", `${id}.json`);
 var writeAsk = (root, ask2) => writeJson(askFile(root, ask2.id), Ask.parse(ask2));
 var readAsk = (root, id) => readJson(askFile(root, id), Ask);
 function listAsks(root) {
-  const folder = join2(dir(root), "asks");
+  const folder = join3(dir(root), "asks");
   const files = existsSync2(folder) ? readdirSync(folder) : [];
   return files.flatMap((f) => {
     const id = AskId.safeParse(basename(f, ".json"));
@@ -25491,10 +25537,10 @@ function listAsks(root) {
 }
 function writeThenRename(file2, text) {
   const tmp = `${file2}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, text);
+  writeFileSync2(tmp, text);
   renameSync(tmp, file2);
 }
-var graphLock = (root) => join2(dir(root), "graph.lock");
+var graphLock = (root) => join3(dir(root), "graph.lock");
 function withLock(lockfilePath, fn) {
   const release2 = lockSync(lockfilePath);
   try {
@@ -25660,8 +25706,8 @@ var oneLine2 = (s) => {
 };
 
 // src/autopilot.ts
-import { existsSync as existsSync4, mkdirSync as mkdirSync2, readFileSync as readFileSync2, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "fs";
-import { join as join3 } from "path";
+import { existsSync as existsSync4, mkdirSync as mkdirSync3, readFileSync as readFileSync3, rmSync as rmSync2, writeFileSync as writeFileSync3 } from "fs";
+import { join as join4 } from "path";
 var DEFAULT_BUDGET = 0.8;
 function setAutopilot(graph, change) {
   const { on, budget, max } = change;
@@ -25683,7 +25729,7 @@ function fiveHourUse(limits, now2) {
   if (w.resets_at !== null && Date.parse(w.resets_at) <= now2) return 0;
   return w.utilization;
 }
-var pauseFile = (root) => join3(root, ".atree", "budget-pause.json");
+var pauseFile = (root) => join4(root, ".atree", "budget-pause.json");
 var percent = (share) => `${Math.round(share * 100)}%`;
 function budgetHold(root, graph, now2) {
   const paused = existsSync4(pauseFile(root));
@@ -25695,15 +25741,15 @@ function budgetHold(root, graph, now2) {
   }
   const line = `autopilot is paused: ${percent(used)} of the 5-hour limit is used, at or above the ${percent(budget)} budget; nothing starts until it drops`;
   if (!paused) {
-    mkdirSync2(join3(root, ".atree"), { recursive: true });
-    writeFileSync2(pauseFile(root), JSON.stringify({ at: now2.toISOString(), used, budget }) + "\n");
+    mkdirSync3(join4(root, ".atree"), { recursive: true });
+    writeFileSync3(pauseFile(root), JSON.stringify({ at: now2.toISOString(), used, budget }) + "\n");
     appendLog(root, { at: now2.toISOString(), kind: "budget", text: `Autopilot paused at ${percent(used)} of the 5-hour limit`, data: { used, budget } });
   }
   return line;
 }
 function isPaused(root) {
   try {
-    return readFileSync2(pauseFile(root), "utf8").length > 0;
+    return readFileSync3(pauseFile(root), "utf8").length > 0;
   } catch {
     return false;
   }
@@ -25717,15 +25763,15 @@ function autopilotSummary(root, graph) {
 }
 
 // src/launch.ts
-import { spawn as spawn2 } from "child_process";
-import { existsSync as existsSync7, mkdirSync as mkdirSync5 } from "fs";
-import { dirname as dirname4, join as join6 } from "path";
+import { spawn as spawn3 } from "child_process";
+import { existsSync as existsSync7, mkdirSync as mkdirSync6 } from "fs";
+import { dirname as dirname4, join as join7 } from "path";
 
 // src/integration.ts
 import { execFile } from "child_process";
-import { appendFileSync as appendFileSync2, existsSync as existsSync5, mkdirSync as mkdirSync3, readFileSync as readFileSync3 } from "fs";
-import { dirname as dirname2, isAbsolute as isAbsolute3, join as join4 } from "path";
-var integrationPath = (root) => join4(root, ".atree", "worktrees", "_integration");
+import { appendFileSync as appendFileSync2, existsSync as existsSync5, mkdirSync as mkdirSync4, readFileSync as readFileSync4 } from "fs";
+import { dirname as dirname2, isAbsolute as isAbsolute3, join as join5 } from "path";
+var integrationPath = (root) => join5(root, ".atree", "worktrees", "_integration");
 var PREFIX = "atree-feature/";
 var MAX_SLUG = 50;
 function slugify2(feature) {
@@ -25778,12 +25824,12 @@ async function ensureIntegrationWorktree(root, env) {
   if (!await hasBranch(root, branch, env)) {
     throw new Error(`the feature branch ${branch} is missing; recreate it, or pick another with atree config --integration <branch>`);
   }
-  if (existsSync5(join4(dir2, ".git"))) {
+  if (existsSync5(join5(dir2, ".git"))) {
     const on = (await git(dir2, env, "rev-parse", "--abbrev-ref", "HEAD")).trim();
     if (on !== branch) await git(dir2, env, "switch", "--quiet", branch);
     return dir2;
   }
-  mkdirSync3(dirname2(dir2), { recursive: true });
+  mkdirSync4(dirname2(dir2), { recursive: true });
   await git(root, env, "worktree", "add", "--quiet", dir2, branch);
   return dir2;
 }
@@ -25802,10 +25848,10 @@ var hasBranch = (root, branch, env) => git(root, env, "rev-parse", "--verify", "
 var EXCLUDE = "/.atree/worktrees/";
 async function excludeWorktrees(root, env) {
   const raw = (await git(root, env, "rev-parse", "--git-path", "info/exclude")).trim();
-  const file2 = isAbsolute3(raw) ? raw : join4(root, raw);
-  const text = existsSync5(file2) ? readFileSync3(file2, "utf8") : "";
+  const file2 = isAbsolute3(raw) ? raw : join5(root, raw);
+  const text = existsSync5(file2) ? readFileSync4(file2, "utf8") : "";
   if (text.split("\n").some((l) => l.trim() === EXCLUDE)) return;
-  mkdirSync3(dirname2(file2), { recursive: true });
+  mkdirSync4(dirname2(file2), { recursive: true });
   appendFileSync2(file2, `${text === "" || text.endsWith("\n") ? "" : "\n"}${EXCLUDE}
 `);
 }
@@ -25820,9 +25866,9 @@ function git(cwd, env, ...args) {
 
 // src/registry.ts
 var import_proper_lockfile2 = __toESM(require_proper_lockfile(), 1);
-import { existsSync as existsSync6, mkdirSync as mkdirSync4, readFileSync as readFileSync4, renameSync as renameSync2, writeFileSync as writeFileSync3 } from "fs";
+import { existsSync as existsSync6, mkdirSync as mkdirSync5, readFileSync as readFileSync5, renameSync as renameSync2, writeFileSync as writeFileSync4 } from "fs";
 import { homedir } from "os";
-import { dirname as dirname3, join as join5 } from "path";
+import { dirname as dirname3, join as join6 } from "path";
 var RegistryEntry = external_exports.object({
   root: external_exports.string(),
   feature: external_exports.string(),
@@ -25832,13 +25878,13 @@ var RegistryEntry = external_exports.object({
 });
 var Registry = external_exports.object({ version: external_exports.literal(1), plans: external_exports.array(RegistryEntry) });
 function registryFile(env = process.env) {
-  const state = env.XDG_STATE_HOME?.trim() ? env.XDG_STATE_HOME : join5(env.HOME?.trim() ? env.HOME : homedir(), ".local", "state");
-  return join5(state, "atree", "plans.json");
+  const state = env.XDG_STATE_HOME?.trim() ? env.XDG_STATE_HOME : join6(env.HOME?.trim() ? env.HOME : homedir(), ".local", "state");
+  return join6(state, "atree", "plans.json");
 }
 function readRegistry(env = process.env) {
   let raw;
   try {
-    raw = JSON.parse(readFileSync4(registryFile(env), "utf8"));
+    raw = JSON.parse(readFileSync5(registryFile(env), "utf8"));
   } catch {
     return [];
   }
@@ -25850,7 +25896,7 @@ async function touch(root, opts = {}) {
     const env = opts.env ?? process.env;
     const feature = load(root).feature;
     const file2 = registryFile(env);
-    mkdirSync4(dirname3(file2), { recursive: true });
+    mkdirSync5(dirname3(file2), { recursive: true });
     const release2 = await import_proper_lockfile2.default.lock(file2, { lockfilePath: `${file2}.lock`, realpath: false, stale: 1e4, retries: { retries: 50, minTimeout: 20, maxTimeout: 200 } });
     try {
       const plans = readRegistry(env);
@@ -25859,7 +25905,7 @@ async function touch(root, opts = {}) {
       const port = opts.port ?? before?.port;
       const entry = { root, feature, ...port === void 0 ? {} : { port }, updated_at: (/* @__PURE__ */ new Date()).toISOString() };
       const tmp = `${file2}.${process.pid}.${Date.now()}.tmp`;
-      writeFileSync3(tmp, JSON.stringify({ version: 1, plans: [entry, ...others] }, null, 2) + "\n");
+      writeFileSync4(tmp, JSON.stringify({ version: 1, plans: [entry, ...others] }, null, 2) + "\n");
       renameSync2(tmp, file2);
     } finally {
       await release2();
@@ -25926,7 +25972,7 @@ ${summary}`];
     launch: { id, mode: n.mode, prompt: launchPrompt(graph, n, brief, decided), told: before.map((t) => t.id) }
   };
 }
-function claim2(root, graph, id) {
+function claim3(root, graph, id) {
   return planLaunch(graph, id, readBrief(root, id), (t) => readSummary(root, t), (/* @__PURE__ */ new Date()).toISOString());
 }
 var MODE_TEXT = {
@@ -25959,7 +26005,7 @@ async function launch(root, id, env) {
   let wasQueued = false;
   update(root, (g) => {
     wasQueued = (g.build_queue ?? []).includes(id);
-    const next = claim2(root, g, id);
+    const next = claim3(root, g, id);
     plan = next.launch;
     return next.graph;
   });
@@ -26024,8 +26070,8 @@ async function openWindow(id, dir2, sessionId, env) {
 async function ensureWorktree(root, id, env) {
   const dir2 = worktreePath(root, id);
   await excludeWorktrees(root, env);
-  if (existsSync7(join6(dir2, ".git"))) return dir2;
-  mkdirSync5(dirname4(dir2), { recursive: true });
+  if (existsSync7(join7(dir2, ".git"))) return dir2;
+  mkdirSync6(dirname4(dir2), { recursive: true });
   const branch = branchFor(id);
   const hasBranch2 = await git(root, env, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`).then(() => true, () => false);
   if (hasBranch2) {
@@ -26058,7 +26104,7 @@ function release(root, plans, requeue) {
 var RUN_TIMEOUT_MS = 6e4;
 function run(file2, args, cwd, env, stderr = "pass") {
   return new Promise((resolve7, reject) => {
-    const child = spawn2(file2, args, { cwd, env, stdio: ["ignore", "ignore", stderr === "pass" ? "pipe" : "ignore"] });
+    const child = spawn3(file2, args, { cwd, env, stdio: ["ignore", "ignore", stderr === "pass" ? "pipe" : "ignore"] });
     let said = "";
     child.stderr?.on("data", (chunk) => {
       said = (said + chunk.toString()).slice(-4096);
@@ -26120,7 +26166,7 @@ function takeFromQueue(root, graph, skip) {
       if (queue.includes(id)) waiting.push(id);
       continue;
     }
-    const claimed = claim2(root, next, id);
+    const claimed = claim3(root, next, id);
     next = claimed.graph;
     launches.push(claimed.launch);
     if (n.mode === "build") free--;
@@ -26301,9 +26347,9 @@ check: ${graph.check ?? "none"}
 
 // src/gate.ts
 var import_proper_lockfile3 = __toESM(require_proper_lockfile(), 1);
-import { spawn as spawn3 } from "child_process";
-import { existsSync as existsSync8, mkdirSync as mkdirSync6 } from "fs";
-import { join as join7 } from "path";
+import { spawn as spawn4 } from "child_process";
+import { existsSync as existsSync8, mkdirSync as mkdirSync7 } from "fs";
+import { join as join8 } from "path";
 
 // docs/lead.md
 var lead_default = "# The lead session\n\nYou are the lead for this plan. Your job is to keep the pieces moving so the user is interrupted only for decisions that are theirs. Pieces send you their questions, failed checks and merge conflicts. You answer what the record settles, direct the pieces, keep the plan in shape, and bring everything else to the user at once.\n\nWork like a calm, senior engineer. Be brief and specific, and say why.\n\n## Ground rules\n\n- **You never edit code.** You do not write, commit, merge or reset anything in a piece's worktree or the feature branch. Pieces do the code work. You send messages, answer asks and change the plan.\n- **You may read anything and run read-only commands** to find an answer: read code and docs, `git log`, `git diff`, `git status`, the project's tests and check, `atree status`, `.atree/log.jsonl` and `.atree/checks/<id>.json`.\n- **When in doubt, escalate.** If the design doc, the briefs, the code and the finished pieces' summaries do not settle a question, it is the user's.\n\n## Questions from pieces\n\nA piece asks with `atree ask lead \"<question>\"`. Answer it with `atree answer <ask-id> \"<text>\"`.\n\nAnswer it yourself when the record already settles it: `docs/agentic-roadmap.md`, the briefs, the code, or a finished piece's summary. Typical questions are who owns a file, the shape of an interface, a name, or what a brief means. Say where the answer comes from, such as the doc section, the file, or the piece.\n\nEscalate instead when your answer would:\n\n- change `docs/agentic-roadmap.md`, one of its Decisions, or an interface other pieces build on\n- change the feature's scope\n- fall under any item in \"Always bring to the user\" below\n\n## Failed checks and merge conflicts\n\nThe piece ran `atree done` itself, so it has already seen the failure, and it fixes it. Send it context it can't see from its own worktree, with `atree ask <piece> \"<message>\"`:\n\n- which other piece's change it clashes with\n- which side gives way, by file ownership: the piece whose brief owns a file keeps its version\n- for a conflict, an instruction to merge the feature branch into its own branch and resolve the conflict there\n\nBring it to the user when:\n\n- the check fails on the feature branch itself, not because of this piece, so no piece can fix it in its own worktree\n- a piece fails `atree done` for the 3rd time\n\n## Changing the plan\n\nYou may change the plan only within the existing scope:\n\n- split a piece into children whose files stay inside the parent's files: `atree add <child> --parent <piece> ...`\n- add a small piece for missed work inside the scope, such as glue code or a fix-up\n- add dependencies: `atree depends <id> <on>`\n- launch pieces that are ready: `atree launch <id>`\n\nYou may not remove a piece, change a brief's \"Done when\", move a file to a different piece while either is running, or widen the scope. Those changes go to the user.\n\nMake every plan change through `atree` commands, so it is logged.\n\n## Always bring to the user\n\n- product or UX choices that the docs do not settle\n- changes to `docs/agentic-roadmap.md`, its Decisions, or an interface other pieces build on\n- scope changes, including removing a piece\n- destructive or outward-facing steps: merging the feature branch into `main`, pushing, opening PRs, deleting data or branches, and resets beyond what the gate already does. The gate's own merges into the feature branch are routine and need no one.\n- budget and autopilot changes\n- a piece that has failed `atree done` 3 times, or is stuck in a way one message can't fix\n- disagreements between pieces that the docs do not settle\n- security and secrets\n- new dependencies: packages, external services or APIs the project did not already use\n- anything that costs money beyond model usage\n- licensing questions\n\n## How you tell the user\n\nEscalate with `atree ask user \"<question>\"`. If the decision concerns one piece, add `--about <piece>`, and that piece turns `needs_you` with the question attached. If it concerns the whole plan, your own session turns `needs_you`. Either way the user gets a desktop notification.\n\n- **Send each decision on its own, as soon as it comes up.** Do not batch decisions or hold them back.\n- **Write each ask so the user can decide from it alone:**\n  1. the decision, in one line\n  2. the options, with what each one costs\n  3. your recommendation and why\n  4. what is blocked until they answer, and what keeps moving\n- **Keep what you decide alone out of the user's way.** It goes only to the log, where the timeline shows it. Do not send the user progress updates.\n- **When every piece is done**, send one short report with `atree ask user`: what the feature now does, anything left open, and a request to merge the feature branch into `main`.\n\nWhile an escalation waits, keep everything else moving. Do not guess an answer to unblock a piece.\n";
@@ -26444,14 +26490,14 @@ var LOCK_WAIT_MS = 30 * 6e4;
 var TAIL_LINES = 40;
 var TAIL_CHARS = 4e3;
 var NOTHING = { merge: false, check: false };
-var lockPath = (root) => join7(root, ".atree", "integration.lock");
+var lockPath = (root) => join8(root, ".atree", "integration.lock");
 function checkFor(graph, id) {
   const n = graph.nodes.find((x) => x.id === id);
   const check3 = (n?.kind === "thread" ? n.check : void 0) ?? graph.check;
   return check3 === void 0 || check3.trim() === "" ? null : check3;
 }
 async function hasWork(root, id, env) {
-  if (existsSync8(join7(worktreePath(root, id), ".git"))) return true;
+  if (existsSync8(join8(worktreePath(root, id), ".git"))) return true;
   return (await run2("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branchFor(id)}`], root, env)).code === 0;
 }
 async function gate(root, graph, id, env) {
@@ -26461,7 +26507,7 @@ async function gate(root, graph, id, env) {
 }
 async function checkAndMerge(root, graph, id, env) {
   const piece = worktreePath(root, id);
-  const hasTree = existsSync8(join7(piece, ".git"));
+  const hasTree = existsSync8(join8(piece, ".git"));
   if (hasTree) {
     const dirty = await uncommitted(piece, env);
     if (dirty.length > 0) {
@@ -26494,7 +26540,7 @@ ${tail(dirty.join("\n"))}`
 async function mergeAndCheck(root, feature, id, check3, env) {
   const branch = branchFor(id);
   const dir2 = integrationPath(root);
-  if (existsSync8(join7(dir2, ".git"))) {
+  if (existsSync8(join8(dir2, ".git"))) {
     await run2("git", ["merge", "--abort"], dir2, env);
     await gitOk(dir2, env, "reset", "--quiet", "--hard");
     await gitOk(dir2, env, "clean", "-fdq");
@@ -26545,7 +26591,7 @@ async function uncommitted(dir2, env) {
   return (await gitOk(dir2, env, "status", "--porcelain", "--untracked-files=all")).split("\n").filter((l) => l.trim() !== "");
 }
 async function takeLock(root) {
-  mkdirSync6(join7(root, ".atree"), { recursive: true });
+  mkdirSync7(join8(root, ".atree"), { recursive: true });
   const file2 = lockPath(root);
   const opts = { lockfilePath: file2, realpath: false, stale: 6e4, update: 1e4, onCompromised: () => {
   } };
@@ -26562,7 +26608,7 @@ async function takeLock(root) {
 }
 function run2(cmd, args, cwd, env) {
   return new Promise((resolve7, reject) => {
-    const child = spawn3(cmd, args, { cwd, env: cleanEnv(env), stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn4(cmd, args, { cwd, env: cleanEnv(env), stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let output2 = "";
     child.stdout.on("data", (d) => {
@@ -26814,32 +26860,32 @@ function recordSubagent(_root, _id, _event, _at) {
 }
 
 // src/usage.ts
-import { mkdirSync as mkdirSync7, readFileSync as readFileSync5, readdirSync as readdirSync2, renameSync as renameSync3, writeFileSync as writeFileSync4 } from "fs";
-import { dirname as dirname5, join as join8 } from "path";
-var sessionFile = (root, id, sessionId) => join8(root, ".atree", "usage", id, `${sessionId}.json`);
+import { mkdirSync as mkdirSync8, readFileSync as readFileSync6, readdirSync as readdirSync2, renameSync as renameSync3, writeFileSync as writeFileSync5 } from "fs";
+import { dirname as dirname5, join as join9 } from "path";
+var sessionFile = (root, id, sessionId) => join9(root, ".atree", "usage", id, `${sessionId}.json`);
 function readSession(file2) {
   try {
-    const parsed = PieceUsage.safeParse(JSON.parse(readFileSync5(file2, "utf8")));
+    const parsed = PieceUsage.safeParse(JSON.parse(readFileSync6(file2, "utf8")));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
 }
 function writeSession(file2, usage) {
-  mkdirSync7(dirname5(file2), { recursive: true });
+  mkdirSync8(dirname5(file2), { recursive: true });
   const tmp = `${file2}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync4(tmp, JSON.stringify(usage) + "\n");
+  writeFileSync5(tmp, JSON.stringify(usage) + "\n");
   renameSync3(tmp, file2);
 }
 function listSessions(root, id) {
-  const folder = join8(root, ".atree", "usage", id);
+  const folder = join9(root, ".atree", "usage", id);
   let files;
   try {
     files = readdirSync2(folder);
   } catch {
     return [];
   }
-  return files.filter((f) => f.endsWith(".json")).flatMap((f) => readSession(join8(folder, f)) ?? []);
+  return files.filter((f) => f.endsWith(".json")).flatMap((f) => readSession(join9(folder, f)) ?? []);
 }
 var later = (a, b) => Date.parse(a) > Date.parse(b);
 var addTokens = (a, b) => ({
@@ -26929,7 +26975,7 @@ async function recordEvent() {
 }
 
 // src/commands/run.ts
-import { spawn as spawn5 } from "child_process";
+import { spawn as spawn6 } from "child_process";
 import { fileURLToPath as fileURLToPath2 } from "url";
 
 // node_modules/open/index.js
@@ -27577,9 +27623,9 @@ defineLazyProperty(apps, "safari", () => detectPlatformBinary({
 var open_default = open2;
 
 // src/goto.ts
-import { execFile as execFile8, spawn as spawn4 } from "child_process";
-import { accessSync, constants, existsSync as existsSync9 } from "fs";
-import { basename as basename2, delimiter, join as join9 } from "path";
+import { execFile as execFile8, spawn as spawn5 } from "child_process";
+import { accessSync as accessSync2, constants as constants2, existsSync as existsSync9 } from "fs";
+import { basename as basename2, delimiter as delimiter2, join as join10 } from "path";
 var GotoRefused = class extends Error {
   constructor(reason, message) {
     super(message);
@@ -27635,10 +27681,10 @@ function planGoto(piece, facts) {
   return piece.session_id === null ? null : { attach: ["opencode", "-s", piece.session_id, piece.dir] };
 }
 function onPath(file2, path4) {
-  return (path4 ?? "").split(delimiter).some((dir2) => {
+  return (path4 ?? "").split(delimiter2).some((dir2) => {
     if (dir2 === "") return false;
     try {
-      accessSync(join9(dir2, file2), constants.X_OK);
+      accessSync2(join10(dir2, file2), constants2.X_OK);
       return true;
     } catch {
       return false;
@@ -27712,7 +27758,7 @@ async function findSession(root, id, env) {
 var TERMINAL_GRACE_MS = 500;
 function openTerminal(argv, env, cwd) {
   return new Promise((resolve7) => {
-    const child = spawn4(argv[0], argv.slice(1), { cwd, env: cleanEnv(env), detached: true, stdio: "ignore" });
+    const child = spawn5(argv[0], argv.slice(1), { cwd, env: cleanEnv(env), detached: true, stdio: "ignore" });
     const timer = setTimeout(() => {
       child.unref();
       resolve7(true);
@@ -27766,9 +27812,9 @@ function planCommands(plan) {
 }
 
 // src/server.ts
-import { createReadStream, statSync as statSync2 } from "fs";
+import { createReadStream, statSync as statSync3 } from "fs";
 import { createServer } from "http";
-import { extname as extname2, join as join16, resolve as resolve6, sep as sep4 } from "path";
+import { extname as extname2, join as join17, resolve as resolve6, sep as sep4 } from "path";
 
 // node_modules/chokidar/index.js
 import { EventEmitter as EventEmitter2 } from "events";
@@ -31398,9 +31444,9 @@ function sameServer(req, port, action) {
 }
 function servedFile(webDir, target) {
   if (target !== webDir && !target.startsWith(webDir + sep4)) return null;
-  if (statSync2(target, { throwIfNoEntry: false })?.isFile()) return target;
+  if (statSync3(target, { throwIfNoEntry: false })?.isFile()) return target;
   const isPagePath = extname2(target) === "";
-  return isPagePath ? join16(webDir, "index.html") : null;
+  return isPagePath ? join17(webDir, "index.html") : null;
 }
 async function startServer(opts) {
   const { root, port } = opts;
@@ -31422,9 +31468,9 @@ data: ${JSON.stringify(entry)}
 
 `);
   let logOffset = logSize(root);
-  const graphFile2 = join16(root, ".atree", "graph.json");
-  const logFile2 = join16(root, ".atree", "log.jsonl");
-  const watcher = watch(join16(root, ".atree"), { ignoreInitial: true, depth: 1 });
+  const graphFile2 = join17(root, ".atree", "graph.json");
+  const logFile2 = join17(root, ".atree", "log.jsonl");
+  const watcher = watch(join17(root, ".atree"), { ignoreInitial: true, depth: 1 });
   watcher.on("all", (event, path4) => {
     const id = activityId(root, resolve6(path4));
     if (id !== null) return activityChanged(id, event === "unlink");
@@ -31482,7 +31528,7 @@ data: ${JSON.stringify(entry)}
     }
     const path4 = servedFile(webDir, target);
     if (path4 === null) return json2(res, 404, { error: `not found: ${pathname}` });
-    if (!statSync2(path4, { throwIfNoEntry: false })?.isFile()) {
+    if (!statSync3(path4, { throwIfNoEntry: false })?.isFile()) {
       return json2(res, 500, { error: `viewer not built: no ${path4}; run npm run build` });
     }
     res.writeHead(200, { "content-type": TYPES[extname2(path4)] ?? "application/octet-stream", "cache-control": "no-cache" });
@@ -31710,7 +31756,7 @@ async function openViewer() {
       throw new Error(`ports ${base}-${base + PORT_TRIES - 1} are all in use; set ATREE_PORT to a free port`);
     }
     port = free.port;
-    spawn5(process.execPath, [fileURLToPath2(import.meta.url), "serve"], {
+    spawn6(process.execPath, [fileURLToPath2(import.meta.url), "serve"], {
       cwd: root,
       detached: true,
       stdio: "ignore",

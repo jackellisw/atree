@@ -156,8 +156,11 @@ export type AskId = z.infer<typeof AskId>;
 /** A question one session put to a piece, the lead or the user, and its answer once given: .atree/asks/<ask-id>.json. */
 export const Ask = z.object({
   id: AskId,
-  from: NodeId,
+  /** The piece or the lead session that asked. */
+  from: z.union([z.literal("lead"), NodeId]),
   to: Recipient,
+  /** When the lead asks the user about a piece: that piece, which then needs the user. */
+  about: NodeId.optional(),
   question: z.string(),
   at: z.iso.datetime(),
   answer: z.object({ text: z.string(), at: z.iso.datetime() }).nullable(),

@@ -58,6 +58,7 @@ function launchPrompt(graph: Graph, n: Thread, brief: string | null, decided: st
       `- You run in this piece's own git worktree, on the branch ${branch}${from}. Keep to the files and modules the brief names. Other pieces run in parallel and own the rest.`,
       `- Commit your work on ${branch}. Do not push it and do not open a PR; the branch is merged once the piece is done.`,
       `- If this piece is too big for one session, split it into child pieces, each owning files of its own inside this piece's files. For each child run \`atree add <child-id> --parent ${n.id} --mode discuss|build --title "<title>" --brief "<what it does and the files it owns>"\`. Run \`atree depends <child-id> <other-child-id>\` where one child needs another's result, then \`atree launch <child-id>\` for each child that \`atree status\` marks ready. Keep this session going: this piece waits on its children, and each child's summary reaches you here as a message after it finishes.`,
+      '- To ask the lead or another piece something instead of stopping for the user, run `atree ask <piece|lead|user> "<question>"`; the answer reaches you here as a message.',
       "- Before you run `atree done`, run the project's own verification: its verification skill if it has one, else its tests. Say in the summary what you ran and whether it passed.",
       `- When the piece is finished, run \`atree done ${n.id} --summary "<what you decided or built, and what the next pieces must know, in a few lines>"\`.`,
     ].join("\n"),

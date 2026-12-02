@@ -19,9 +19,9 @@ var __commonJS = (cb, mod) => function __require2() {
     throw mod = 0, e;
   }
 };
-var __export = (target, all) => {
+var __export = (target2, all) => {
   for (var name in all)
-    __defProp(target, name, { get: all[name], enumerable: true });
+    __defProp(target2, name, { get: all[name], enumerable: true });
 };
 var __copyProps = (to, from, except, desc) => {
   if (from && typeof from === "object" || typeof from === "function") {
@@ -31,12 +31,12 @@ var __copyProps = (to, from, except, desc) => {
   }
   return to;
 };
-var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
+var __toESM = (mod, isNodeMode, target2) => (target2 = mod != null ? __create(__getProtoOf(mod)) : {}, __copyProps(
   // If the importer is in node compatibility mode or this is not an ESM
   // file that has been converted to a CommonJS file using a Babel-
   // compatible transform (i.e. "__esModule" has not been set), then set
   // "default" to the CommonJS "module.exports" for node compatibility.
-  isNodeMode || !mod || !mod.__esModule ? __defProp(target, "default", { value: mod, enumerable: true }) : target,
+  isNodeMode || !mod || !mod.__esModule ? __defProp(target2, "default", { value: mod, enumerable: true }) : target2,
   mod
 ));
 
@@ -249,8 +249,8 @@ var require_polyfills = __commonJS({
       }
       function chmodFix(orig) {
         if (!orig) return orig;
-        return function(target, mode, cb) {
-          return orig.call(fs8, target, mode, function(er) {
+        return function(target2, mode, cb) {
+          return orig.call(fs8, target2, mode, function(er) {
             if (chownErOk(er)) er = null;
             if (cb) cb.apply(this, arguments);
           });
@@ -258,9 +258,9 @@ var require_polyfills = __commonJS({
       }
       function chmodFixSync(orig) {
         if (!orig) return orig;
-        return function(target, mode) {
+        return function(target2, mode) {
           try {
-            return orig.call(fs8, target, mode);
+            return orig.call(fs8, target2, mode);
           } catch (er) {
             if (!chownErOk(er)) throw er;
           }
@@ -268,8 +268,8 @@ var require_polyfills = __commonJS({
       }
       function chownFix(orig) {
         if (!orig) return orig;
-        return function(target, uid, gid, cb) {
-          return orig.call(fs8, target, uid, gid, function(er) {
+        return function(target2, uid, gid, cb) {
+          return orig.call(fs8, target2, uid, gid, function(er) {
             if (chownErOk(er)) er = null;
             if (cb) cb.apply(this, arguments);
           });
@@ -277,9 +277,9 @@ var require_polyfills = __commonJS({
       }
       function chownFixSync(orig) {
         if (!orig) return orig;
-        return function(target, uid, gid) {
+        return function(target2, uid, gid) {
           try {
-            return orig.call(fs8, target, uid, gid);
+            return orig.call(fs8, target2, uid, gid);
           } catch (er) {
             if (!chownErOk(er)) throw er;
           }
@@ -287,7 +287,7 @@ var require_polyfills = __commonJS({
       }
       function statFix(orig) {
         if (!orig) return orig;
-        return function(target, options, cb) {
+        return function(target2, options, cb) {
           if (typeof options === "function") {
             cb = options;
             options = null;
@@ -299,13 +299,13 @@ var require_polyfills = __commonJS({
             }
             if (cb) cb.apply(this, arguments);
           }
-          return options ? orig.call(fs8, target, options, callback) : orig.call(fs8, target, callback);
+          return options ? orig.call(fs8, target2, options, callback) : orig.call(fs8, target2, callback);
         };
       }
       function statFixSync(orig) {
         if (!orig) return orig;
-        return function(target, options) {
-          var stats = options ? orig.call(fs8, target, options) : orig.call(fs8, target);
+        return function(target2, options) {
+          var stats = options ? orig.call(fs8, target2, options) : orig.call(fs8, target2);
           if (stats) {
             if (stats.uid < 0) stats.uid += 4294967296;
             if (stats.gid < 0) stats.gid += 4294967296;
@@ -3251,9 +3251,9 @@ Expecting one of '${allowedValues.join("', '")}'`);
    * @param {string} invalidArgumentMessage
    * @private
    */
-  _callParseArg(target, value, previous, invalidArgumentMessage) {
+  _callParseArg(target2, value, previous, invalidArgumentMessage) {
     try {
-      return target.parseArg(value, previous);
+      return target2.parseArg(value, previous);
     } catch (err) {
       if (err.code === "commander.invalidArgument") {
         const message = `${invalidArgumentMessage} ${err.message}`;
@@ -4442,10 +4442,10 @@ Expecting one of '${allowedValues.join("', '")}'`);
       const optionKey = option2.attributeName();
       const optionValue = this.getOptionValue(optionKey);
       const negativeOption = this.options.find(
-        (target) => target.negate && optionKey === target.attributeName()
+        (target2) => target2.negate && optionKey === target2.attributeName()
       );
       const positiveOption = this.options.find(
-        (target) => !target.negate && optionKey === target.attributeName()
+        (target2) => !target2.negate && optionKey === target2.attributeName()
       );
       if (negativeOption && (negativeOption.presetArg === void 0 && optionValue === false || negativeOption.presetArg !== void 0 && optionValue === negativeOption.presetArg)) {
         return negativeOption;
@@ -5754,8 +5754,8 @@ function defineLazy(object2, key, getter) {
 function objectClone(obj) {
   return Object.create(Object.getPrototypeOf(obj), Object.getOwnPropertyDescriptors(obj));
 }
-function assignProp(target, prop, value) {
-  Object.defineProperty(target, prop, {
+function assignProp(target2, prop, value) {
+  Object.defineProperty(target2, prop, {
     value,
     writable: true,
     enumerable: true,
@@ -5769,8 +5769,8 @@ function rawShape(def) {
 function sourceShape(schema) {
   return rawShape(schema._zod.def) ?? schema._zod.def.shape;
 }
-function deferProp(target, key, getter) {
-  Object.defineProperty(target, key, {
+function deferProp(target2, key, getter) {
+  Object.defineProperty(target2, key, {
     get() {
       const value = getter();
       assignProp(this, key, value);
@@ -5780,36 +5780,36 @@ function deferProp(target, key, getter) {
     configurable: true
   });
 }
-function putProp(target, key, value) {
-  if (key in target)
-    assignProp(target, key, value);
+function putProp(target2, key, value) {
+  if (key in target2)
+    assignProp(target2, key, value);
   else
-    target[key] = value;
+    target2[key] = value;
 }
-function mirrorShape(target, source, keys, wrap) {
+function mirrorShape(target2, source, keys, wrap) {
   const raw = sourceShape(source);
   for (const key of keys) {
     const desc = Object.getOwnPropertyDescriptor(raw, key);
     if (!desc.enumerable)
       continue;
     if (desc.get) {
-      deferProp(target, key, () => {
+      deferProp(target2, key, () => {
         const value = source._zod.def.shape[key];
         return wrap ? wrap(value, key) : value;
       });
     } else
-      putProp(target, key, wrap ? wrap(desc.value, key) : desc.value);
+      putProp(target2, key, wrap ? wrap(desc.value, key) : desc.value);
   }
 }
-function mirrorProps(target, source) {
+function mirrorProps(target2, source) {
   for (const key of Reflect.ownKeys(source)) {
     const desc = Object.getOwnPropertyDescriptor(source, key);
     if (!desc.enumerable)
       continue;
     if (desc.get)
-      deferProp(target, key, () => source[key]);
+      deferProp(target2, key, () => source[key]);
     else
-      putProp(target, key, desc.value);
+      putProp(target2, key, desc.value);
   }
 }
 function mergeDefs(...defs) {
@@ -5988,35 +5988,35 @@ function normalizeParams(_params) {
   return params;
 }
 function createTransparentProxy(getter) {
-  let target;
+  let target2;
   return new Proxy({}, {
     get(_, prop, receiver) {
-      target ?? (target = getter());
-      return Reflect.get(target, prop, receiver);
+      target2 ?? (target2 = getter());
+      return Reflect.get(target2, prop, receiver);
     },
     set(_, prop, value, receiver) {
-      target ?? (target = getter());
-      return Reflect.set(target, prop, value, receiver);
+      target2 ?? (target2 = getter());
+      return Reflect.set(target2, prop, value, receiver);
     },
     has(_, prop) {
-      target ?? (target = getter());
-      return Reflect.has(target, prop);
+      target2 ?? (target2 = getter());
+      return Reflect.has(target2, prop);
     },
     deleteProperty(_, prop) {
-      target ?? (target = getter());
-      return Reflect.deleteProperty(target, prop);
+      target2 ?? (target2 = getter());
+      return Reflect.deleteProperty(target2, prop);
     },
     ownKeys(_) {
-      target ?? (target = getter());
-      return Reflect.ownKeys(target);
+      target2 ?? (target2 = getter());
+      return Reflect.ownKeys(target2);
     },
     getOwnPropertyDescriptor(_, prop) {
-      target ?? (target = getter());
-      return Reflect.getOwnPropertyDescriptor(target, prop);
+      target2 ?? (target2 = getter());
+      return Reflect.getOwnPropertyDescriptor(target2, prop);
     },
     defineProperty(_, prop, descriptor) {
-      target ?? (target = getter());
-      return Reflect.defineProperty(target, prop, descriptor);
+      target2 ?? (target2 = getter());
+      return Reflect.defineProperty(target2, prop, descriptor);
     }
   });
 }
@@ -6499,10 +6499,10 @@ function $constructor(name, initializer3, proto, params) {
       let up = own2;
       while (up && up !== ctorProto)
         up = Object.getPrototypeOf(up);
-      const target = up ?? own2;
-      if (!initialized.has(target)) {
-        initialized.add(target);
-        members(target, protoMembers);
+      const target2 = up ?? own2;
+      if (!initialized.has(target2)) {
+        initialized.add(target2);
+        members(target2, protoMembers);
       }
     }
     const proto2 = _.prototype;
@@ -18014,8 +18014,8 @@ function withParser(schema, parser) {
     installCompiledUserMethods(clone2, schema, parser);
   return clone2;
 }
-function installCompiledUserMethods(target, source, parser) {
-  const targetAny = target;
+function installCompiledUserMethods(target2, source, parser) {
+  const targetAny = target2;
   const sourceAny = source;
   if (typeof sourceAny.safeParse === "function") {
     const originalSafeParse = sourceAny.safeParse;
@@ -20618,26 +20618,26 @@ function _stringFormat(Class2, format, fnOrRegex, _params = {}) {
 }
 
 // node_modules/zod/v4/core/to-json-schema.js
-function assignProps(target, ...sources) {
+function assignProps(target2, ...sources) {
   for (const source of sources) {
     for (const key of Reflect.ownKeys(source)) {
       if (Object.prototype.propertyIsEnumerable.call(source, key)) {
-        assignProp(target, key, source[key]);
+        assignProp(target2, key, source[key]);
       }
     }
   }
-  return target;
+  return target2;
 }
 function initializeContext(params) {
-  let target = params?.target ?? "draft-2020-12";
-  if (target === "draft-4")
-    target = "draft-04";
-  if (target === "draft-7")
-    target = "draft-07";
+  let target2 = params?.target ?? "draft-2020-12";
+  if (target2 === "draft-4")
+    target2 = "draft-04";
+  if (target2 === "draft-7")
+    target2 = "draft-07";
   return {
     processors: params.processors ?? {},
     metadataRegistry: params?.metadata ?? globalRegistry,
-    target,
+    target: target2,
     unrepresentable: params?.unrepresentable ?? "throw",
     override: params?.override ?? (() => {
     }),
@@ -21140,8 +21140,8 @@ var createToJSONSchemaMethod = (schema, processors = {}) => (params) => {
   return finalize(ctx, schema);
 };
 var createStandardJSONSchemaMethod = (schema, io, processors = {}) => (params) => {
-  const { libraryOptions, target } = params ?? {};
-  const ctx = initializeContext({ ...libraryOptions ?? {}, target, io, processors });
+  const { libraryOptions, target: target2 } = params ?? {};
+  const ctx = initializeContext({ ...libraryOptions ?? {}, target: target2, io, processors });
   processSchema(schema, ctx);
   extractDefs(ctx, schema);
   return finalize(ctx, schema);
@@ -22335,8 +22335,8 @@ var ZodType = /* @__PURE__ */ $constructor("ZodType", (inst, def) => {
   catch(params) {
     return _catch2(this, params);
   },
-  pipe(target) {
-    return pipe(this, target);
+  pipe(target2) {
+    return pipe(this, target2);
   },
   readonly() {
     return readonly(this);
@@ -25032,10 +25032,10 @@ function findThread(graph, root, session) {
   return threads.find((n) => n.session_id === session.session_id) ?? threads.find((n) => n.id === wtId);
 }
 function applyMark(graph, root, session, status, now2) {
-  const target = findThread(graph, root, session);
-  if (!target || target.status === "done" || target.status === "checking") return graph;
-  if (target.status === status && target.session_id === session.session_id) return graph;
-  return replaceNode(graph, { ...target, status, session_id: session.session_id, updated_at: now2 });
+  const target2 = findThread(graph, root, session);
+  if (!target2 || target2.status === "done" || target2.status === "checking") return graph;
+  if (target2.status === status && target2.session_id === session.session_id) return graph;
+  return replaceNode(graph, { ...target2, status, session_id: session.session_id, updated_at: now2 });
 }
 var Input = external_exports.record(external_exports.string(), external_exports.unknown());
 var ToolEvent = external_exports.object({ kind: external_exports.literal("tool"), tool: external_exports.string(), input: Input });
@@ -25519,7 +25519,16 @@ function listPieceUsage(root) {
     return usage === null ? [] : [{ id, usage }];
   });
 }
+var subagentsLock = (root, id) => join3(dir(root), "subagents", `${id}.lock`);
 var readSubagents = (root, id) => readJson(pieceNoteFile(root, "subagents", id), Subagents) ?? [];
+function updateSubagents(root, id, fn) {
+  mkdirSync2(join3(dir(root), "subagents"), { recursive: true });
+  return withLock(subagentsLock(root, id), () => {
+    const next = Subagents.parse(fn(readSubagents(root, id)));
+    writeJson(pieceNoteFile(root, "subagents", id), next);
+    return next;
+  });
+}
 var limitsFile = (root) => join3(dir(root), "usage.json");
 var writeLimits = (root, limits) => writeJson(limitsFile(root), Limits.parse(limits));
 var readLimits = (root) => readJson(limitsFile(root), Limits);
@@ -26263,11 +26272,11 @@ function register(program3) {
   program3.command("ask").argument("<to>", "a piece, lead or user").argument("<question>").option("--about <piece>", "when the lead asks the user: the piece the question is about, which then needs the user").option("--from <who>", "who asks, a piece or lead; by default the session or worktree this runs in").description("ask a piece, the lead session or the user a question; the answer comes back to this session as a message").action(
     command(async (to, question, opts) => {
       const root = repo();
-      const target = Recipient.safeParse(to);
-      if (!target.success) throw new GraphError(`ask a piece, lead or user, not "${to}"`);
+      const target2 = Recipient.safeParse(to);
+      if (!target2.success) throw new GraphError(`ask a piece, lead or user, not "${to}"`);
       const from = findAsker(load(root), root, process.cwd(), process.env.OPENCODE_SESSION_ID, opts.from);
       const about = opts.about === void 0 ? void 0 : parseNodeId(opts.about);
-      const { lines } = await ask(root, { from, to: target.data, question, about }, process.env);
+      const { lines } = await ask(root, { from, to: target2.data, question, about }, process.env);
       for (const line of lines) console.log(line);
     })
   );
@@ -26856,7 +26865,18 @@ function describe5(graph, n) {
 }
 
 // src/subagents.ts
-function recordSubagent(_root, _id, _event, _at) {
+function applySubagent(subagents, event, at) {
+  const known = subagents.find((s) => s.session_id === event.session_id);
+  if (known === void 0) return [...subagents, { session_id: event.session_id, title: event.title, state: event.state, started_at: at, at }];
+  if (Date.parse(at) < Date.parse(known.at)) return subagents;
+  const next = { ...known, title: event.title || known.title, state: event.state, at };
+  return subagents.map((s) => s === known ? next : s);
+}
+function recordSubagent(root, id, event, at) {
+  updateSubagents(root, id, (subagents) => applySubagent(subagents, event, at));
+}
+function findSubagent(root, id, sessionId) {
+  return readSubagents(root, id).find((s) => s.session_id === sessionId) ?? null;
 }
 
 // src/usage.ts
@@ -27550,13 +27570,13 @@ var baseOpen = async (options) => {
     });
   });
 };
-var open2 = (target, options) => {
-  if (typeof target !== "string") {
+var open2 = (target2, options) => {
+  if (typeof target2 !== "string") {
     throw new TypeError("Expected a `target`");
   }
   return baseOpen({
     ...options,
-    target
+    target: target2
   });
 };
 function detectArchBinary(binary) {
@@ -27716,7 +27736,7 @@ async function rows(argv, env, cwd, fields) {
 }
 async function tmuxWindows(env, cwd) {
   const found = await rows(["tmux", "list-windows", "-a", "-F", "=#{session_name}:#{window_index}	#{session_name}	#{window_name}	#{pane_start_path}"], env, cwd, 4);
-  return found.map(([target, session, name, path4]) => ({ target, session, name, path: path4 }));
+  return found.map(([target2, session, name, path4]) => ({ target: target2, session, name, path: path4 }));
 }
 async function tmuxClients(env, cwd) {
   const found = await rows(["tmux", "list-clients", "-F", "#{client_pid}	#{client_tty}	#{session_name}	#{client_activity}"], env, cwd, 4);
@@ -27746,12 +27766,21 @@ async function gather(env, root) {
   const [windows, clients, procs, hypr] = await Promise.all([tmuxWindows(env, cwd), tmuxClients(env, cwd), processes(env, cwd), hyprWindows(env, cwd)]);
   return { root, windows, clients, processes: procs, hypr };
 }
-async function findSession(root, id, env) {
+function target(root, id, subagent2) {
   const node2 = load(root).nodes.find((n) => n.id === id);
   if (!node2) throw new GotoRefused("unknown", `unknown id "${id}"`);
   if (node2.kind === "head") throw new GotoRefused("head", `"${id}" is a head; a head has no session`);
   const wt = worktreePath(root, id);
-  const plan = planGoto({ ...node2, dir: existsSync9(wt) ? wt : root }, await gather(env, root));
+  const dir2 = existsSync9(wt) ? wt : root;
+  if (subagent2 === void 0) return { piece: { ...node2, dir: dir2 }, subagent: false };
+  const found = findSubagent(root, id, subagent2);
+  if (!found) throw new GotoRefused("no-session", `${id} recorded no subagent ${subagent2}`);
+  return { piece: { id, title: found.title || "the subagent", session_id: found.session_id, dir: dir2 }, subagent: true };
+}
+async function findSession(root, id, env, subagent2) {
+  const { piece, subagent: isSubagent } = target(root, id, subagent2);
+  const facts = await gather(env, root);
+  const plan = isSubagent ? viaOpenClient(piece, facts) ?? { attach: ["opencode", "-s", piece.session_id, piece.dir] } : planGoto(piece, facts);
   if (!plan) throw new GotoRefused("no-session", `No session for ${id} yet`);
   return plan;
 }
@@ -27777,10 +27806,8 @@ var DESKTOP_CLASS = "ai.opencode.desktop";
 function desktopRunning(processes2) {
   return processes2.some((p) => /(^|\/)opencode-desktop(\/ai\.opencode)?(\s|$)/.test(p.args) && !/\s--type=/.test(p.args));
 }
-async function gotoDesktop(root, id, env) {
-  const node2 = load(root).nodes.find((n) => n.id === id);
-  if (!node2) throw new GotoRefused("unknown", `unknown id "${id}"`);
-  if (node2.kind === "head") throw new GotoRefused("head", `"${id}" is a head; a head has no session`);
+async function gotoDesktop(root, id, env, subagent2) {
+  const { piece: node2 } = target(root, id, subagent2);
   if (node2.session_id === null) throw new GotoRefused("no-session", `No session for ${id} yet`);
   await api("post", "/api/rpc/atree/open", { input: { sessionID: node2.session_id } }, root, env);
   const [procs, hypr] = await Promise.all([processes(env, root), hyprWindows(env, root)]);
@@ -27792,9 +27819,9 @@ async function gotoDesktop(root, id, env) {
   if (hypr !== null) await capture(["hyprctl", "dispatch", "focuswindow", `class:${DESKTOP_CLASS}`], env, root);
   return { result: "focused", window: "desktop", note: `Opened ${node2.title} in OpenCode Desktop.` };
 }
-async function goto(root, id, env, where = "terminal") {
-  if (where === "desktop") return gotoDesktop(root, id, env);
-  const plan = await findSession(root, id, env);
+async function goto(root, id, env, where = "terminal", subagent2) {
+  if (where === "desktop") return gotoDesktop(root, id, env, subagent2);
+  const plan = await findSession(root, id, env, subagent2);
   if ("run" in plan) {
     for (const argv of plan.run) {
       const r = await capture(argv, env, root);
@@ -29771,7 +29798,7 @@ var ObservationEngine = class {
     }
     this.fsw.tree.symlinkPaths.set(full, true);
   }
-  readDirectory(directory, initialAdd, wh, target, dir2, depth) {
+  readDirectory(directory, initialAdd, wh, target2, dir2, depth) {
     if (!this.isHelperActive(wh, directory))
       return;
     directory = sp5.join(directory, "");
@@ -29795,8 +29822,8 @@ var ObservationEngine = class {
       if (!this.isHelperActive(wh, path4))
         return;
       current.add(item);
-      const shouldAdd = item === target || !target && !previous.has(item);
-      if (target === void 0 && !stats.isSymbolicLink() && !stats.isDirectory()) {
+      const shouldAdd = item === target2 || !target2 && !previous.has(item);
+      if (target2 === void 0 && !stats.isSymbolicLink() && !stats.isDirectory()) {
         if (!shouldAdd)
           return;
         path4 = sp5.join(dir2, sp5.relative(dir2, path4));
@@ -29821,21 +29848,21 @@ var ObservationEngine = class {
       failures.forEach(this.reportError);
       if (error62) {
         if (isMissingError(error62) && this.isHelperActive(wh, directory)) {
-          const affectedPath = target ? sp5.join(directory, target) : directory;
+          const affectedPath = target2 ? sp5.join(directory, target2) : directory;
           let disappeared = false;
           let becameNonDirectory = false;
           try {
-            const currentStats = target ? await lstat3(affectedPath) : await stat4(affectedPath);
-            becameNonDirectory = !target && !currentStats.isDirectory();
+            const currentStats = target2 ? await lstat3(affectedPath) : await stat4(affectedPath);
+            becameNonDirectory = !target2 && !currentStats.isDirectory();
           } catch (stateError) {
             if (isMissingError(stateError))
               disappeared = true;
             else
               this.reportError(stateError);
           }
-          if (target) {
-            if (disappeared && previous.has(target))
-              this.fsw.removePath(directory, target);
+          if (target2) {
+            if (disappeared && previous.has(target2))
+              this.fsw.removePath(directory, target2);
           } else if ((disappeared || becameNonDirectory) && this.fsw.tree.watched.has(directoryKey)) {
             this.fsw.removePath(sp5.dirname(directory), sp5.basename(directory), true);
             if (becameNonDirectory) {
@@ -30080,14 +30107,14 @@ var ObservationEngine = class {
     const tracked = parent.has(item);
     if (stats.isSymbolicLink()) {
       if (!fsw.options.followSymlinks) {
-        let target = true;
+        let target2 = true;
         try {
-          target = await readlink(candidate);
+          target2 = await readlink(candidate);
         } catch {
         }
         if (!tracked)
           parent.add(item);
-        fsw.tree.symlinkPaths.set(logicalPathKey(candidate), target);
+        fsw.tree.symlinkPaths.set(logicalPathKey(candidate), target2);
         if (!tracked || !fsw.tree.isDuplicateObservation(candidate, stats, trigger)) {
           fsw.emitEvent(tracked ? EV2.CHANGE : EV2.ADD, candidate, stats);
         }
@@ -30396,10 +30423,10 @@ var ObservationEngine = class {
    * @param wh Common watch helpers for this path
    * @returns closer for the watcher instance.
    */
-  async handleDirectory(dir2, stats, initialAdd, depth, target, wh) {
+  async handleDirectory(dir2, stats, initialAdd, depth, target2, wh) {
     if (!this.isHelperActive(wh, dir2))
       return;
-    if (target) {
+    if (target2) {
       this.fsw.tree.getDirectory(dir2);
     } else {
       const parentDir = this.fsw.tree.getDirectory(sp5.dirname(dir2));
@@ -30414,32 +30441,32 @@ var ObservationEngine = class {
     let closer;
     const oDepth = this.fsw.options.depth;
     if (oDepth == null || depth <= oDepth) {
-      if (this.fsw.options.backendCapabilities.recursive && depth === 0 && !target && !wh.recursiveRoot && !wh.recursiveDisabled) {
+      if (this.fsw.options.backendCapabilities.recursive && depth === 0 && !target2 && !wh.recursiveRoot && !wh.recursiveDisabled) {
         const recursiveCloser = await this.watchRecursiveDirectory(dir2, initialAdd, depth, wh);
         if (recursiveCloser !== false)
           return recursiveCloser;
       }
       if (wh.recursiveRoot) {
-        if (!target) {
+        if (!target2) {
           await this.scanRecursiveTree(dir2, initialAdd, wh, depth);
         }
         return;
       }
       const buffered = new ReplayBuffer(RECURSIVE_TRIGGER_BUFFER_LIMIT);
       const replayCreates = /* @__PURE__ */ new Set();
-      let initializing = !target;
+      let initializing = !target2;
       let active = true;
-      let rescanOnFirstCallback = isMacos && !target;
-      const targetPath = target ? sp5.join(dir2, target) : void 0;
+      let rescanOnFirstCallback = isMacos && !target2;
+      const targetPath = target2 ? sp5.join(dir2, target2) : void 0;
       const rewatchTarget = () => {
         if (targetPath && active && this.isHelperActive(wh, targetPath)) {
           this.fsw.rewatchMissingPath(targetPath);
         }
       };
       const removeObserved = (dirPath) => {
-        if (target) {
-          if (this.fsw.tree.getDirectory(dirPath).has(target))
-            this.fsw.removePath(dirPath, target);
+        if (target2) {
+          if (this.fsw.tree.getDirectory(dirPath).has(target2))
+            this.fsw.removePath(dirPath, target2);
           rewatchTarget();
           return;
         }
@@ -30467,12 +30494,12 @@ var ObservationEngine = class {
           }
           if (!observedStats.isDirectory()) {
             removeObserved(dirPath);
-            if (!target)
+            if (!target2)
               await this.addPathOnce(dirPath, false, wh, depth);
             return;
           }
         }
-        await this.readDirectory(dirPath, false, wh, target, dir2, depth);
+        await this.readDirectory(dirPath, false, wh, target2, dir2, depth);
       };
       const reconcile = (candidate, currentStats, trigger) => {
         if (!active || !this.isHelperActive(wh, candidate))
@@ -30481,7 +30508,7 @@ var ObservationEngine = class {
           buffered.push({ path: candidate, stats: currentStats, trigger });
           return;
         }
-        if (trigger.kind === "native" && !target) {
+        if (trigger.kind === "native" && !target2) {
           if (rescanOnFirstCallback) {
             rescanOnFirstCallback = false;
             return (async () => {
@@ -30491,8 +30518,8 @@ var ObservationEngine = class {
           }
           return this.reconcileNativeTrigger(dir2, wh, trigger, candidate, depth);
         }
-        if (trigger.kind === "native" && target) {
-          const matchesTarget = candidate === dir2 || (isWindows ? sp5.basename(candidate).toLowerCase() === target.toLowerCase() : sp5.basename(candidate) === target);
+        if (trigger.kind === "native" && target2) {
+          const matchesTarget = candidate === dir2 || (isWindows ? sp5.basename(candidate).toLowerCase() === target2.toLowerCase() : sp5.basename(candidate) === target2);
           if (matchesTarget) {
             return this.reconcileNativeTrigger(dir2, wh, trigger, targetPath, depth, {
               onRootMissing: rewatchTarget
@@ -30501,18 +30528,18 @@ var ObservationEngine = class {
         }
         return observeDirectory(dir2, currentStats, trigger);
       };
-      const rootParentCloser = depth === 0 && !target ? this.watchRootParent(dir2, wh) : void 0;
-      closer = this.subscribePath(dir2, reconcile, stats.isDirectory() ? stats : void 0, true, target ? sp5.join(dir2, target) : dir2);
-      if (target && targetPath && closer) {
+      const rootParentCloser = depth === 0 && !target2 ? this.watchRootParent(dir2, wh) : void 0;
+      closer = this.subscribePath(dir2, reconcile, stats.isDirectory() ? stats : void 0, true, target2 ? sp5.join(dir2, target2) : dir2);
+      if (target2 && targetPath && closer) {
         const check3 = recoveryTrigger(sp5.resolve(dir2));
         await this.fsw.reconciliation.enqueue(targetPath, async () => {
-          if (this.fsw.tree.getDirectory(dir2).has(target))
+          if (this.fsw.tree.getDirectory(dir2).has(target2))
             return;
           await reconcile(targetPath, void 0, check3);
         }, targetPath);
       }
-      if (!target) {
-        await this.readDirectory(dir2, initialAdd, wh, target, dir2, depth);
+      if (!target2) {
+        await this.readDirectory(dir2, initialAdd, wh, target2, dir2, depth);
         let index = 0;
         while (!this.fsw.closed) {
           if (buffered.overflow) {
@@ -30530,7 +30557,7 @@ var ObservationEngine = class {
             replayCreates.add(event.path);
           }
           await this.reconcileBackendTrigger(dir2, true, event.trigger, () => {
-            if (event.trigger.kind === "native" && !target) {
+            if (event.trigger.kind === "native" && !target2) {
               return this.reconcileNativeTrigger(dir2, wh, event.trigger, event.path, depth);
             }
             return observeDirectory(dir2, event.stats, event.trigger);
@@ -30570,9 +30597,9 @@ var ObservationEngine = class {
    * @param depth Child path actually targeted for watch
    * @param target Child path actually targeted for watch
    */
-  async addRoot(path4, initialAdd, pathGeneration, target) {
+  async addRoot(path4, initialAdd, pathGeneration, target2) {
     let candidate = path4;
-    let childTarget = target;
+    let childTarget = target2;
     const generation = this.fsw.lifecycle.generation;
     while (this.fsw.lifecycle.isActive(generation)) {
       const outcome = await this.addPathOnce(candidate, initialAdd, void 0, 0, childTarget, pathGeneration);
@@ -30585,7 +30612,7 @@ var ObservationEngine = class {
       candidate = parent;
     }
   }
-  async addPathOnce(path4, initialAdd, priorWh, depth, target, pathGeneration) {
+  async addPathOnce(path4, initialAdd, priorWh, depth, target2, pathGeneration) {
     if (this.fsw.isIgnored(path4) || this.fsw.closed) {
       return "complete";
     }
@@ -30633,13 +30660,13 @@ var ObservationEngine = class {
         }
         if (isSymbolicLink)
           wh.recursiveDisabled = true;
-        closer = await this.handleDirectory(wh.watchPath, stats, initialAdd, depth, target, wh);
+        closer = await this.handleDirectory(wh.watchPath, stats, initialAdd, depth, target2, wh);
         if (!this.isHelperActive(wh)) {
           if (closer)
             await closer();
           return "complete";
         }
-        if (target && !closer)
+        if (target2 && !closer)
           return "watch-parent";
         if (isSymbolicLink) {
           this.fsw.tree.symlinkPaths.set(absPath, targetPath);
@@ -30698,7 +30725,7 @@ var ObservationEngine = class {
         return "complete";
       }
       if (closer)
-        this.fsw.addPathCloser(target ? sp5.join(path4, target) : path4, closer);
+        this.fsw.addPathCloser(target2 ? sp5.join(path4, target2) : path4, closer);
       return "complete";
     } catch (error62) {
       if (!this.isHelperActive(wh)) {
@@ -31442,10 +31469,10 @@ function ownHost(req, port) {
 function sameServer(req, port, action) {
   return ownHost(req, port) && req.headers.origin === `http://${req.headers.host}` && req.headers["x-atree"] === action;
 }
-function servedFile(webDir, target) {
-  if (target !== webDir && !target.startsWith(webDir + sep4)) return null;
-  if (statSync3(target, { throwIfNoEntry: false })?.isFile()) return target;
-  const isPagePath = extname2(target) === "";
+function servedFile(webDir, target2) {
+  if (target2 !== webDir && !target2.startsWith(webDir + sep4)) return null;
+  if (statSync3(target2, { throwIfNoEntry: false })?.isFile()) return target2;
+  const isPagePath = extname2(target2) === "";
   return isPagePath ? join17(webDir, "index.html") : null;
 }
 async function startServer(opts) {
@@ -31520,13 +31547,13 @@ data: ${JSON.stringify(entry)}
     req.on("close", () => clients.delete(res));
   };
   const file2 = (pathname, res) => {
-    let target;
+    let target2;
     try {
-      target = resolve6(webDir, `.${decodeURIComponent(pathname)}`);
+      target2 = resolve6(webDir, `.${decodeURIComponent(pathname)}`);
     } catch {
       return json2(res, 404, { error: `not found: ${pathname}` });
     }
-    const path4 = servedFile(webDir, target);
+    const path4 = servedFile(webDir, target2);
     if (path4 === null) return json2(res, 404, { error: `not found: ${pathname}` });
     if (!statSync3(path4, { throwIfNoEntry: false })?.isFile()) {
       return json2(res, 500, { error: `viewer not built: no ${path4}; run npm run build` });
@@ -31534,14 +31561,16 @@ data: ${JSON.stringify(entry)}
     res.writeHead(200, { "content-type": TYPES[extname2(path4)] ?? "application/octet-stream", "cache-control": "no-cache" });
     createReadStream(path4).pipe(res);
   };
-  const gotoRoute = async (req, res, rawId, rawIn) => {
+  const gotoRoute = async (req, res, rawId, rawIn, rawSession) => {
     if (!sameServer(req, port, "goto")) return json2(res, 403, { error: "goto needs the X-Atree header from the viewer's own page" });
     const id = NodeId.safeParse(rawId);
     if (!id.success) return json2(res, 400, { error: `invalid id "${rawId}"` });
     const where = OpenIn.safeParse(rawIn ?? "terminal");
     if (!where.success) return json2(res, 400, { error: `in must be terminal or desktop, not "${rawIn}"` });
+    const session = rawSession === null ? void 0 : SessionId.safeParse(rawSession).data;
+    if (rawSession !== null && session === void 0) return json2(res, 400, { error: `invalid session "${rawSession}"` });
     try {
-      return json2(res, 200, await goto(root, id.data, process.env, where.data));
+      return json2(res, 200, await goto(root, id.data, process.env, where.data, session));
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (err instanceof GotoRefused) return json2(res, REFUSAL_STATUS[err.reason], { error: message });
@@ -31610,7 +31639,7 @@ data: ${JSON.stringify(entry)}
   };
   const server = createServer((req, res) => {
     const { pathname, searchParams } = new URL(req.url ?? "/", "http://localhost");
-    if (req.method === "POST" && pathname.startsWith("/goto/")) return void gotoRoute(req, res, pathname.slice("/goto/".length), searchParams.get("in"));
+    if (req.method === "POST" && pathname.startsWith("/goto/")) return void gotoRoute(req, res, pathname.slice("/goto/".length), searchParams.get("in"), searchParams.get("session"));
     if (req.method === "POST" && pathname.startsWith("/launch/")) return void launchRoute(req, res, pathname.slice("/launch/".length));
     if (req.method === "POST" && pathname === "/autopilot") return void autopilotRoute(req, res, searchParams.get("on"));
     if (req.method !== "GET" && req.method !== "HEAD") return json2(res, 405, { error: "the only writes are POST /goto/<id>, POST /launch/<id> and POST /autopilot" });

@@ -101,7 +101,7 @@ Evidence: a spike on OpenCode 2.4.2 with `claude-agent/haiku` sessions in scratc
 | Plugins run in Bun inside the service. atree's graph lock waits synchronously, up to 10 seconds on a stale lock. | The plugin never touches `.atree/`. It pipes each event to `atree record` in a child process, one at a time per location, and a pending tool event is replaced by a newer one. It skips every event when the repo has no `.atree/graph.json`. |
 | OpenCode allows every tool by default and has no trust prompt. | The "Workspace not trusted" note is gone. A session that asks for permission shows as `needs_you` as before. |
 
-Packaging: `plugin/` is an OpenCode plugin folder. `plugin/server.js` is built from `src/plugin.ts`; `plugin/bin/` keeps the self-contained CLI and viewer. The plugin puts `plugin/bin` on the agent's shell `PATH`, adds the `atree` and `plan-feature` skills through `ctx.skill.transform`, and adds `/atree` through `ctx.command.transform`. Its `model` option sets `ATREE_MODEL` for the agent's shell and for `atree open`; `launch` passes `ATREE_MODEL` as the session's model. The user adds the folder to `plugins` in `~/.config/opencode/opencode.json`. `.claude-plugin/` and `plugin/hooks/` are deleted, and so are `atree mark`, `activity`, `context` and `await-rollup`.
+Packaging: `plugin/` is an OpenCode plugin folder. `plugin/server.js` is built from `src/plugin/index.ts` (one file, `src/plugin.ts`, until the agentic plan split it); `plugin/bin/` keeps the self-contained CLI and viewer. The plugin puts `plugin/bin` on the agent's shell `PATH`, adds the `atree` and `plan-feature` skills through `ctx.skill.transform`, and adds `/atree` through `ctx.command.transform`. Its `model` option sets `ATREE_MODEL` for the agent's shell and for `atree open`; `launch` passes `ATREE_MODEL` as the session's model. The user adds the folder to `plugins` in `~/.config/opencode/opencode.json`. `.claude-plugin/` and `plugin/hooks/` are deleted, and so are `atree mark`, `activity`, `context` and `await-rollup`.
 
 Other changes: `session_id` holds OpenCode's `ses_...` ids, and a UUID from an older graph still parses. The viewer's conversation comes from `GET /api/session/<id>/message` for the session the graph records, so an activity no longer stores a transcript path. A discuss piece whose tmux window cannot open still counts as started, because its session already runs; launch says how to open it. goto no longer asks `claude agents` and no longer special-cases T3 Code.
 
@@ -144,6 +144,24 @@ Two things the API does not say, found by running it. Transforms replay in regis
 Checked with the real service: `architect` and `grilling` load with their file's text whole and the atree step after it, in the gomust and atree folders. A session whose prompt attached `architect` received both.
 
 Status: approved 2026-11-28 (the operator's request).
+
+### 13. Agentic atree: run a feature with little hand-holding
+
+The operator wants to start a feature, approve a plan and let atree run it, coming in only for decisions. The design is [docs/agentic-roadmap.md](docs/agentic-roadmap.md), and the lead session's rules are [docs/lead.md](docs/lead.md). This entry records what the plan built; the design doc holds the detail.
+
+- **Feature branch and gate.** `atree init` cuts `atree-feature/<slug>` from `HEAD`, and each piece branches from its tip. `atree done` merges the piece into it with `--no-ff` in `.atree/worktrees/_integration`, runs the plan's check (`atree config --check`) on the combined code, and moves the branch only when both pass. A conflict or failed check sends the piece back to `building` and exits 1. This replaces the old note that a piece sees its dependencies only once they are merged by hand, and one PR per piece: the user merges the feature branch once.
+- **A new status, `checking`,** held while the gate runs. It holds a build slot and is never ready.
+- **Event log.** `.atree/log.jsonl` records starts, status changes, checks, merges, messages, asks, budget pauses and archiving. The timeline, the pulses on the lines and the history read it and nothing else.
+- **Autopilot.** `atree autopilot on|off [--max] [--budget]` starts every ready build piece on its own while the 5-hour model limit is under the budget (default 80%). Discuss pieces never start on their own. The plugin runs `atree pump` every minute while autopilot is on.
+- **Lead, asks and answers.** `atree lead start|stop` runs one lead session with `docs/lead.md` as its prompt. It receives `atree ask lead` questions, failed checks and conflicts, and brings the user only what that doc reserves for them. `atree ask <piece|lead|user>` and `atree answer <ask-id>` carry questions between sessions as queued messages; a question with nowhere to go turns the asker `needs_you`.
+- **Notifications.** A piece that turns `needs_you` raises a desktop notification through `notify-send`, at most one per piece per 30 s. The plugin option `notify: false` turns them off.
+- **Live view.** Model limits and cost in the top bar and on each card, subagent chips under running cards, pulses along the lines for messages and merges, and a timeline that can scrub back.
+- **Daily use.** A registry of plans in `~/.local/state/atree/plans.json` feeds a home view at `/home`. The plugin reconciles `building` and `checking` pieces after a restart. `atree archive` moves a finished plan to `.atree/history/<date>-<slug>/`.
+- **Module split.** `src/cli.ts` only wires `src/commands/*.ts`, and `src/plugin.ts` became `src/plugin/`.
+
+Decisions: one PR per feature; autopilot never starts discuss pieces; the default budget is 80% of the 5-hour limit.
+
+Status: approved 2026-12-02 (the operator's request).
 
 ## Implementation notes
 
@@ -226,3 +244,6 @@ These follow from the spec and the approved changes. None of them changes the sp
 - The plugin sees events only while the service runs it. Events from a session that ran while the plugin was not loaded, or before a service restart finished loading it, are not recorded; the piece's status catches up with its next turn.
 - In a folder OpenCode has only just opened, the atree step reaches the planning skills a moment after the folder's skills load, up to 10 seconds. A prompt sent in that moment gets the skill without it. Measured: a session created and prompted at once in a new folder missed it, and the next one there had it.
 - `/atree` runs `atree open` from inside the OpenCode service, so the browser opens with the service's environment. It is not checked on a desktop where the service was started without a display.
+- A later plan that reuses a piece id picks up that id's old `atree/<id>` branch, and its worktree if still there, because `atree archive` leaves both in place. The new piece then starts from the old piece's work instead of the feature branch's tip. Until archive or launch handles it, remove the old worktree and branch, or pick another id.
+- In the timeline, a plan scrubbed back to before a piece started shows that piece as a draft, and its Start button still calls the real launch. `launch` refuses a piece that is not queued, so it cannot start a piece twice, but the button should not show while scrubbed.
+- The agentic plan was built before the feature branch existed, so its pieces were merged into `master` by hand rather than through the gate.

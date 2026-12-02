@@ -210,7 +210,7 @@ describe("the pump", () => {
     const log = store.readLog(root);
     expect(log.filter((e) => e.kind === "started").map((e) => e.id)).toEqual(["a", "b"]);
     expect(log.find((e) => e.kind === "started" && e.id === "b")).toMatchObject({ data: { session_id: "ses_test2", mode: "build" } });
-    expect(log.filter((e) => e.kind === "status").map((e) => `${e.id}:${String(e.data?.to)}`)).toEqual(["a:building", "a:done", "b:building"]);
+    expect(log.filter((e) => e.kind === "status").map((e) => `${e.id}:${String(e.data?.to)}`)).toEqual(["a:building", "a:checking", "a:done", "b:building"]);
   });
 
   test("a failed spawn puts the piece back in the queue as queued", async () => {

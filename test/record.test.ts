@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { type SessionEvent, activityFor, oneLine, statusFor, toolText } from "../src/hooks.js";
-import { RecordQueue, Translator } from "../src/plugin.js";
+import { RecordQueue, Translator } from "../src/plugin/index.js";
 import type { NodeId, SessionId, Thread } from "../src/schema.js";
 import {
   type Result,

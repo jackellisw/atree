@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, test } from "vitest";
 import { branchFor, ensureWorktree } from "../src/launch.js";
-import { readSkills } from "../src/plugin.js";
+import { readSkills } from "../src/plugin/index.js";
 import type { NodeId } from "../src/schema.js";
 import * as store from "../src/store.js";
 import {

@@ -38,7 +38,7 @@ cpSync(web, join(bin, "web"), { recursive: true });
 // OpenCode runs plugins in Bun. The plugin imports only Node built-ins, so it needs no bundled dependencies.
 await build({
   config: false,
-  entry: { server: join(root, "src", "plugin.ts") },
+  entry: { server: join(root, "src", "plugin", "index.ts") },
   outDir: out,
   format: ["esm"],
   target: "node22",

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { type Activity, Notes, type NodeId, type OpenIn, Transcript, type TranscriptMessage } from "../../src/schema.js";
 import type { Piece } from "./App.js";
 import { Doing, Glyph, KIND_LABEL, cls } from "./marks.js";
+import { PieceUsage } from "./PieceUsage.js";
 import "./details.css";
 import { Prose } from "./prose.js";
 
@@ -337,6 +338,7 @@ export function Details({ piece, waitsOn, unblocks, activity, canOpen, canStart,
         )}
         <Links label="Waits on" testId="waits-on" pieces={waitsOn} onShow={onShow} />
         <Links label="Directly unblocks" testId="unblocks" pieces={unblocks} onShow={onShow} />
+        {kind === "thread" && <PieceUsage id={node.id} place="details" />}
       </div>
       <section className="details__conversation" aria-label="Conversation">
         <h3>

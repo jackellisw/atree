@@ -1593,27 +1593,27 @@ var require_adapter = __commonJS({
 var require_proper_lockfile = __commonJS({
   "node_modules/proper-lockfile/index.js"(exports, module) {
     "use strict";
-    var lockfile3 = require_lockfile();
+    var lockfile4 = require_lockfile();
     var { toPromise, toSync, toSyncOptions } = require_adapter();
     async function lock(file2, options) {
-      const release2 = await toPromise(lockfile3.lock)(file2, options);
+      const release2 = await toPromise(lockfile4.lock)(file2, options);
       return toPromise(release2);
     }
     function lockSync2(file2, options) {
-      const release2 = toSync(lockfile3.lock)(file2, toSyncOptions(options));
+      const release2 = toSync(lockfile4.lock)(file2, toSyncOptions(options));
       return toSync(release2);
     }
     function unlock(file2, options) {
-      return toPromise(lockfile3.unlock)(file2, options);
+      return toPromise(lockfile4.unlock)(file2, options);
     }
     function unlockSync(file2, options) {
-      return toSync(lockfile3.unlock)(file2, toSyncOptions(options));
+      return toSync(lockfile4.unlock)(file2, toSyncOptions(options));
     }
     function check3(file2, options) {
-      return toPromise(lockfile3.check)(file2, options);
+      return toPromise(lockfile4.check)(file2, options);
     }
     function checkSync(file2, options) {
-      return toSync(lockfile3.check)(file2, toSyncOptions(options));
+      return toSync(lockfile4.check)(file2, toSyncOptions(options));
     }
     module.exports = lock;
     module.exports.lock = lock;
@@ -25480,6 +25480,15 @@ var readLimits = (root) => readJson(limitsFile(root), Limits);
 var askFile = (root, id) => join2(dir(root), "asks", `${id}.json`);
 var writeAsk = (root, ask2) => writeJson(askFile(root, ask2.id), Ask.parse(ask2));
 var readAsk = (root, id) => readJson(askFile(root, id), Ask);
+function listAsks(root) {
+  const folder = join2(dir(root), "asks");
+  const files = existsSync2(folder) ? readdirSync(folder) : [];
+  return files.flatMap((f) => {
+    const id = AskId.safeParse(basename(f, ".json"));
+    const ask2 = f.endsWith(".json") && id.success ? readAsk(root, id.data) : null;
+    return ask2 === null ? [] : [ask2];
+  }).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+}
 function writeThenRename(file2, text) {
   const tmp = `${file2}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, text);
@@ -25650,16 +25659,73 @@ var oneLine2 = (s) => {
   return flat.length > 120 ? `${flat.slice(0, 119)}\u2026` : flat;
 };
 
+// src/autopilot.ts
+import { existsSync as existsSync4, mkdirSync as mkdirSync2, readFileSync as readFileSync2, rmSync as rmSync2, writeFileSync as writeFileSync2 } from "fs";
+import { join as join3 } from "path";
+var DEFAULT_BUDGET = 0.8;
+function setAutopilot(graph, change) {
+  const { on, budget, max } = change;
+  if (budget !== void 0 && !(Number.isFinite(budget) && budget >= 0 && budget <= 1)) {
+    throw new GraphError(`the budget is a share of the 5-hour limit from 0 to 1, not ${budget}`);
+  }
+  if (max !== void 0 && !(Number.isInteger(max) && max >= 1)) throw new GraphError(`max is a whole number of 1 or more, not ${max}`);
+  const next = { ...graph, autopilot: { on, budget: budget ?? graph.autopilot?.budget ?? DEFAULT_BUDGET } };
+  return max === void 0 ? next : { ...next, max_builds: max };
+}
+var autopilotOn = (graph) => graph.autopilot?.on === true;
+function autopilotPicks(graph) {
+  if (!autopilotOn(graph)) return [];
+  return graph.nodes.flatMap((n) => n.kind === "thread" && n.mode === "build" && isReady(graph, n.id) ? [n.id] : []);
+}
+function fiveHourUse(limits, now2) {
+  const w = limits?.five_hour;
+  if (w === void 0) return 0;
+  if (w.resets_at !== null && Date.parse(w.resets_at) <= now2) return 0;
+  return w.utilization;
+}
+var pauseFile = (root) => join3(root, ".atree", "budget-pause.json");
+var percent = (share) => `${Math.round(share * 100)}%`;
+function budgetHold(root, graph, now2) {
+  const paused = existsSync4(pauseFile(root));
+  const budget = graph.autopilot?.budget ?? DEFAULT_BUDGET;
+  const used = fiveHourUse(readLimits(root), now2.getTime());
+  if (!autopilotOn(graph) || used < budget) {
+    if (paused) rmSync2(pauseFile(root), { force: true });
+    return null;
+  }
+  const line = `autopilot is paused: ${percent(used)} of the 5-hour limit is used, at or above the ${percent(budget)} budget; nothing starts until it drops`;
+  if (!paused) {
+    mkdirSync2(join3(root, ".atree"), { recursive: true });
+    writeFileSync2(pauseFile(root), JSON.stringify({ at: now2.toISOString(), used, budget }) + "\n");
+    appendLog(root, { at: now2.toISOString(), kind: "budget", text: `Autopilot paused at ${percent(used)} of the 5-hour limit`, data: { used, budget } });
+  }
+  return line;
+}
+function isPaused(root) {
+  try {
+    return readFileSync2(pauseFile(root), "utf8").length > 0;
+  } catch {
+    return false;
+  }
+}
+function autopilotSummary(root, graph) {
+  const max = graph.max_builds ?? 1;
+  if (!autopilotOn(graph)) return `autopilot is off; up to ${max} build${max === 1 ? "" : "s"} at once from the build queue`;
+  const budget = percent(graph.autopilot?.budget ?? DEFAULT_BUDGET);
+  const paused = isPaused(root) ? "; paused for the budget" : "";
+  return `autopilot is on: up to ${max} build${max === 1 ? "" : "s"} at once, under ${budget} of the 5-hour limit${paused}`;
+}
+
 // src/launch.ts
 import { spawn as spawn2 } from "child_process";
-import { existsSync as existsSync5, mkdirSync as mkdirSync3 } from "fs";
-import { dirname as dirname3, join as join4 } from "path";
+import { existsSync as existsSync7, mkdirSync as mkdirSync5 } from "fs";
+import { dirname as dirname4, join as join6 } from "path";
 
 // src/integration.ts
 import { execFile } from "child_process";
-import { appendFileSync as appendFileSync2, existsSync as existsSync4, mkdirSync as mkdirSync2, readFileSync as readFileSync2 } from "fs";
-import { dirname as dirname2, isAbsolute as isAbsolute3, join as join3 } from "path";
-var integrationPath = (root) => join3(root, ".atree", "worktrees", "_integration");
+import { appendFileSync as appendFileSync2, existsSync as existsSync5, mkdirSync as mkdirSync3, readFileSync as readFileSync3 } from "fs";
+import { dirname as dirname2, isAbsolute as isAbsolute3, join as join4 } from "path";
+var integrationPath = (root) => join4(root, ".atree", "worktrees", "_integration");
 var PREFIX = "atree-feature/";
 var MAX_SLUG = 50;
 function slugify2(feature) {
@@ -25712,12 +25778,12 @@ async function ensureIntegrationWorktree(root, env) {
   if (!await hasBranch(root, branch, env)) {
     throw new Error(`the feature branch ${branch} is missing; recreate it, or pick another with atree config --integration <branch>`);
   }
-  if (existsSync4(join3(dir2, ".git"))) {
+  if (existsSync5(join4(dir2, ".git"))) {
     const on = (await git(dir2, env, "rev-parse", "--abbrev-ref", "HEAD")).trim();
     if (on !== branch) await git(dir2, env, "switch", "--quiet", branch);
     return dir2;
   }
-  mkdirSync2(dirname2(dir2), { recursive: true });
+  mkdirSync3(dirname2(dir2), { recursive: true });
   await git(root, env, "worktree", "add", "--quiet", dir2, branch);
   return dir2;
 }
@@ -25736,10 +25802,10 @@ var hasBranch = (root, branch, env) => git(root, env, "rev-parse", "--verify", "
 var EXCLUDE = "/.atree/worktrees/";
 async function excludeWorktrees(root, env) {
   const raw = (await git(root, env, "rev-parse", "--git-path", "info/exclude")).trim();
-  const file2 = isAbsolute3(raw) ? raw : join3(root, raw);
-  const text = existsSync4(file2) ? readFileSync2(file2, "utf8") : "";
+  const file2 = isAbsolute3(raw) ? raw : join4(root, raw);
+  const text = existsSync5(file2) ? readFileSync3(file2, "utf8") : "";
   if (text.split("\n").some((l) => l.trim() === EXCLUDE)) return;
-  mkdirSync2(dirname2(file2), { recursive: true });
+  mkdirSync3(dirname2(file2), { recursive: true });
   appendFileSync2(file2, `${text === "" || text.endsWith("\n") ? "" : "\n"}${EXCLUDE}
 `);
 }
@@ -25750,6 +25816,92 @@ function git(cwd, env, ...args) {
       resolve7(stdout);
     });
   });
+}
+
+// src/registry.ts
+var import_proper_lockfile2 = __toESM(require_proper_lockfile(), 1);
+import { existsSync as existsSync6, mkdirSync as mkdirSync4, readFileSync as readFileSync4, renameSync as renameSync2, writeFileSync as writeFileSync3 } from "fs";
+import { homedir } from "os";
+import { dirname as dirname3, join as join5 } from "path";
+var RegistryEntry = external_exports.object({
+  root: external_exports.string(),
+  feature: external_exports.string(),
+  /** The port `atree serve` last served this repo on. It may have stopped since; `homePlans` checks. */
+  port: external_exports.number().int().min(1).max(65535).optional(),
+  updated_at: external_exports.iso.datetime()
+});
+var Registry = external_exports.object({ version: external_exports.literal(1), plans: external_exports.array(RegistryEntry) });
+function registryFile(env = process.env) {
+  const state = env.XDG_STATE_HOME?.trim() ? env.XDG_STATE_HOME : join5(env.HOME?.trim() ? env.HOME : homedir(), ".local", "state");
+  return join5(state, "atree", "plans.json");
+}
+function readRegistry(env = process.env) {
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync4(registryFile(env), "utf8"));
+  } catch {
+    return [];
+  }
+  const parsed = Registry.safeParse(raw);
+  return parsed.success ? [...parsed.data.plans].sort((a, b) => b.updated_at.localeCompare(a.updated_at)) : [];
+}
+async function touch(root, opts = {}) {
+  try {
+    const env = opts.env ?? process.env;
+    const feature = load(root).feature;
+    const file2 = registryFile(env);
+    mkdirSync4(dirname3(file2), { recursive: true });
+    const release2 = await import_proper_lockfile2.default.lock(file2, { lockfilePath: `${file2}.lock`, realpath: false, stale: 1e4, retries: { retries: 50, minTimeout: 20, maxTimeout: 200 } });
+    try {
+      const plans = readRegistry(env);
+      const others = plans.filter((p) => p.root !== root);
+      const before = plans.find((p) => p.root === root);
+      const port = opts.port ?? before?.port;
+      const entry = { root, feature, ...port === void 0 ? {} : { port }, updated_at: (/* @__PURE__ */ new Date()).toISOString() };
+      const tmp = `${file2}.${process.pid}.${Date.now()}.tmp`;
+      writeFileSync3(tmp, JSON.stringify({ version: 1, plans: [entry, ...others] }, null, 2) + "\n");
+      renameSync2(tmp, file2);
+    } finally {
+      await release2();
+    }
+  } catch {
+  }
+}
+var Health = external_exports.object({ ok: external_exports.literal(true), root: external_exports.string() });
+async function liveViewer(root, port) {
+  if (port === void 0) return null;
+  const url2 = `http://127.0.0.1:${port}/`;
+  try {
+    const res = await fetch(new URL("health", url2), { signal: AbortSignal.timeout(500) });
+    const health = Health.safeParse(await res.json());
+    return health.success && health.data.root === root ? url2 : null;
+  } catch {
+    return null;
+  }
+}
+async function homePlans(env = process.env) {
+  const found = await Promise.all(
+    readRegistry(env).map(async (entry) => {
+      if (!existsSync6(entry.root)) return null;
+      let graph;
+      try {
+        graph = load(entry.root);
+      } catch {
+        return null;
+      }
+      const counts = Object.fromEntries(Status.options.map((s) => [s, 0]));
+      const needs = [];
+      let updated = entry.updated_at;
+      for (const n of graph.nodes) {
+        if (n.updated_at > updated) updated = n.updated_at;
+        if (n.kind !== "thread") continue;
+        counts[n.status] += 1;
+        if (n.status === "needs_you") needs.push({ id: n.id, title: n.title, text: loadActivity(entry.root, n.id)?.text ?? null });
+      }
+      return { root: entry.root, feature: graph.feature, viewer: await liveViewer(entry.root, entry.port), updated_at: updated, counts, needs_you: needs };
+    })
+  );
+  return found.filter((p) => p !== null).sort((a, b) => Number(b.needs_you.length > 0) - Number(a.needs_you.length > 0) || b.updated_at.localeCompare(a.updated_at));
 }
 
 // src/launch.ts
@@ -25844,6 +25996,7 @@ async function start(root, plan, env, note = "") {
     logStatus(root, started, "queued", "building", at);
     appendLog(root, { at, kind: "started", id, text: `Started ${started.title}${note}`, data: { session_id: sessionId, mode: plan.mode } });
   }
+  await touch(root, { env });
   if (plan.mode === "build") return `atree: started ${id}${note} in the background (session ${sessionId}); see it with atree goto ${id}`;
   const where = await openWindow(id, dir2, sessionId, env);
   return `atree: started ${id}${note} (session ${sessionId}); ${where}`;
@@ -25871,8 +26024,8 @@ async function openWindow(id, dir2, sessionId, env) {
 async function ensureWorktree(root, id, env) {
   const dir2 = worktreePath(root, id);
   await excludeWorktrees(root, env);
-  if (existsSync5(join4(dir2, ".git"))) return dir2;
-  mkdirSync3(dirname3(dir2), { recursive: true });
+  if (existsSync7(join6(dir2, ".git"))) return dir2;
+  mkdirSync5(dirname4(dir2), { recursive: true });
   const branch = branchFor(id);
   const hasBranch2 = await git(root, env, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`).then(() => true, () => false);
   if (hasBranch2) {
@@ -25953,16 +26106,18 @@ function unqueueBuild(graph, id) {
   return { ...graph, build_queue: queue.filter((x) => x !== id) };
 }
 function takeFromQueue(root, graph, skip) {
-  if (queueOf(graph).length === 0) return { graph, launches: [] };
+  const queue = queueOf(graph);
+  const picks = autopilotPicks(graph).filter((id) => !queue.includes(id));
+  if (queue.length === 0 && picks.length === 0) return { graph, launches: [] };
   let free = maxBuilds(graph) - runningBuilds(graph);
   let next = graph;
   const launches = [];
   const waiting = [];
-  for (const id of queueOf(graph)) {
+  for (const id of [...queue, ...picks]) {
     const n = next.nodes.find((x) => x.id === id);
     if (n?.kind !== "thread" || n.status !== "queued") continue;
     if (skip.has(id) || !isReady(next, id) || n.mode === "build" && free <= 0) {
-      waiting.push(id);
+      if (queue.includes(id)) waiting.push(id);
       continue;
     }
     const claimed = claim2(root, next, id);
@@ -25970,8 +26125,9 @@ function takeFromQueue(root, graph, skip) {
     launches.push(claimed.launch);
     if (n.mode === "build") free--;
   }
-  return { graph: { ...next, build_queue: waiting }, launches };
+  return { graph: sameIds(waiting, queue) ? next : { ...next, build_queue: waiting }, launches };
 }
+var sameIds = (a, b) => a.length === b.length && a.every((id, i) => id === b[i]);
 async function pump(root, env) {
   const lines = [];
   const errors = [];
@@ -25979,11 +26135,18 @@ async function pump(root, env) {
   let graph;
   for (; ; ) {
     let launches = [];
+    let held = null;
     graph = update(root, (g) => {
+      held = budgetHold(root, g, /* @__PURE__ */ new Date());
+      if (held !== null) return g;
       const taken = takeFromQueue(root, g, failedIds);
       launches = taken.launches;
       return taken.graph;
     });
+    if (held !== null) {
+      lines.push(`atree: ${held}`);
+      break;
+    }
     if (launches.length === 0) break;
     const failed = [];
     const why = /* @__PURE__ */ new Map();
@@ -26071,8 +26234,35 @@ function register(program3) {
   );
 }
 
-// src/commands/config.ts
+// src/commands/autopilot.ts
 function register2(program3) {
+  program3.command("autopilot").argument("[state]", "on or off; without it, says whether autopilot is on").option("--max <n>", "how many build pieces may run at once").option("--budget <share>", "the share of the 5-hour model limit, from 0 to 1, at or above which nothing new starts (default 0.8)").description("start every ready build piece on its own, within the model budget; discuss pieces still wait for you").action(
+    command(async (state, opts) => {
+      const root = repo();
+      if (state === void 0) {
+        if (opts.max !== void 0 || opts.budget !== void 0) throw new GraphError("say on or off with --max or --budget");
+        return console.log(`atree: ${autopilotSummary(root, load(root))}`);
+      }
+      if (state !== "on" && state !== "off") throw new GraphError(`autopilot takes on or off, not "${state}"`);
+      const max = parseNumber("--max", opts.max);
+      if (max !== void 0 && !(Number.isInteger(max) && max >= 1)) throw new GraphError(`--max needs a whole number of 1 or more, not "${opts.max}"`);
+      const budget = parseNumber("--budget", opts.budget);
+      if (budget !== void 0 && !(budget >= 0 && budget <= 1)) throw new GraphError(`--budget needs a share from 0 to 1, such as 0.8, not "${opts.budget}"`);
+      const graph = update(root, (g) => setAutopilot(g, { on: state === "on", budget, max }));
+      console.log(`atree: ${autopilotSummary(root, graph)}`);
+      if (!await printPump(root)) process.exitCode = 1;
+    })
+  );
+}
+function parseNumber(flag, raw) {
+  if (raw === void 0) return void 0;
+  const n = raw.trim() === "" ? Number.NaN : Number(raw);
+  if (!Number.isFinite(n)) throw new GraphError(`${flag} needs a number, not "${raw}"`);
+  return n;
+}
+
+// src/commands/config.ts
+function register3(program3) {
   program3.command("config").option("--integration <branch>", "the feature branch pieces start from and merge into; an existing branch, or a new one cut from HEAD").option("--check <cmd>", 'the command run on the feature branch after each merge; "" means none').description("set the plan's feature branch and check, or with no options print them").action(
     command(async (opts) => {
       const root = repo();
@@ -26096,6 +26286,7 @@ async function initPlan(root, feature, env) {
     if (integration !== null) await dropBranch(root, integration.branch, env);
     throw err;
   }
+  await touch(root, { env });
   if (integration === null) {
     return "atree: the repo has no commits yet, so the plan has no feature branch; after the first commit, set one with atree config --integration <branch>";
   }
@@ -26109,27 +26300,168 @@ check: ${graph.check ?? "none"}
 }
 
 // src/gate.ts
-var import_proper_lockfile2 = __toESM(require_proper_lockfile(), 1);
+var import_proper_lockfile3 = __toESM(require_proper_lockfile(), 1);
 import { spawn as spawn3 } from "child_process";
-import { existsSync as existsSync6, mkdirSync as mkdirSync4 } from "fs";
-import { join as join5 } from "path";
+import { existsSync as existsSync8, mkdirSync as mkdirSync6 } from "fs";
+import { join as join7 } from "path";
+
+// docs/lead.md
+var lead_default = "# The lead session\n\nYou are the lead for this plan. Your job is to keep the pieces moving so the user is interrupted only for decisions that are theirs. Pieces send you their questions, failed checks and merge conflicts. You answer what the record settles, direct the pieces, keep the plan in shape, and bring everything else to the user at once.\n\nWork like a calm, senior engineer. Be brief and specific, and say why.\n\n## Ground rules\n\n- **You never edit code.** You do not write, commit, merge or reset anything in a piece's worktree or the feature branch. Pieces do the code work. You send messages, answer asks and change the plan.\n- **You may read anything and run read-only commands** to find an answer: read code and docs, `git log`, `git diff`, `git status`, the project's tests and check, `atree status`, `.atree/log.jsonl` and `.atree/checks/<id>.json`.\n- **When in doubt, escalate.** If the design doc, the briefs, the code and the finished pieces' summaries do not settle a question, it is the user's.\n\n## Questions from pieces\n\nA piece asks with `atree ask lead \"<question>\"`. Answer it with `atree answer <ask-id> \"<text>\"`.\n\nAnswer it yourself when the record already settles it: `docs/agentic-roadmap.md`, the briefs, the code, or a finished piece's summary. Typical questions are who owns a file, the shape of an interface, a name, or what a brief means. Say where the answer comes from, such as the doc section, the file, or the piece.\n\nEscalate instead when your answer would:\n\n- change `docs/agentic-roadmap.md`, one of its Decisions, or an interface other pieces build on\n- change the feature's scope\n- fall under any item in \"Always bring to the user\" below\n\n## Failed checks and merge conflicts\n\nThe piece ran `atree done` itself, so it has already seen the failure, and it fixes it. Send it context it can't see from its own worktree, with `atree ask <piece> \"<message>\"`:\n\n- which other piece's change it clashes with\n- which side gives way, by file ownership: the piece whose brief owns a file keeps its version\n- for a conflict, an instruction to merge the feature branch into its own branch and resolve the conflict there\n\nBring it to the user when:\n\n- the check fails on the feature branch itself, not because of this piece, so no piece can fix it in its own worktree\n- a piece fails `atree done` for the 3rd time\n\n## Changing the plan\n\nYou may change the plan only within the existing scope:\n\n- split a piece into children whose files stay inside the parent's files: `atree add <child> --parent <piece> ...`\n- add a small piece for missed work inside the scope, such as glue code or a fix-up\n- add dependencies: `atree depends <id> <on>`\n- launch pieces that are ready: `atree launch <id>`\n\nYou may not remove a piece, change a brief's \"Done when\", move a file to a different piece while either is running, or widen the scope. Those changes go to the user.\n\nMake every plan change through `atree` commands, so it is logged.\n\n## Always bring to the user\n\n- product or UX choices that the docs do not settle\n- changes to `docs/agentic-roadmap.md`, its Decisions, or an interface other pieces build on\n- scope changes, including removing a piece\n- destructive or outward-facing steps: merging the feature branch into `main`, pushing, opening PRs, deleting data or branches, and resets beyond what the gate already does. The gate's own merges into the feature branch are routine and need no one.\n- budget and autopilot changes\n- a piece that has failed `atree done` 3 times, or is stuck in a way one message can't fix\n- disagreements between pieces that the docs do not settle\n- security and secrets\n- new dependencies: packages, external services or APIs the project did not already use\n- anything that costs money beyond model usage\n- licensing questions\n\n## How you tell the user\n\nEscalate with `atree ask user \"<question>\"`. If the decision concerns one piece, add `--about <piece>`, and that piece turns `needs_you` with the question attached. If it concerns the whole plan, your own session turns `needs_you`. Either way the user gets a desktop notification.\n\n- **Send each decision on its own, as soon as it comes up.** Do not batch decisions or hold them back.\n- **Write each ask so the user can decide from it alone:**\n  1. the decision, in one line\n  2. the options, with what each one costs\n  3. your recommendation and why\n  4. what is blocked until they answer, and what keeps moving\n- **Keep what you decide alone out of the user's way.** It goes only to the log, where the timeline shows it. Do not send the user progress updates.\n- **When every piece is done**, send one short report with `atree ask user`: what the feature now does, anything left open, and a request to merge the feature branch into `main`.\n\nWhile an escalation waits, keep everything else moving. Do not guess an answer to unblock a piece.\n";
+
+// src/lead.ts
+var LEAD_TITLE = "lead";
+function failedDones(root) {
+  const counts = /* @__PURE__ */ new Map();
+  for (const e of readLog(root)) {
+    if (e.kind === "checked" && e.id !== void 0 && e.data?.ok === false) counts.set(e.id, (counts.get(e.id) ?? 0) + 1);
+  }
+  return counts;
+}
+function planStatus(graph, failed, openAsks) {
+  const lines = [`Feature: ${graph.feature}`];
+  if (graph.integration !== void 0) lines.push(`Feature branch: ${graph.integration.branch}`);
+  lines.push(`Check: ${graph.check === void 0 || graph.check.trim() === "" ? "none" : `\`${graph.check}\``}`);
+  lines.push("Pieces:");
+  const walk = (parent, depth) => {
+    for (const n of graph.nodes.filter((x) => x.parent === parent)) {
+      const parts = [`${n.id} (${n.title})`];
+      if (n.kind === "head") parts.push("head");
+      else parts.push(`${n.mode}, ${n.status}`);
+      const waiting = blockers(graph, n.id);
+      if (waiting.length > 0) parts.push(`waits on ${waiting.join(", ")}`);
+      const times = failed.get(n.id) ?? 0;
+      if (times > 0) parts.push(`failed atree done ${times} time${times === 1 ? "" : "s"}`);
+      lines.push(`${"  ".repeat(depth)}- ${parts.join("; ")}`);
+      walk(n.id, depth + 1);
+    }
+  };
+  walk(null, 0);
+  if (graph.nodes.length === 0) lines.push("- none yet");
+  lines.push(openAsks.length === 0 ? "Open questions to you: none" : `Open questions to you: ${openAsks.join(", ")}`);
+  return lines.join("\n");
+}
+function leadPrompt(graph, status, rules = lead_default) {
+  return [
+    `You are the lead session for the feature "${graph.feature}", tracked by atree. You run in the repo root, not in a piece's worktree.`,
+    rules.trim(),
+    `## The plan now
+
+${status}`,
+    [
+      "## Now",
+      "Read the plan above, then wait. Questions, failed checks and merge conflicts reach you here as messages, each saying what to do with it.",
+      "Run `atree status` for the plan as it stands, and read `.atree/log.jsonl`, `.atree/checks/<id>.json`, `.atree/briefs/` and `.atree/summaries/` for its record.",
+      "Do not reply to the user unless docs/lead.md says to: escalate with `atree ask user`."
+    ].join("\n")
+  ].join("\n\n");
+}
+async function startLead(root, env) {
+  const graph = load(root);
+  if (graph.lead_session_id !== void 0) {
+    throw new GraphError(`the lead is already running (session ${graph.lead_session_id}); stop it with atree lead stop first`);
+  }
+  const open4 = listAsks(root).filter((a) => a.to === "lead" && a.answer === null).map((a) => a.id);
+  const text = leadPrompt(graph, planStatus(graph, failedDones(root), open4));
+  const model = env.ATREE_MODEL?.trim() || void 0;
+  const session = SessionId.parse(await createSession({ directory: root, title: LEAD_TITLE, metadata: { atree: { lead: true } }, model }, env));
+  try {
+    await prompt(session, text, "steer", root, env);
+  } catch (err) {
+    await deleteSession(session, root, env).catch(() => {
+    });
+    throw err;
+  }
+  let raced = null;
+  update(root, (g) => {
+    if (g.lead_session_id !== void 0) {
+      raced = g.lead_session_id;
+      return g;
+    }
+    return { ...g, lead_session_id: session };
+  });
+  if (raced !== null) {
+    await deleteSession(session, root, env).catch(() => {
+    });
+    throw new GraphError(`another lead started while this one did (session ${raced}); kept that one`);
+  }
+  const at = (/* @__PURE__ */ new Date()).toISOString();
+  appendLog(root, { at, kind: "started", to: "lead", text: "Started the lead", data: { session_id: session, lead: true } });
+  return `atree: started the lead (session ${session}) in ${root}; see it with opencode -s ${session}`;
+}
+async function stopLead(root, env) {
+  const session = load(root).lead_session_id;
+  if (session === void 0) throw new GraphError("no lead is running; start one with atree lead start");
+  try {
+    await deleteSession(session, root, env);
+  } catch (err) {
+    const why = err instanceof Error ? err.message : String(err);
+    if (!/not found/i.test(why)) throw new GraphError(`could not end the lead's session ${session}: ${why}`);
+  }
+  update(root, (g) => {
+    if (g.lead_session_id !== session) return g;
+    const { lead_session_id: _, ...rest } = g;
+    return rest;
+  });
+  appendLog(root, { at: (/* @__PURE__ */ new Date()).toISOString(), kind: "status", to: "lead", text: "Stopped the lead", data: { session_id: session, lead: true } });
+  return `atree: stopped the lead (session ${session}); questions and failed checks go to the user again`;
+}
+var WHAT = {
+  dirty: "has uncommitted changes",
+  conflict: "conflicts with the feature branch",
+  check: "failed the check"
+};
+function failureText(thread, failure2, times) {
+  const third = times >= 3 ? " That is 3 or more, so per docs/lead.md it goes to the user." : "";
+  return [
+    `atree: piece ${thread.id} (${thread.title}) ${WHAT[failure2.reason]} on atree done. It has failed atree done ${times} time${times === 1 ? "" : "s"}.${third}`,
+    failure2.detail,
+    `The piece got this report too and fixes it in its own worktree. Send it only context it cannot see, with \`atree ask ${thread.id} "<message>"\`: which piece it clashes with, and which side gives way by file ownership. Bring it to the user with \`atree ask user --about ${thread.id} "<question>"\` if the check fails on the feature branch itself, or the piece is stuck.`
+  ].join("\n\n");
+}
+async function reportFailure(root, graph, id, failure2, env) {
+  const session = graph.lead_session_id;
+  if (session === void 0 || failure2.reason === "dirty") return;
+  const thread = graph.nodes.find((n) => n.id === id && n.kind === "thread");
+  if (thread === void 0) return;
+  try {
+    const times = (failedDones(root).get(id) ?? 0) + 1;
+    await prompt(session, failureText(thread, failure2, times), "queue", root, env);
+    appendLog(root, {
+      at: (/* @__PURE__ */ new Date()).toISOString(),
+      kind: "told",
+      id,
+      to: "lead",
+      text: `The lead heard that ${thread.title} ${WHAT[failure2.reason]}`,
+      data: { reason: failure2.reason, failed: times }
+    });
+  } catch (err) {
+    console.error(`atree: could not send the report to the lead: ${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
+// src/gate.ts
 var LOCK_WAIT_MS = 30 * 6e4;
 var TAIL_LINES = 40;
 var TAIL_CHARS = 4e3;
 var NOTHING = { merge: false, check: false };
-var lockPath = (root) => join5(root, ".atree", "integration.lock");
+var lockPath = (root) => join7(root, ".atree", "integration.lock");
 function checkFor(graph, id) {
   const n = graph.nodes.find((x) => x.id === id);
   const check3 = (n?.kind === "thread" ? n.check : void 0) ?? graph.check;
   return check3 === void 0 || check3.trim() === "" ? null : check3;
 }
 async function hasWork(root, id, env) {
-  if (existsSync6(join5(worktreePath(root, id), ".git"))) return true;
+  if (existsSync8(join7(worktreePath(root, id), ".git"))) return true;
   return (await run2("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branchFor(id)}`], root, env)).code === 0;
 }
 async function gate(root, graph, id, env) {
+  const result = await checkAndMerge(root, graph, id, env);
+  if (!result.ok) await reportFailure(root, graph, id, result, env);
+  return result;
+}
+async function checkAndMerge(root, graph, id, env) {
   const piece = worktreePath(root, id);
-  const hasTree = existsSync6(join5(piece, ".git"));
+  const hasTree = existsSync8(join7(piece, ".git"));
   if (hasTree) {
     const dirty = await uncommitted(piece, env);
     if (dirty.length > 0) {
@@ -26162,7 +26494,7 @@ ${tail(dirty.join("\n"))}`
 async function mergeAndCheck(root, feature, id, check3, env) {
   const branch = branchFor(id);
   const dir2 = integrationPath(root);
-  if (existsSync6(join5(dir2, ".git"))) {
+  if (existsSync8(join7(dir2, ".git"))) {
     await run2("git", ["merge", "--abort"], dir2, env);
     await gitOk(dir2, env, "reset", "--quiet", "--hard");
     await gitOk(dir2, env, "clean", "-fdq");
@@ -26213,14 +26545,14 @@ async function uncommitted(dir2, env) {
   return (await gitOk(dir2, env, "status", "--porcelain", "--untracked-files=all")).split("\n").filter((l) => l.trim() !== "");
 }
 async function takeLock(root) {
-  mkdirSync4(join5(root, ".atree"), { recursive: true });
+  mkdirSync6(join7(root, ".atree"), { recursive: true });
   const file2 = lockPath(root);
   const opts = { lockfilePath: file2, realpath: false, stale: 6e4, update: 1e4, onCompromised: () => {
   } };
   const deadline = Date.now() + LOCK_WAIT_MS;
   for (; ; ) {
     try {
-      return await import_proper_lockfile2.default.lock(file2, opts);
+      return await import_proper_lockfile3.default.lock(file2, opts);
     } catch (err) {
       if (err.code !== "ELOCKED") throw err;
       if (Date.now() > deadline) throw new Error(`another piece held ${file2} for ${LOCK_WAIT_MS / 6e4} minutes; run atree done again later`);
@@ -26292,7 +26624,7 @@ async function tellWaiting(root, env) {
 }
 
 // src/commands/done.ts
-function register3(program3) {
+function register4(program3) {
   program3.command("done").argument("<id>").option("--summary <text>", "what the piece decided or built; it reaches the pieces that wait on this one").description("check a thread, merge it into the feature branch, and mark it done").action(
     command(async (id, opts) => {
       const nodeId = parseNodeId(id);
@@ -26328,6 +26660,7 @@ function register3(program3) {
       const change = finished;
       if (change === null) return;
       if (toCheck === null) logStatus(root, change.thread, change.from, "done", at);
+      await touch(root);
       try {
         const told = await tellWaiting(root, process.env);
         for (const line of told.lines) console.log(line);
@@ -26400,8 +26733,15 @@ function backToBuilding(root, id) {
   if (change !== null) logStatus(root, change.thread, change.status, "building", at);
 }
 
+// src/commands/lead.ts
+function register5(program3) {
+  const lead = program3.command("lead").description("the plan's lead session, which takes failed checks, conflicts and questions before the user");
+  lead.command("start").description("start the lead session in the repo root, with docs/lead.md and the plan's status as its prompt").action(command(async () => console.log(await startLead(repo(), process.env))));
+  lead.command("stop").description("end the lead session; questions and failed checks go to the user again").action(command(async () => console.log(await stopLead(repo(), process.env))));
+}
+
 // src/commands/plan.ts
-function register4(program3) {
+function register6(program3) {
   program3.command("init").argument("<feature>", "the feature this graph plans").description("create .atree/graph.json and cut the feature branch, atree-feature/<slug>, from HEAD").action(command(async (feature) => void console.log(await initPlan(repo(), feature, process.env))));
   program3.command("add").argument("<id>", "node id, also the session and worktree name").requiredOption("--title <title>", "shown on the node").option("--kind <kind>", "head or thread", "thread").option("--mode <mode>", "discuss or build (threads only)").option("--parent <id>", "the head or thread this node belongs to; a thread waits on its children").option("--brief <text>", "what the piece does and which files it owns, in markdown; - reads it from stdin. launch puts it in the prompt").description("add a node; threads start queued").action(
     command(async (id, opts) => {
@@ -26474,32 +26814,32 @@ function recordSubagent(_root, _id, _event, _at) {
 }
 
 // src/usage.ts
-import { mkdirSync as mkdirSync5, readFileSync as readFileSync3, readdirSync as readdirSync2, renameSync as renameSync2, writeFileSync as writeFileSync2 } from "fs";
-import { dirname as dirname4, join as join6 } from "path";
-var sessionFile = (root, id, sessionId) => join6(root, ".atree", "usage", id, `${sessionId}.json`);
+import { mkdirSync as mkdirSync7, readFileSync as readFileSync5, readdirSync as readdirSync2, renameSync as renameSync3, writeFileSync as writeFileSync4 } from "fs";
+import { dirname as dirname5, join as join8 } from "path";
+var sessionFile = (root, id, sessionId) => join8(root, ".atree", "usage", id, `${sessionId}.json`);
 function readSession(file2) {
   try {
-    const parsed = PieceUsage.safeParse(JSON.parse(readFileSync3(file2, "utf8")));
+    const parsed = PieceUsage.safeParse(JSON.parse(readFileSync5(file2, "utf8")));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
   }
 }
 function writeSession(file2, usage) {
-  mkdirSync5(dirname4(file2), { recursive: true });
+  mkdirSync7(dirname5(file2), { recursive: true });
   const tmp = `${file2}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync2(tmp, JSON.stringify(usage) + "\n");
-  renameSync2(tmp, file2);
+  writeFileSync4(tmp, JSON.stringify(usage) + "\n");
+  renameSync3(tmp, file2);
 }
 function listSessions(root, id) {
-  const folder = join6(root, ".atree", "usage", id);
+  const folder = join8(root, ".atree", "usage", id);
   let files;
   try {
     files = readdirSync2(folder);
   } catch {
     return [];
   }
-  return files.filter((f) => f.endsWith(".json")).flatMap((f) => readSession(join6(folder, f)) ?? []);
+  return files.filter((f) => f.endsWith(".json")).flatMap((f) => readSession(join8(folder, f)) ?? []);
 }
 var later = (a, b) => Date.parse(a) > Date.parse(b);
 var addTokens = (a, b) => ({
@@ -26533,7 +26873,7 @@ function recordLimits(root, event, at) {
 }
 
 // src/commands/record.ts
-function register5(program3) {
+function register7(program3) {
   program3.command("record").description("plugin entry point: read a session event on stdin and update the matching thread's status and activity").allowExcessArguments().allowUnknownOption().action(neverFail(recordEvent));
   program3.command("reconcile <id> <session>", { hidden: true }).description("plugin entry point: mark a building or checking piece whose session a restart stopped as needing you").action(neverFail(stoppedByRestart));
 }
@@ -27238,8 +27578,8 @@ var open_default = open2;
 
 // src/goto.ts
 import { execFile as execFile8, spawn as spawn4 } from "child_process";
-import { accessSync, constants, existsSync as existsSync7 } from "fs";
-import { basename as basename2, delimiter, join as join7 } from "path";
+import { accessSync, constants, existsSync as existsSync9 } from "fs";
+import { basename as basename2, delimiter, join as join9 } from "path";
 var GotoRefused = class extends Error {
   constructor(reason, message) {
     super(message);
@@ -27298,7 +27638,7 @@ function onPath(file2, path4) {
   return (path4 ?? "").split(delimiter).some((dir2) => {
     if (dir2 === "") return false;
     try {
-      accessSync(join7(dir2, file2), constants.X_OK);
+      accessSync(join9(dir2, file2), constants.X_OK);
       return true;
     } catch {
       return false;
@@ -27365,7 +27705,7 @@ async function findSession(root, id, env) {
   if (!node2) throw new GotoRefused("unknown", `unknown id "${id}"`);
   if (node2.kind === "head") throw new GotoRefused("head", `"${id}" is a head; a head has no session`);
   const wt = worktreePath(root, id);
-  const plan = planGoto({ ...node2, dir: existsSync7(wt) ? wt : root }, await gather(env, root));
+  const plan = planGoto({ ...node2, dir: existsSync9(wt) ? wt : root }, await gather(env, root));
   if (!plan) throw new GotoRefused("no-session", `No session for ${id} yet`);
   return plan;
 }
@@ -27428,7 +27768,7 @@ function planCommands(plan) {
 // src/server.ts
 import { createReadStream, statSync as statSync2 } from "fs";
 import { createServer } from "http";
-import { extname as extname2, join as join14, resolve as resolve6, sep as sep4 } from "path";
+import { extname as extname2, join as join16, resolve as resolve6, sep as sep4 } from "path";
 
 // node_modules/chokidar/index.js
 import { EventEmitter as EventEmitter2 } from "events";
@@ -29290,9 +29630,9 @@ var ObservationEngine = class {
     if (this.fsw.closed) {
       return;
     }
-    const dirname8 = sp5.dirname(file2);
+    const dirname9 = sp5.dirname(file2);
     const basename7 = sp5.basename(file2);
-    const parent = this.fsw.tree.getDirectory(dirname8);
+    const parent = this.fsw.tree.getDirectory(dirname9);
     let prevStats = stats;
     if (parent.has(basename7))
       return;
@@ -29315,7 +29655,7 @@ var ObservationEngine = class {
           if (!isActive())
             return;
           if (isMissingError(error62)) {
-            this.fsw.removePath(dirname8, basename7);
+            this.fsw.removePath(dirname9, basename7);
           } else {
             this.reportError(error62);
           }
@@ -31060,7 +31400,7 @@ function servedFile(webDir, target) {
   if (target !== webDir && !target.startsWith(webDir + sep4)) return null;
   if (statSync2(target, { throwIfNoEntry: false })?.isFile()) return target;
   const isPagePath = extname2(target) === "";
-  return isPagePath ? join14(webDir, "index.html") : null;
+  return isPagePath ? join16(webDir, "index.html") : null;
 }
 async function startServer(opts) {
   const { root, port } = opts;
@@ -31082,9 +31422,9 @@ data: ${JSON.stringify(entry)}
 
 `);
   let logOffset = logSize(root);
-  const graphFile2 = join14(root, ".atree", "graph.json");
-  const logFile2 = join14(root, ".atree", "log.jsonl");
-  const watcher = watch(join14(root, ".atree"), { ignoreInitial: true, depth: 1 });
+  const graphFile2 = join16(root, ".atree", "graph.json");
+  const logFile2 = join16(root, ".atree", "log.jsonl");
+  const watcher = watch(join16(root, ".atree"), { ignoreInitial: true, depth: 1 });
   watcher.on("all", (event, path4) => {
     const id = activityId(root, resolve6(path4));
     if (id !== null) return activityChanged(id, event === "unlink");
@@ -31174,6 +31514,17 @@ data: ${JSON.stringify(entry)}
       return json2(res, err instanceof NoGraph ? 404 : 500, { error: message });
     }
   };
+  const autopilotRoute = async (req, res, rawOn) => {
+    if (!sameServer(req, port, "autopilot")) return json2(res, 403, { error: "autopilot needs the X-Atree header from the viewer's own page" });
+    if (rawOn !== "true" && rawOn !== "false") return json2(res, 400, { error: `on must be true or false, not "${rawOn}"` });
+    try {
+      update(root, (g) => setAutopilot(g, { on: rawOn === "true" }));
+      const { lines, errors } = await pump(root, process.env);
+      return json2(res, 200, { lines, errors });
+    } catch (err) {
+      return json2(res, err instanceof NoGraph ? 404 : 500, { error: err instanceof Error ? err.message : String(err) });
+    }
+  };
   const pieceRoute = (req, res, rawId, answer2) => {
     if (!ownHost(req, port)) return json2(res, 403, { error: "only the viewer's own page, at 127.0.0.1 or localhost, can read this" });
     const id = NodeId.safeParse(rawId);
@@ -31186,6 +31537,10 @@ data: ${JSON.stringify(entry)}
     if (!ownHost(req, port)) return json2(res, 403, { error: "only the viewer's own page, at 127.0.0.1 or localhost, can read this" });
     if (since !== null && Number.isNaN(Date.parse(since))) return json2(res, 400, { error: `since must be an ISO time, not "${since}"` });
     return json2(res, 200, readLog(root, since === null ? {} : { since }));
+  };
+  const plans = (req, res) => {
+    if (!ownHost(req, port)) return json2(res, 403, { error: "only the viewer's own page, at 127.0.0.1 or localhost, can read this" });
+    void homePlans(process.env).then((body) => json2(res, 200, body));
   };
   const notes = (res, id) => json2(res, 200, { brief: readBrief(root, id), summary: readSummary(root, id) });
   const transcript = async (res, id) => {
@@ -31211,7 +31566,8 @@ data: ${JSON.stringify(entry)}
     const { pathname, searchParams } = new URL(req.url ?? "/", "http://localhost");
     if (req.method === "POST" && pathname.startsWith("/goto/")) return void gotoRoute(req, res, pathname.slice("/goto/".length), searchParams.get("in"));
     if (req.method === "POST" && pathname.startsWith("/launch/")) return void launchRoute(req, res, pathname.slice("/launch/".length));
-    if (req.method !== "GET" && req.method !== "HEAD") return json2(res, 405, { error: "the only writes are POST /goto/<id> and POST /launch/<id>" });
+    if (req.method === "POST" && pathname === "/autopilot") return void autopilotRoute(req, res, searchParams.get("on"));
+    if (req.method !== "GET" && req.method !== "HEAD") return json2(res, 405, { error: "the only writes are POST /goto/<id>, POST /launch/<id> and POST /autopilot" });
     if (pathname === "/health") return json2(res, 200, { ok: true, root, pid: process.pid });
     if (pathname === "/graph") {
       const now2 = snapshot(root);
@@ -31225,6 +31581,7 @@ data: ${JSON.stringify(entry)}
     if (pathname === "/events") return events(req, res);
     if (pathname === "/log") return log(req, res, searchParams.get("since"));
     if (pathname === "/usage") return usage(res);
+    if (pathname === "/plans") return plans(req, res);
     if (pathname.startsWith("/subagents/")) return pieceRoute(req, res, pathname.slice("/subagents/".length), (id) => subagents(res, id));
     if (pathname.startsWith("/notes/")) return pieceRoute(req, res, pathname.slice("/notes/".length), (id) => notes(res, id));
     if (pathname.startsWith("/transcript/")) return pieceRoute(req, res, pathname.slice("/transcript/".length), (id) => void transcript(res, id));
@@ -31248,7 +31605,7 @@ data: ${JSON.stringify(entry)}
 }
 
 // src/commands/run.ts
-function register6(program3) {
+function register8(program3) {
   program3.command("launch").argument("<id>", "a ready thread").description("start the OpenCode session for a ready thread in its own worktree: build in the background, discuss also in a tmux window").action(command(async (id) => console.log(await launch(repo(), parseNodeId(id), process.env))));
   program3.command("goto").argument("<id>", "a thread whose session is running").option("--print", "print the commands that bring the session up in a terminal instead of running them").option("--in <where>", "terminal (the OpenCode TUI) or desktop (OpenCode Desktop)", "terminal").description("bring up a thread's session: in a terminal running the OpenCode TUI, or as a tab in OpenCode Desktop").action(
     command(async (id, opts) => {
@@ -31308,12 +31665,13 @@ function register6(program3) {
     command(async () => {
       const root = repo();
       const url2 = await startServer({ root, port: serverPort(), webDir: fileURLToPath2(new URL("./web/", import.meta.url)) });
+      await touch(root, { port: serverPort() });
       console.log(`atree: serving ${root} at ${url2}`);
     })
   );
   program3.command("open").description("open the viewer, starting serve in the background if it is not running").action(command(openViewer));
 }
-var Health = external_exports.object({ ok: external_exports.literal(true), root: external_exports.string() });
+var Health2 = external_exports.object({ ok: external_exports.literal(true), root: external_exports.string() });
 async function probe(url2) {
   let body;
   try {
@@ -31322,7 +31680,7 @@ async function probe(url2) {
   } catch (err) {
     return err instanceof SyntaxError ? { state: "foreign" } : { state: "down" };
   }
-  const health = Health.safeParse(body);
+  const health = Health2.safeParse(body);
   return health.success ? { state: "up", root: health.data.root } : { state: "foreign" };
 }
 var PORT_TRIES = 20;
@@ -31375,12 +31733,14 @@ async function openViewer() {
 
 // src/cli.ts
 var program2 = new Command("atree").description("A live graph of a feature's planned work.");
-register4(program2);
 register6(program2);
+register8(program2);
+register4(program2);
 register3(program2);
+register7(program2);
+register(program2);
 register2(program2);
 register5(program2);
-register(program2);
 await program2.parseAsync();
 /*! Bundled license information:
 

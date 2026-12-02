@@ -4997,13 +4997,14 @@ function useColor() {
 // node_modules/commander/index.js
 var program = new Command();
 
-// src/integration.ts
-import { execFile } from "child_process";
-import { appendFileSync as appendFileSync2, existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync2 } from "fs";
-import { dirname as dirname2, isAbsolute, join as join2 } from "path";
+// src/ask.ts
+import { randomBytes } from "crypto";
+import { existsSync as existsSync3, realpathSync as realpathSync3 } from "fs";
+import { isAbsolute as isAbsolute2, relative as relative2 } from "path";
 
-// src/opencode.ts
-import { spawn } from "child_process";
+// src/hooks.ts
+import { existsSync, realpathSync } from "fs";
+import { isAbsolute, join, relative, sep } from "path";
 
 // node_modules/zod/v4/classic/external.js
 var external_exports = {};
@@ -10082,26 +10083,26 @@ function isRecursive(inst, stack, resolve7) {
   let result = NONE;
   const check2 = (child) => {
     if (result !== PROVEN && child?._zod) {
-      const answer = isRecursive(child, stack, resolve7);
-      if (answer > result)
-        result = answer;
+      const answer2 = isRecursive(child, stack, resolve7);
+      if (answer2 > result)
+        result = answer2;
     }
   };
   const shape = (sh, spread) => {
-    let answer = NONE;
+    let answer2 = NONE;
     for (const key of Reflect.ownKeys(sh)) {
       const desc = Object.getOwnPropertyDescriptor(sh, key);
       if (spread && !desc.enumerable)
         continue;
       const child = desc.get ? ASSUMED : desc.value?._zod ? isRecursive(desc.value, stack, resolve7) : NONE;
-      if (child > answer)
-        answer = child;
+      if (child > answer2)
+        answer2 = child;
     }
-    return answer;
+    return answer2;
   };
-  const merge2 = (answer) => {
-    if (answer > result)
-      result = answer;
+  const merge2 = (answer2) => {
+    if (answer2 > result)
+      result = answer2;
   };
   const def = inst._zod.def;
   const kind = def.type;
@@ -10204,10 +10205,10 @@ function isRecursive(inst, stack, resolve7) {
   stack.delete(inst);
   return settle(inst, result);
 }
-function settle(inst, answer) {
-  if (answer !== ASSUMED)
-    recursive.set(inst, answer === PROVEN);
-  return answer;
+function settle(inst, answer2) {
+  if (answer2 !== ASSUMED)
+    recursive.set(inst, answer2 === PROVEN);
+  return answer2;
 }
 function isRecursiveSchema(inst) {
   return isRecursive(inst, /* @__PURE__ */ new Set(), true) !== NONE;
@@ -24722,96 +24723,6 @@ function date4(params) {
   return _coercedDate(ZodDate, params);
 }
 
-// src/opencode.ts
-var API_TIMEOUT_MS = 3e4;
-var EXIT_GRACE_MS = 200;
-var OpenCodeError = class extends Error {
-  name = "OpenCodeError";
-};
-var NESTING = /* @__PURE__ */ new Set(["TMUX", "TMUX_PANE", "OPENCODE_SESSION_ID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]);
-function cleanEnv(env) {
-  return Object.fromEntries(Object.entries(env).filter(([k]) => !NESTING.has(k)));
-}
-function api(method, path4, data, cwd, env) {
-  const args = ["api", method, path4, ...data === void 0 ? [] : ["--data", JSON.stringify(data)]];
-  return new Promise((resolve7, reject) => {
-    const child = spawn("opencode", args, { cwd, env: cleanEnv(env), stdio: ["ignore", "pipe", "pipe"] });
-    let out = "";
-    let err = "";
-    child.stdout.on("data", (c) => out += c.toString());
-    child.stderr.on("data", (c) => err += c.toString());
-    const timer = setTimeout(() => child.kill(), API_TIMEOUT_MS);
-    child.once("error", (e) => {
-      clearTimeout(timer);
-      reject(new OpenCodeError(`could not run opencode: ${e.message}`));
-    });
-    child.once("exit", (code, signal) => {
-      clearTimeout(timer);
-      let settled = false;
-      const once = () => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(grace);
-        child.stdout.destroy();
-        child.stderr.destroy();
-        settle2(code, signal);
-      };
-      const grace = setTimeout(once, EXIT_GRACE_MS);
-      child.once("close", once);
-    });
-    const settle2 = (code, signal) => {
-      if (code === 0) {
-        try {
-          return resolve7(out.trim() === "" ? null : JSON.parse(out));
-        } catch {
-          return reject(new OpenCodeError(`opencode api ${method} ${path4} printed something that is not JSON`));
-        }
-      }
-      if (signal === "SIGTERM") return reject(new OpenCodeError(`opencode api ${method} ${path4} did not answer within ${API_TIMEOUT_MS / 1e3}s`));
-      reject(new OpenCodeError(`opencode api ${method} ${path4} failed: ${serviceMessage(out, err)}`));
-    };
-  });
-}
-function serviceMessage(out, err) {
-  for (const text of [out, err]) {
-    const line = text.trim().split("\n")[0] ?? "";
-    try {
-      const body = JSON.parse(line);
-      if (typeof body.message === "string") return body.message.split("\n")[0];
-    } catch {
-    }
-  }
-  return (err.trim() || out.trim()).split("\n").at(-1) || "no message";
-}
-var Created = external_exports.object({ data: external_exports.object({ id: external_exports.string() }) });
-function modelRef(spec) {
-  const m = /^([^/\s]+)\/([^#\s]+)(?:#(\S+))?$/.exec(spec.trim());
-  if (!m) throw new OpenCodeError(`ATREE_MODEL must look like provider/model, as opencode models lists it, not "${spec}"`);
-  return { providerID: m[1], id: m[2], ...m[3] ? { variant: m[3] } : {} };
-}
-async function createSession(s, env) {
-  const body = {
-    title: s.title,
-    location: { directory: s.directory },
-    metadata: s.metadata,
-    ...s.model ? { model: modelRef(s.model) } : {}
-  };
-  const created = Created.safeParse(await api("post", "/api/session", body, s.directory, env));
-  if (!created.success) throw new OpenCodeError("the service created a session but did not say its id");
-  return created.data.data.id;
-}
-async function prompt(sessionId, text, delivery, cwd, env) {
-  await api("post", `/api/session/${encodeURIComponent(sessionId)}/prompt`, { text, delivery }, cwd, env);
-}
-async function deleteSession(sessionId, cwd, env) {
-  await api("delete", `/api/session/${encodeURIComponent(sessionId)}`, void 0, cwd, env);
-}
-async function messages(sessionId, limit, cwd, env) {
-  const body = await api("get", `/api/session/${encodeURIComponent(sessionId)}/message?limit=${limit}&order=desc`, void 0, cwd, env);
-  const data = body?.data;
-  return Array.isArray(data) ? data : [];
-}
-
 // src/schema.ts
 var NodeId = external_exports.string().regex(/^[a-z0-9][a-z0-9-]*$/, "ids are lowercase slugs: letters, digits and hyphens").brand();
 var SessionId = external_exports.string().regex(/^(ses_[A-Za-z0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/, "an OpenCode session id, ses_ then letters and digits").brand();
@@ -24887,8 +24798,11 @@ var Subagents = external_exports.array(Subagent);
 var AskId = external_exports.string().regex(/^[a-z0-9][a-z0-9-]*$/, "ask ids are lowercase slugs: letters, digits and hyphens").brand();
 var Ask = external_exports.object({
   id: AskId,
-  from: NodeId,
+  /** The piece or the lead session that asked. */
+  from: external_exports.union([external_exports.literal("lead"), NodeId]),
   to: Recipient,
+  /** When the lead asks the user about a piece: that piece, which then needs the user. */
+  about: NodeId.optional(),
   question: external_exports.string(),
   at: external_exports.iso.datetime(),
   answer: external_exports.object({ text: external_exports.string(), at: external_exports.iso.datetime() }).nullable()
@@ -25060,7 +24974,9 @@ function isReady(graph, id) {
   const n = findNode(graph, id);
   return n.kind === "thread" && n.status === "queued" && blockers(graph, id).length === 0;
 }
+var RESERVED_IDS = /* @__PURE__ */ new Set(["lead", "user"]);
 function newNode(input2, now2) {
+  if (RESERVED_IDS.has(input2.id)) throw new GraphError(`"${input2.id}" is reserved: atree ask uses it for the ${input2.id}; pick another id`);
   const base = { id: input2.id, title: input2.title, parent: input2.parent ?? null, depends_on: [], updated_at: now2 };
   let raw;
   if (input2.kind === "head") {
@@ -25101,358 +25017,10 @@ function replaceNode(graph, node2) {
   return { ...graph, nodes: graph.nodes.map((n) => n.id === node2.id ? node2 : n) };
 }
 
-// src/store.ts
-var import_proper_lockfile = __toESM(require_proper_lockfile(), 1);
-import { execFileSync } from "child_process";
-import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
-import { basename, dirname, join } from "path";
-var NotARepo = class extends Error {
-  name = "NotARepo";
-};
-var NoGraph = class extends Error {
-  name = "NoGraph";
-};
-function findRepoRoot(cwd) {
-  let commonDir;
-  try {
-    commonDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
-      cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"]
-    }).trim();
-  } catch {
-    throw new NotARepo(`not inside a git repository: ${cwd}`);
-  }
-  return realpathSync(dirname(commonDir));
-}
-var dir = (root) => join(root, ".atree");
-var graphFile = (root) => join(dir(root), "graph.json");
-var noteFile = (root, note, id) => join(dir(root), note, `${id}.md`);
-function load(root) {
-  let text;
-  try {
-    text = readFileSync(graphFile(root), "utf8");
-  } catch {
-    throw new NoGraph(`no graph at ${graphFile(root)}; run atree init first`);
-  }
-  let raw;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    throw new GraphError(`${graphFile(root)} is not valid JSON`);
-  }
-  return parseGraph(raw);
-}
-function init(root, feature, integration) {
-  mkdirSync(dir(root), { recursive: true });
-  return withLock(graphLock(root), () => {
-    if (existsSync(graphFile(root))) throw new GraphError(`${graphFile(root)} already exists`);
-    const graph = parseGraph({ version: 1, feature, nodes: [], ...integration === void 0 ? {} : { integration } });
-    write(root, graph);
-    return graph;
-  });
-}
-function update(root, fn) {
-  if (!existsSync(graphFile(root))) throw new NoGraph(`no graph at ${graphFile(root)}; run atree init first`);
-  return withLock(graphLock(root), () => {
-    const before = load(root);
-    const after = parseGraph(fn(before));
-    if (JSON.stringify(after) === JSON.stringify(before)) return before;
-    write(root, after);
-    return after;
-  });
-}
-function write(root, graph) {
-  writeThenRename(graphFile(root), JSON.stringify(graph, null, 2) + "\n");
-}
-function writeNote(root, note, id, text) {
-  mkdirSync(dirname(noteFile(root, note, id)), { recursive: true });
-  writeThenRename(noteFile(root, note, id), text.trim() + "\n");
-}
-function readNote(root, note, id) {
-  return existsSync(noteFile(root, note, id)) ? readFileSync(noteFile(root, note, id), "utf8").trim() : null;
-}
-var writeBrief = (root, id, text) => writeNote(root, "briefs", id, text);
-var readBrief = (root, id) => readNote(root, "briefs", id);
-var writeSummary = (root, id, text) => writeNote(root, "summaries", id, text);
-var readSummary = (root, id) => readNote(root, "summaries", id);
-var toldDir = (root) => join(dir(root), "told");
-var toldFile = (root, id) => join(toldDir(root), `${id}.json`);
-var toldLock = (root, id) => join(toldDir(root), `${id}.lock`);
-function readTold(root, id) {
-  let raw;
-  try {
-    raw = JSON.parse(readFileSync(toldFile(root, id), "utf8"));
-  } catch {
-    return [];
-  }
-  const parsed = NodeId.array().safeParse(raw);
-  return parsed.success ? parsed.data : [];
-}
-function writeTold(root, id, told) {
-  mkdirSync(toldDir(root), { recursive: true });
-  withLock(toldLock(root, id), () => writeThenRename(toldFile(root, id), JSON.stringify(told) + "\n"));
-}
-function tell(root, id, done) {
-  mkdirSync(toldDir(root), { recursive: true });
-  return withLock(toldLock(root, id), () => {
-    const told = readTold(root, id);
-    const fresh = done.filter((d) => !told.includes(d));
-    if (fresh.length > 0) writeThenRename(toldFile(root, id), JSON.stringify([...told, ...fresh]) + "\n");
-    return fresh;
-  });
-}
-function untell(root, id, ids) {
-  mkdirSync(toldDir(root), { recursive: true });
-  withLock(toldLock(root, id), () => {
-    const told = readTold(root, id);
-    writeThenRename(toldFile(root, id), JSON.stringify(told.filter((t) => !ids.includes(t))) + "\n");
-  });
-}
-var activityDir = (root) => join(dir(root), "activity");
-var activityFile = (root, id) => join(activityDir(root), `${id}.json`);
-function writeActivity(root, id, activity) {
-  mkdirSync(activityDir(root), { recursive: true });
-  withLock(join(activityDir(root), `${id}.lock`), () => {
-    const stored = loadActivity(root, id);
-    if (stored !== null && Date.parse(stored.at) > Date.parse(activity.at)) return;
-    writeThenRename(activityFile(root, id), JSON.stringify(activity) + "\n");
-  });
-}
-function activityId(root, path4) {
-  if (dirname(path4) !== activityDir(root) || !path4.endsWith(".json")) return null;
-  const id = NodeId.safeParse(basename(path4, ".json"));
-  return id.success ? id.data : null;
-}
-function loadActivity(root, id) {
-  let raw;
-  try {
-    raw = JSON.parse(readFileSync(activityFile(root, id), "utf8"));
-  } catch {
-    return null;
-  }
-  const parsed = Activity.safeParse(raw);
-  return parsed.success ? parsed.data : null;
-}
-function listActivity(root) {
-  const files = existsSync(activityDir(root)) ? readdirSync(activityDir(root)) : [];
-  return files.flatMap((f) => {
-    const id = activityId(root, join(activityDir(root), f));
-    const activity = id && loadActivity(root, id);
-    return id && activity ? [{ id, activity }] : [];
-  });
-}
-var logFile = (root) => join(dir(root), "log.jsonl");
-function appendLog(root, entry) {
-  mkdirSync(dir(root), { recursive: true });
-  appendFileSync(logFile(root), JSON.stringify(LogEntry.parse(entry)) + "\n");
-}
-function readLog(root, opts = {}) {
-  let text;
-  try {
-    text = readFileSync(logFile(root), "utf8");
-  } catch {
-    return [];
-  }
-  const after = opts.since === void 0 ? null : Date.parse(opts.since);
-  return parseLog(text).filter((e) => after === null || Number.isNaN(after) || Date.parse(e.at) > after);
-}
-function readLogFrom(root, offset) {
-  let fd;
-  try {
-    fd = openSync(logFile(root), "r");
-  } catch {
-    return { entries: [], offset: 0 };
-  }
-  try {
-    const size = fstatSync(fd).size;
-    const from = size < offset ? 0 : offset;
-    if (size === from) return { entries: [], offset: from };
-    const buf = Buffer.alloc(size - from);
-    readSync(fd, buf, 0, buf.length, from);
-    const end = buf.lastIndexOf(10);
-    if (end === -1) return { entries: [], offset: from };
-    return { entries: parseLog(buf.subarray(0, end + 1).toString("utf8")), offset: from + end + 1 };
-  } finally {
-    closeSync(fd);
-  }
-}
-function logSize(root) {
-  return statSync(logFile(root), { throwIfNoEntry: false })?.size ?? 0;
-}
-function parseLog(text) {
-  return text.split("\n").flatMap((line) => {
-    if (line.trim() === "") return [];
-    try {
-      const parsed = LogEntry.safeParse(JSON.parse(line));
-      return parsed.success ? [parsed.data] : [];
-    } catch {
-      return [];
-    }
-  });
-}
-var STATUS_WORDS = {
-  queued: "is back in the queue",
-  building: "is building",
-  needs_you: "needs you",
-  checking: "is being checked",
-  done: "is done"
-};
-function logStatus(root, thread, from, to, at) {
-  appendLog(root, { at, kind: "status", id: thread.id, text: `${thread.title} ${STATUS_WORDS[to]}`, data: { from, to } });
-}
-var pieceNoteFile = (root, note, id) => join(dir(root), note, `${id}.json`);
-function writeJson(file2, value) {
-  mkdirSync(dirname(file2), { recursive: true });
-  writeThenRename(file2, JSON.stringify(value) + "\n");
-}
-function readJson(file2, schema) {
-  let raw;
-  try {
-    raw = JSON.parse(readFileSync(file2, "utf8"));
-  } catch {
-    return null;
-  }
-  const parsed = schema.safeParse(raw);
-  return parsed.success ? parsed.data : null;
-}
-function listPieceNotes(root, note) {
-  const folder = join(dir(root), note);
-  const files = existsSync(folder) ? readdirSync(folder) : [];
-  return files.flatMap((f) => {
-    if (!f.endsWith(".json")) return [];
-    const id = NodeId.safeParse(basename(f, ".json"));
-    return id.success ? [id.data] : [];
-  });
-}
-var writePieceUsage = (root, id, usage) => writeJson(pieceNoteFile(root, "usage", id), PieceUsage.parse(usage));
-var readPieceUsage = (root, id) => readJson(pieceNoteFile(root, "usage", id), PieceUsage);
-function listPieceUsage(root) {
-  return listPieceNotes(root, "usage").flatMap((id) => {
-    const usage = readPieceUsage(root, id);
-    return usage === null ? [] : [{ id, usage }];
-  });
-}
-var readSubagents = (root, id) => readJson(pieceNoteFile(root, "subagents", id), Subagents) ?? [];
-var limitsFile = (root) => join(dir(root), "usage.json");
-var writeLimits = (root, limits) => writeJson(limitsFile(root), Limits.parse(limits));
-var readLimits = (root) => readJson(limitsFile(root), Limits);
-function writeThenRename(file2, text) {
-  const tmp = `${file2}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, text);
-  renameSync(tmp, file2);
-}
-var graphLock = (root) => join(dir(root), "graph.lock");
-function withLock(lockfilePath, fn) {
-  const release2 = lockSync(lockfilePath);
-  try {
-    return fn();
-  } finally {
-    release2();
-  }
-}
-function lockSync(lockfilePath) {
-  const opts = { lockfilePath, realpath: false, stale: 1e4 };
-  const deadline = Date.now() + 15e3;
-  for (; ; ) {
-    try {
-      return import_proper_lockfile.default.lockSync(lockfilePath, opts);
-    } catch (err) {
-      if (err.code !== "ELOCKED" || Date.now() > deadline) throw err;
-      sleepSync(5 + Math.random() * 20);
-    }
-  }
-}
-function sleepSync(ms) {
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
-// src/integration.ts
-var PREFIX = "atree-feature/";
-var MAX_SLUG = 50;
-function slugify2(feature) {
-  const slug = feature.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, MAX_SLUG).replace(/^-+|-+$/g, "");
-  return slug === "" ? "feature" : slug;
-}
-async function cutFeatureBranch(root, feature, env) {
-  const base = await headCommit(root, env);
-  if (base === null) return null;
-  const slug = slugify2(feature);
-  for (let n = 1; ; n++) {
-    const branch = `${PREFIX}${slug}${n === 1 ? "" : `-${n}`}`;
-    if (await hasBranch(root, branch, env)) continue;
-    await git(root, env, "branch", branch, base);
-    return { branch, base };
-  }
-}
-async function dropBranch(root, branch, env) {
-  await git(root, env, "branch", "--quiet", "-D", branch).catch(() => {
-  });
-}
-async function adoptFeatureBranch(root, branch, env) {
-  await git(root, env, "check-ref-format", "--branch", branch).catch(() => {
-    throw new GraphError(`"${branch}" is not a valid branch name`);
-  });
-  const head = await headCommit(root, env);
-  if (await hasBranch(root, branch, env)) {
-    const tip = (await git(root, env, "rev-parse", `refs/heads/${branch}`)).trim();
-    const shared = head === null ? null : await git(root, env, "merge-base", head, tip).then((s) => s.trim(), () => null);
-    return { branch, base: shared ?? tip };
-  }
-  if (head === null) throw new GraphError(`the repo has no commits yet, so ${branch} has nothing to be cut from; make a first commit, then set it`);
-  await git(root, env, "branch", branch, head);
-  return { branch, base: head };
-}
-async function pieceBase(root, env) {
-  const integration = readIntegration(root);
-  if (integration === void 0) return "HEAD";
-  if (!await hasBranch(root, integration.branch, env)) {
-    throw new Error(`the feature branch ${integration.branch} is missing; recreate it, or pick another with atree config --integration <branch>`);
-  }
-  return `refs/heads/${integration.branch}`;
-}
-function readIntegration(root) {
-  try {
-    return load(root).integration;
-  } catch (err) {
-    if (err instanceof NoGraph) return void 0;
-    throw err;
-  }
-}
-async function headCommit(root, env) {
-  return git(root, env, "rev-parse", "--verify", "--quiet", "HEAD^{commit}").then((s) => s.trim(), () => null);
-}
-var hasBranch = (root, branch, env) => git(root, env, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`).then(() => true, () => false);
-var EXCLUDE = "/.atree/worktrees/";
-async function excludeWorktrees(root, env) {
-  const raw = (await git(root, env, "rev-parse", "--git-path", "info/exclude")).trim();
-  const file2 = isAbsolute(raw) ? raw : join2(root, raw);
-  const text = existsSync2(file2) ? readFileSync2(file2, "utf8") : "";
-  if (text.split("\n").some((l) => l.trim() === EXCLUDE)) return;
-  mkdirSync2(dirname2(file2), { recursive: true });
-  appendFileSync2(file2, `${text === "" || text.endsWith("\n") ? "" : "\n"}${EXCLUDE}
-`);
-}
-function git(cwd, env, ...args) {
-  return new Promise((resolve7, reject) => {
-    execFile("git", args, { cwd, env: cleanEnv(env), encoding: "utf8" }, (err, stdout, stderr) => {
-      if (err) return reject(new Error(`git ${args[0]} failed: ${(stderr || err.message).trim().split("\n").at(-1)}`));
-      resolve7(stdout);
-    });
-  });
-}
-
-// src/launch.ts
-import { spawn as spawn2 } from "child_process";
-import { existsSync as existsSync4, mkdirSync as mkdirSync3 } from "fs";
-import { dirname as dirname3, join as join4 } from "path";
-
 // src/hooks.ts
-import { existsSync as existsSync3, realpathSync as realpathSync2 } from "fs";
-import { isAbsolute as isAbsolute2, join as join3, relative, sep } from "path";
-var worktreePath = (root, id) => join3(root, ".atree", "worktrees", id);
+var worktreePath = (root, id) => join(root, ".atree", "worktrees", id);
 function worktreeNodeId(root, cwd) {
-  const real = existsSync3(cwd) ? realpathSync2(cwd) : cwd;
+  const real = existsSync(cwd) ? realpathSync(cwd) : cwd;
   const [a, b, id, ...rest] = relative(root, real).split(sep);
   if (a !== ".atree" || b !== "worktrees" || id === void 0 || rest.length > 0) return null;
   const parsed = NodeId.safeParse(id);
@@ -25548,7 +25116,7 @@ function toolText(name, input2, worktree) {
   const shown = (path4) => {
     if (path4 === void 0) return void 0;
     const rel = relative(worktree, path4);
-    return isAbsolute2(path4) && rel !== "" && !rel.startsWith("..") && !isAbsolute2(rel) ? rel : path4;
+    return isAbsolute(path4) && rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) ? rel : path4;
   };
   return TOOL_TEXT[name]?.(f, shown) ?? name;
 }
@@ -25575,6 +25143,593 @@ function activityFor(event, root, thread, sessionId, at) {
     case "working":
       return { ...base, kind: "working", text: event.text ?? "Working on your message" };
   }
+}
+
+// src/notify.ts
+function notifyNeedsYou(_root, _feature, _thread, _activity, _env) {
+}
+
+// src/opencode.ts
+import { spawn } from "child_process";
+var API_TIMEOUT_MS = 3e4;
+var EXIT_GRACE_MS = 200;
+var OpenCodeError = class extends Error {
+  name = "OpenCodeError";
+};
+var NESTING = /* @__PURE__ */ new Set(["TMUX", "TMUX_PANE", "OPENCODE_SESSION_ID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]);
+function cleanEnv(env) {
+  return Object.fromEntries(Object.entries(env).filter(([k]) => !NESTING.has(k)));
+}
+function api(method, path4, data, cwd, env) {
+  const args = ["api", method, path4, ...data === void 0 ? [] : ["--data", JSON.stringify(data)]];
+  return new Promise((resolve7, reject) => {
+    const child = spawn("opencode", args, { cwd, env: cleanEnv(env), stdio: ["ignore", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    child.stdout.on("data", (c) => out += c.toString());
+    child.stderr.on("data", (c) => err += c.toString());
+    const timer = setTimeout(() => child.kill(), API_TIMEOUT_MS);
+    child.once("error", (e) => {
+      clearTimeout(timer);
+      reject(new OpenCodeError(`could not run opencode: ${e.message}`));
+    });
+    child.once("exit", (code, signal) => {
+      clearTimeout(timer);
+      let settled = false;
+      const once = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(grace);
+        child.stdout.destroy();
+        child.stderr.destroy();
+        settle2(code, signal);
+      };
+      const grace = setTimeout(once, EXIT_GRACE_MS);
+      child.once("close", once);
+    });
+    const settle2 = (code, signal) => {
+      if (code === 0) {
+        try {
+          return resolve7(out.trim() === "" ? null : JSON.parse(out));
+        } catch {
+          return reject(new OpenCodeError(`opencode api ${method} ${path4} printed something that is not JSON`));
+        }
+      }
+      if (signal === "SIGTERM") return reject(new OpenCodeError(`opencode api ${method} ${path4} did not answer within ${API_TIMEOUT_MS / 1e3}s`));
+      reject(new OpenCodeError(`opencode api ${method} ${path4} failed: ${serviceMessage(out, err)}`));
+    };
+  });
+}
+function serviceMessage(out, err) {
+  for (const text of [out, err]) {
+    const line = text.trim().split("\n")[0] ?? "";
+    try {
+      const body = JSON.parse(line);
+      if (typeof body.message === "string") return body.message.split("\n")[0];
+    } catch {
+    }
+  }
+  return (err.trim() || out.trim()).split("\n").at(-1) || "no message";
+}
+var Created = external_exports.object({ data: external_exports.object({ id: external_exports.string() }) });
+function modelRef(spec) {
+  const m = /^([^/\s]+)\/([^#\s]+)(?:#(\S+))?$/.exec(spec.trim());
+  if (!m) throw new OpenCodeError(`ATREE_MODEL must look like provider/model, as opencode models lists it, not "${spec}"`);
+  return { providerID: m[1], id: m[2], ...m[3] ? { variant: m[3] } : {} };
+}
+async function createSession(s, env) {
+  const body = {
+    title: s.title,
+    location: { directory: s.directory },
+    metadata: s.metadata,
+    ...s.model ? { model: modelRef(s.model) } : {}
+  };
+  const created = Created.safeParse(await api("post", "/api/session", body, s.directory, env));
+  if (!created.success) throw new OpenCodeError("the service created a session but did not say its id");
+  return created.data.data.id;
+}
+async function prompt(sessionId, text, delivery, cwd, env) {
+  await api("post", `/api/session/${encodeURIComponent(sessionId)}/prompt`, { text, delivery }, cwd, env);
+}
+async function deleteSession(sessionId, cwd, env) {
+  await api("delete", `/api/session/${encodeURIComponent(sessionId)}`, void 0, cwd, env);
+}
+async function messages(sessionId, limit, cwd, env) {
+  const body = await api("get", `/api/session/${encodeURIComponent(sessionId)}/message?limit=${limit}&order=desc`, void 0, cwd, env);
+  const data = body?.data;
+  return Array.isArray(data) ? data : [];
+}
+
+// src/store.ts
+var import_proper_lockfile = __toESM(require_proper_lockfile(), 1);
+import { execFileSync } from "child_process";
+import { appendFileSync, closeSync, existsSync as existsSync2, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync as realpathSync2, renameSync, rmSync, statSync, writeFileSync } from "fs";
+import { basename, dirname, join as join2 } from "path";
+var NotARepo = class extends Error {
+  name = "NotARepo";
+};
+var NoGraph = class extends Error {
+  name = "NoGraph";
+};
+function findRepoRoot(cwd) {
+  let commonDir;
+  try {
+    commonDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"]
+    }).trim();
+  } catch {
+    throw new NotARepo(`not inside a git repository: ${cwd}`);
+  }
+  return realpathSync2(dirname(commonDir));
+}
+var dir = (root) => join2(root, ".atree");
+var graphFile = (root) => join2(dir(root), "graph.json");
+var noteFile = (root, note, id) => join2(dir(root), note, `${id}.md`);
+function load(root) {
+  let text;
+  try {
+    text = readFileSync(graphFile(root), "utf8");
+  } catch {
+    throw new NoGraph(`no graph at ${graphFile(root)}; run atree init first`);
+  }
+  let raw;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw new GraphError(`${graphFile(root)} is not valid JSON`);
+  }
+  return parseGraph(raw);
+}
+function init(root, feature, integration) {
+  mkdirSync(dir(root), { recursive: true });
+  return withLock(graphLock(root), () => {
+    if (existsSync2(graphFile(root))) throw new GraphError(`${graphFile(root)} already exists`);
+    const graph = parseGraph({ version: 1, feature, nodes: [], ...integration === void 0 ? {} : { integration } });
+    write(root, graph);
+    return graph;
+  });
+}
+function update(root, fn) {
+  if (!existsSync2(graphFile(root))) throw new NoGraph(`no graph at ${graphFile(root)}; run atree init first`);
+  return withLock(graphLock(root), () => {
+    const before = load(root);
+    const after = parseGraph(fn(before));
+    if (JSON.stringify(after) === JSON.stringify(before)) return before;
+    write(root, after);
+    return after;
+  });
+}
+function write(root, graph) {
+  writeThenRename(graphFile(root), JSON.stringify(graph, null, 2) + "\n");
+}
+function writeNote(root, note, id, text) {
+  mkdirSync(dirname(noteFile(root, note, id)), { recursive: true });
+  writeThenRename(noteFile(root, note, id), text.trim() + "\n");
+}
+function readNote(root, note, id) {
+  return existsSync2(noteFile(root, note, id)) ? readFileSync(noteFile(root, note, id), "utf8").trim() : null;
+}
+var writeBrief = (root, id, text) => writeNote(root, "briefs", id, text);
+var readBrief = (root, id) => readNote(root, "briefs", id);
+var writeSummary = (root, id, text) => writeNote(root, "summaries", id, text);
+var readSummary = (root, id) => readNote(root, "summaries", id);
+var toldDir = (root) => join2(dir(root), "told");
+var toldFile = (root, id) => join2(toldDir(root), `${id}.json`);
+var toldLock = (root, id) => join2(toldDir(root), `${id}.lock`);
+function readTold(root, id) {
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(toldFile(root, id), "utf8"));
+  } catch {
+    return [];
+  }
+  const parsed = NodeId.array().safeParse(raw);
+  return parsed.success ? parsed.data : [];
+}
+function writeTold(root, id, told) {
+  mkdirSync(toldDir(root), { recursive: true });
+  withLock(toldLock(root, id), () => writeThenRename(toldFile(root, id), JSON.stringify(told) + "\n"));
+}
+function tell(root, id, done) {
+  mkdirSync(toldDir(root), { recursive: true });
+  return withLock(toldLock(root, id), () => {
+    const told = readTold(root, id);
+    const fresh = done.filter((d) => !told.includes(d));
+    if (fresh.length > 0) writeThenRename(toldFile(root, id), JSON.stringify([...told, ...fresh]) + "\n");
+    return fresh;
+  });
+}
+function untell(root, id, ids) {
+  mkdirSync(toldDir(root), { recursive: true });
+  withLock(toldLock(root, id), () => {
+    const told = readTold(root, id);
+    writeThenRename(toldFile(root, id), JSON.stringify(told.filter((t) => !ids.includes(t))) + "\n");
+  });
+}
+var activityDir = (root) => join2(dir(root), "activity");
+var activityFile = (root, id) => join2(activityDir(root), `${id}.json`);
+function writeActivity(root, id, activity) {
+  mkdirSync(activityDir(root), { recursive: true });
+  withLock(join2(activityDir(root), `${id}.lock`), () => {
+    const stored = loadActivity(root, id);
+    if (stored !== null && Date.parse(stored.at) > Date.parse(activity.at)) return;
+    writeThenRename(activityFile(root, id), JSON.stringify(activity) + "\n");
+  });
+}
+function activityId(root, path4) {
+  if (dirname(path4) !== activityDir(root) || !path4.endsWith(".json")) return null;
+  const id = NodeId.safeParse(basename(path4, ".json"));
+  return id.success ? id.data : null;
+}
+function loadActivity(root, id) {
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(activityFile(root, id), "utf8"));
+  } catch {
+    return null;
+  }
+  const parsed = Activity.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+function listActivity(root) {
+  const files = existsSync2(activityDir(root)) ? readdirSync(activityDir(root)) : [];
+  return files.flatMap((f) => {
+    const id = activityId(root, join2(activityDir(root), f));
+    const activity = id && loadActivity(root, id);
+    return id && activity ? [{ id, activity }] : [];
+  });
+}
+var logFile = (root) => join2(dir(root), "log.jsonl");
+function appendLog(root, entry) {
+  mkdirSync(dir(root), { recursive: true });
+  appendFileSync(logFile(root), JSON.stringify(LogEntry.parse(entry)) + "\n");
+}
+function readLog(root, opts = {}) {
+  let text;
+  try {
+    text = readFileSync(logFile(root), "utf8");
+  } catch {
+    return [];
+  }
+  const after = opts.since === void 0 ? null : Date.parse(opts.since);
+  return parseLog(text).filter((e) => after === null || Number.isNaN(after) || Date.parse(e.at) > after);
+}
+function readLogFrom(root, offset) {
+  let fd;
+  try {
+    fd = openSync(logFile(root), "r");
+  } catch {
+    return { entries: [], offset: 0 };
+  }
+  try {
+    const size = fstatSync(fd).size;
+    const from = size < offset ? 0 : offset;
+    if (size === from) return { entries: [], offset: from };
+    const buf = Buffer.alloc(size - from);
+    readSync(fd, buf, 0, buf.length, from);
+    const end = buf.lastIndexOf(10);
+    if (end === -1) return { entries: [], offset: from };
+    return { entries: parseLog(buf.subarray(0, end + 1).toString("utf8")), offset: from + end + 1 };
+  } finally {
+    closeSync(fd);
+  }
+}
+function logSize(root) {
+  return statSync(logFile(root), { throwIfNoEntry: false })?.size ?? 0;
+}
+function parseLog(text) {
+  return text.split("\n").flatMap((line) => {
+    if (line.trim() === "") return [];
+    try {
+      const parsed = LogEntry.safeParse(JSON.parse(line));
+      return parsed.success ? [parsed.data] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+var STATUS_WORDS = {
+  queued: "is back in the queue",
+  building: "is building",
+  needs_you: "needs you",
+  checking: "is being checked",
+  done: "is done"
+};
+function logStatus(root, thread, from, to, at) {
+  appendLog(root, { at, kind: "status", id: thread.id, text: `${thread.title} ${STATUS_WORDS[to]}`, data: { from, to } });
+}
+var pieceNoteFile = (root, note, id) => join2(dir(root), note, `${id}.json`);
+function writeJson(file2, value) {
+  mkdirSync(dirname(file2), { recursive: true });
+  writeThenRename(file2, JSON.stringify(value) + "\n");
+}
+function readJson(file2, schema) {
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(file2, "utf8"));
+  } catch {
+    return null;
+  }
+  const parsed = schema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+function listPieceNotes(root, note) {
+  const folder = join2(dir(root), note);
+  const files = existsSync2(folder) ? readdirSync(folder) : [];
+  return files.flatMap((f) => {
+    if (!f.endsWith(".json")) return [];
+    const id = NodeId.safeParse(basename(f, ".json"));
+    return id.success ? [id.data] : [];
+  });
+}
+var writePieceUsage = (root, id, usage) => writeJson(pieceNoteFile(root, "usage", id), PieceUsage.parse(usage));
+var readPieceUsage = (root, id) => readJson(pieceNoteFile(root, "usage", id), PieceUsage);
+function listPieceUsage(root) {
+  return listPieceNotes(root, "usage").flatMap((id) => {
+    const usage = readPieceUsage(root, id);
+    return usage === null ? [] : [{ id, usage }];
+  });
+}
+var readSubagents = (root, id) => readJson(pieceNoteFile(root, "subagents", id), Subagents) ?? [];
+var limitsFile = (root) => join2(dir(root), "usage.json");
+var writeLimits = (root, limits) => writeJson(limitsFile(root), Limits.parse(limits));
+var readLimits = (root) => readJson(limitsFile(root), Limits);
+var askFile = (root, id) => join2(dir(root), "asks", `${id}.json`);
+var writeAsk = (root, ask2) => writeJson(askFile(root, ask2.id), Ask.parse(ask2));
+var readAsk = (root, id) => readJson(askFile(root, id), Ask);
+function writeThenRename(file2, text) {
+  const tmp = `${file2}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, text);
+  renameSync(tmp, file2);
+}
+var graphLock = (root) => join2(dir(root), "graph.lock");
+function withLock(lockfilePath, fn) {
+  const release2 = lockSync(lockfilePath);
+  try {
+    return fn();
+  } finally {
+    release2();
+  }
+}
+function lockSync(lockfilePath) {
+  const opts = { lockfilePath, realpath: false, stale: 1e4 };
+  const deadline = Date.now() + 15e3;
+  for (; ; ) {
+    try {
+      return import_proper_lockfile.default.lockSync(lockfilePath, opts);
+    } catch (err) {
+      if (err.code !== "ELOCKED" || Date.now() > deadline) throw err;
+      sleepSync(5 + Math.random() * 20);
+    }
+  }
+}
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+// src/ask.ts
+var threadOf = (graph, id) => {
+  const n = graph.nodes.find((x) => x.id === id);
+  return n?.kind === "thread" ? n : void 0;
+};
+function needThread(graph, id) {
+  const t = threadOf(graph, id);
+  if (t === void 0) throw new GraphError(graph.nodes.some((n) => n.id === id) ? `"${id}" is a head; ask one of its pieces` : `unknown id "${id}"`);
+  return t;
+}
+var inside = (dir2, path4) => {
+  const rel = relative2(dir2, path4);
+  return rel === "" || !rel.startsWith("..") && !isAbsolute2(rel);
+};
+function findAsker(graph, root, cwd, sessionId, from) {
+  if (from !== void 0) {
+    if (from === "lead") return "lead";
+    return needThread(graph, NodeId.parse(from)).id;
+  }
+  if (sessionId !== void 0 && sessionId !== "") {
+    if (graph.lead_session_id === sessionId) return "lead";
+    const t2 = graph.nodes.find((n) => n.kind === "thread" && n.session_id === sessionId);
+    if (t2 !== void 0) return t2.id;
+  }
+  const real = existsSync3(cwd) ? realpathSync3(cwd) : cwd;
+  const t = graph.nodes.find((n) => n.kind === "thread" && inside(worktreePath(root, n.id), real));
+  if (t !== void 0) return t.id;
+  throw new GraphError("cannot tell which piece is asking: run it from a piece's session or worktree, or say who asks with --from <piece|lead>");
+}
+var describe3 = (graph, who) => who === "lead" ? "the lead session" : `piece ${who} (${threadOf(graph, who)?.title ?? who})`;
+function askText(graph, a) {
+  const about = a.about === void 0 ? "" : ` about ${a.about}`;
+  return [
+    `atree: ${describe3(graph, a.from)} asks you a question${about} (ask ${a.id}):`,
+    a.question,
+    `Answer it with \`atree answer ${a.id} "<your answer>"\`; the answer reaches ${a.from === "lead" ? "the lead" : a.from} as a message. Then carry on where you were.`
+  ].join("\n\n");
+}
+function answerText(a, text) {
+  return [`atree: the answer to your question (ask ${a.id}).`, `You asked:
+${a.question}`, `Answer:
+${text}`, "Carry on with your work using it."].join("\n\n");
+}
+var newAskId = (from) => AskId.parse(`${from}-${randomBytes(3).toString("hex")}`);
+async function ask(root, input2, env, at = (/* @__PURE__ */ new Date()).toISOString()) {
+  const question = input2.question.trim();
+  if (question === "") throw new GraphError("the question needs text");
+  const { from, to, about } = input2;
+  if (to === from) throw new GraphError("a session cannot ask itself");
+  if (about !== void 0 && !(from === "lead" && to === "user")) throw new GraphError("--about is for the lead asking the user about a piece");
+  const graph = load(root);
+  if (from !== "lead") needThread(graph, from);
+  if (about !== void 0) needThread(graph, about);
+  let session = null;
+  let why = "";
+  if (to === "lead") {
+    session = graph.lead_session_id ?? null;
+    if (session === null) why = "no lead session is running";
+  } else if (to !== "user") {
+    session = needThread(graph, to).session_id;
+    if (session === null) why = `${to} has no session`;
+  }
+  const record3 = { id: newAskId(from), from, to, ...about === void 0 ? {} : { about }, question, at, answer: null };
+  writeAsk(root, record3);
+  const lines = [];
+  let reached = "user";
+  if (session !== null) {
+    try {
+      await prompt(session, askText(graph, record3), "queue", root, env);
+      reached = to;
+    } catch (err) {
+      why = `the question could not reach ${to}: ${err instanceof Error ? err.message : String(err)}`;
+    }
+  }
+  const holder = about ?? (from === "lead" ? void 0 : from);
+  if (reached === "user" && holder !== void 0) holdForUser(root, graph, holder, record3, env, at);
+  const subject = from === "lead" ? about ?? (to !== "user" && to !== "lead" ? to : void 0) : from;
+  appendLog(root, {
+    at,
+    kind: "asked",
+    ...subject === void 0 ? {} : { id: subject },
+    to: reached,
+    text: `${from === "lead" ? "The lead" : from} asked ${reached === "lead" ? "the lead" : reached}: ${oneLine2(question)}`,
+    data: { ask: record3.id, asked: to, ...about === void 0 ? {} : { about } }
+  });
+  if (reached !== "user") {
+    lines.push(`atree: asked ${to} (ask ${record3.id}). The answer reaches you here as a message; carry on with what does not depend on it, or end your turn to wait.`);
+  } else {
+    const where = holder === void 0 ? "the user sees it in this session" : `${holder} now needs the user, with the question`;
+    lines.push(`atree: ${why === "" ? "asked the user" : `${why}, so the user is asked`}; ${where} (ask ${record3.id}).`);
+    lines.push(`atree: end your turn and wait. The user answers here, or with atree answer ${record3.id} "<answer>".`);
+  }
+  return { ask: record3, lines };
+}
+function holdForUser(root, graph, id, a, env, at) {
+  let moved = null;
+  update(root, (g) => {
+    const t2 = threadOf(g, id);
+    if (t2?.status !== "building") return g;
+    moved = t2;
+    return replaceNode(g, { ...t2, status: "needs_you", updated_at: at });
+  });
+  const t = threadOf(load(root), id);
+  if (t === void 0 || t.session_id === null) return;
+  const activity = { session_id: t.session_id, at, kind: "said", text: `Asks you (ask ${a.id}): ${a.question}` };
+  writeActivity(root, id, activity);
+  const before = moved;
+  if (before !== null) {
+    logStatus(root, before, "building", "needs_you", at);
+    notifyNeedsYou(root, graph.feature, before, activity, env);
+  }
+}
+async function answer(root, id, text, env, at = (/* @__PURE__ */ new Date()).toISOString()) {
+  const body = text.trim();
+  if (body === "") throw new GraphError("the answer needs text");
+  const a = readAsk(root, id);
+  if (a === null) throw new GraphError(`no question "${id}"`);
+  if (a.answer !== null) throw new GraphError(`ask ${id} was already answered at ${a.answer.at}`);
+  const graph = load(root);
+  const session = a.from === "lead" ? graph.lead_session_id ?? null : threadOf(graph, a.from)?.session_id ?? null;
+  const asker = a.from === "lead" ? "the lead" : a.from;
+  if (session === null) throw new GraphError(`${asker} has no session to send the answer to`);
+  await prompt(session, answerText(a, body), "queue", root, env);
+  writeAsk(root, { ...a, answer: { text: body, at } });
+  const subject = a.to === "lead" || a.to === "user" ? a.about : a.to;
+  appendLog(root, {
+    at,
+    kind: "answered",
+    ...subject === void 0 ? {} : { id: subject },
+    to: a.from,
+    text: `${asker} got an answer: ${oneLine2(body)}`,
+    data: { ask: a.id, asked: a.to }
+  });
+  return `atree: sent the answer to ${asker} (ask ${id})`;
+}
+var oneLine2 = (s) => {
+  const flat = s.replace(/\s+/g, " ").trim();
+  return flat.length > 120 ? `${flat.slice(0, 119)}\u2026` : flat;
+};
+
+// src/launch.ts
+import { spawn as spawn2 } from "child_process";
+import { existsSync as existsSync5, mkdirSync as mkdirSync3 } from "fs";
+import { dirname as dirname3, join as join4 } from "path";
+
+// src/integration.ts
+import { execFile } from "child_process";
+import { appendFileSync as appendFileSync2, existsSync as existsSync4, mkdirSync as mkdirSync2, readFileSync as readFileSync2 } from "fs";
+import { dirname as dirname2, isAbsolute as isAbsolute3, join as join3 } from "path";
+var PREFIX = "atree-feature/";
+var MAX_SLUG = 50;
+function slugify2(feature) {
+  const slug = feature.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, MAX_SLUG).replace(/^-+|-+$/g, "");
+  return slug === "" ? "feature" : slug;
+}
+async function cutFeatureBranch(root, feature, env) {
+  const base = await headCommit(root, env);
+  if (base === null) return null;
+  const slug = slugify2(feature);
+  for (let n = 1; ; n++) {
+    const branch = `${PREFIX}${slug}${n === 1 ? "" : `-${n}`}`;
+    if (await hasBranch(root, branch, env)) continue;
+    await git(root, env, "branch", branch, base);
+    return { branch, base };
+  }
+}
+async function dropBranch(root, branch, env) {
+  await git(root, env, "branch", "--quiet", "-D", branch).catch(() => {
+  });
+}
+async function adoptFeatureBranch(root, branch, env) {
+  await git(root, env, "check-ref-format", "--branch", branch).catch(() => {
+    throw new GraphError(`"${branch}" is not a valid branch name`);
+  });
+  const head = await headCommit(root, env);
+  if (await hasBranch(root, branch, env)) {
+    const tip = (await git(root, env, "rev-parse", `refs/heads/${branch}`)).trim();
+    const shared = head === null ? null : await git(root, env, "merge-base", head, tip).then((s) => s.trim(), () => null);
+    return { branch, base: shared ?? tip };
+  }
+  if (head === null) throw new GraphError(`the repo has no commits yet, so ${branch} has nothing to be cut from; make a first commit, then set it`);
+  await git(root, env, "branch", branch, head);
+  return { branch, base: head };
+}
+async function pieceBase(root, env) {
+  const integration = readIntegration(root);
+  if (integration === void 0) return "HEAD";
+  if (!await hasBranch(root, integration.branch, env)) {
+    throw new Error(`the feature branch ${integration.branch} is missing; recreate it, or pick another with atree config --integration <branch>`);
+  }
+  return `refs/heads/${integration.branch}`;
+}
+function readIntegration(root) {
+  try {
+    return load(root).integration;
+  } catch (err) {
+    if (err instanceof NoGraph) return void 0;
+    throw err;
+  }
+}
+async function headCommit(root, env) {
+  return git(root, env, "rev-parse", "--verify", "--quiet", "HEAD^{commit}").then((s) => s.trim(), () => null);
+}
+var hasBranch = (root, branch, env) => git(root, env, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`).then(() => true, () => false);
+var EXCLUDE = "/.atree/worktrees/";
+async function excludeWorktrees(root, env) {
+  const raw = (await git(root, env, "rev-parse", "--git-path", "info/exclude")).trim();
+  const file2 = isAbsolute3(raw) ? raw : join3(root, raw);
+  const text = existsSync4(file2) ? readFileSync2(file2, "utf8") : "";
+  if (text.split("\n").some((l) => l.trim() === EXCLUDE)) return;
+  mkdirSync2(dirname2(file2), { recursive: true });
+  appendFileSync2(file2, `${text === "" || text.endsWith("\n") ? "" : "\n"}${EXCLUDE}
+`);
+}
+function git(cwd, env, ...args) {
+  return new Promise((resolve7, reject) => {
+    execFile("git", args, { cwd, env: cleanEnv(env), encoding: "utf8" }, (err, stdout, stderr) => {
+      if (err) return reject(new Error(`git ${args[0]} failed: ${(stderr || err.message).trim().split("\n").at(-1)}`));
+      resolve7(stdout);
+    });
+  });
 }
 
 // src/launch.ts
@@ -25621,6 +25776,7 @@ ${brief ?? "No brief was written for this piece. Ask the user which files it own
       `- You run in this piece's own git worktree, on the branch ${branch}${from}. Keep to the files and modules the brief names. Other pieces run in parallel and own the rest.`,
       `- Commit your work on ${branch}. Do not push it and do not open a PR; the branch is merged once the piece is done.`,
       `- If this piece is too big for one session, split it into child pieces, each owning files of its own inside this piece's files. For each child run \`atree add <child-id> --parent ${n.id} --mode discuss|build --title "<title>" --brief "<what it does and the files it owns>"\`. Run \`atree depends <child-id> <other-child-id>\` where one child needs another's result, then \`atree launch <child-id>\` for each child that \`atree status\` marks ready. Keep this session going: this piece waits on its children, and each child's summary reaches you here as a message after it finishes.`,
+      '- To ask the lead or another piece something instead of stopping for the user, run `atree ask <piece|lead|user> "<question>"`; the answer reaches you here as a message.',
       "- Before you run `atree done`, run the project's own verification: its verification skill if it has one, else its tests. Say in the summary what you ran and whether it passed.",
       `- When the piece is finished, run \`atree done ${n.id} --summary "<what you decided or built, and what the next pieces must know, in a few lines>"\`.`
     ].join("\n")
@@ -25695,7 +25851,7 @@ async function openWindow(id, dir2, sessionId, env) {
 async function ensureWorktree(root, id, env) {
   const dir2 = worktreePath(root, id);
   await excludeWorktrees(root, env);
-  if (existsSync4(join4(dir2, ".git"))) return dir2;
+  if (existsSync5(join4(dir2, ".git"))) return dir2;
   mkdirSync3(dirname3(dir2), { recursive: true });
   const branch = branchFor(id);
   const hasBranch2 = await git(root, env, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`).then(() => true, () => false);
@@ -25873,12 +26029,34 @@ async function readStdin() {
   return input2;
 }
 
-// src/commands/config.ts
+// src/commands/ask.ts
 function register(program3) {
+  program3.command("ask").argument("<to>", "a piece, lead or user").argument("<question>").option("--about <piece>", "when the lead asks the user: the piece the question is about, which then needs the user").option("--from <who>", "who asks, a piece or lead; by default the session or worktree this runs in").description("ask a piece, the lead session or the user a question; the answer comes back to this session as a message").action(
+    command(async (to, question, opts) => {
+      const root = repo();
+      const target = Recipient.safeParse(to);
+      if (!target.success) throw new GraphError(`ask a piece, lead or user, not "${to}"`);
+      const from = findAsker(load(root), root, process.cwd(), process.env.OPENCODE_SESSION_ID, opts.from);
+      const about = opts.about === void 0 ? void 0 : parseNodeId(opts.about);
+      const { lines } = await ask(root, { from, to: target.data, question, about }, process.env);
+      for (const line of lines) console.log(line);
+    })
+  );
+  program3.command("answer").argument("<ask-id>", "the id atree ask gave the question").argument("<text>").description("answer a question; the answer reaches the session that asked as a message").action(
+    command(async (id, text) => {
+      const askId = AskId.safeParse(id);
+      if (!askId.success) throw new GraphError(`no question "${id}"`);
+      console.log(await answer(repo(), askId.data, text, process.env));
+    })
+  );
+}
+
+// src/commands/config.ts
+function register2(program3) {
   program3.command("config").option("--integration <branch>", "the feature branch pieces start from and merge into; an existing branch, or a new one cut from HEAD").option("--check <cmd>", 'the command run on the feature branch after each merge; "" means none').description("set the plan's feature branch and check, or with no options print them").action(
     command(async (opts) => {
       const root = repo();
-      if (opts.integration === void 0 && opts.check === void 0) return void process.stdout.write(describe3(load(root)));
+      if (opts.integration === void 0 && opts.check === void 0) return void process.stdout.write(describe4(load(root)));
       load(root);
       const integration = opts.integration === void 0 ? void 0 : await adoptFeatureBranch(root, opts.integration, process.env);
       update(root, (g) => {
@@ -25903,7 +26081,7 @@ async function initPlan(root, feature, env) {
   }
   return `atree: pieces start from and merge into ${integration.branch}, cut from ${integration.base.slice(0, 7)}`;
 }
-function describe3(graph) {
+function describe4(graph) {
   const branch = graph.integration === void 0 ? "none; pieces start from HEAD" : `${graph.integration.branch} (cut from ${graph.integration.base.slice(0, 7)})`;
   return `integration: ${branch}
 check: ${graph.check ?? "none"}
@@ -25947,7 +26125,7 @@ async function tellWaiting(root, env) {
 }
 
 // src/commands/done.ts
-function register2(program3) {
+function register3(program3) {
   program3.command("done").argument("<id>").option("--summary <text>", "what the piece decided or built; it reaches the pieces that wait on this one").description("mark a thread done").action(
     command(async (id, opts) => {
       const nodeId = parseNodeId(id);
@@ -25984,7 +26162,7 @@ function register2(program3) {
 }
 
 // src/commands/plan.ts
-function register3(program3) {
+function register4(program3) {
   program3.command("init").argument("<feature>", "the feature this graph plans").description("create .atree/graph.json and cut the feature branch, atree-feature/<slug>, from HEAD").action(command(async (feature) => void console.log(await initPlan(repo(), feature, process.env))));
   program3.command("add").argument("<id>", "node id, also the session and worktree name").requiredOption("--title <title>", "shown on the node").option("--kind <kind>", "head or thread", "thread").option("--mode <mode>", "discuss or build (threads only)").option("--parent <id>", "the head or thread this node belongs to; a thread waits on its children").option("--brief <text>", "what the piece does and which files it owns, in markdown; - reads it from stdin. launch puts it in the prompt").description("add a node; threads start queued").action(
     command(async (id, opts) => {
@@ -26027,14 +26205,14 @@ function render(graph) {
   const lines = [graph.feature, ...queue === null ? [] : [queue]];
   const walk = (parent, depth) => {
     for (const n of graph.nodes.filter((x) => x.parent === parent)) {
-      lines.push("  ".repeat(depth) + describe4(graph, n));
+      lines.push("  ".repeat(depth) + describe5(graph, n));
       walk(n.id, depth + 1);
     }
   };
   walk(null, 0);
   return lines.join("\n") + "\n";
 }
-function describe4(graph, n) {
+function describe5(graph, n) {
   const parts = [n.id, n.title];
   if (n.kind === "head") {
     const { done, total } = headStatus(graph, n.id);
@@ -26050,10 +26228,6 @@ function describe4(graph, n) {
   parts.push(`unblocks ${unblocks(graph, n.id)}`);
   if (n.depends_on.length > 0) parts.push(`after ${n.depends_on.join(", ")}`);
   return parts.join("  ");
-}
-
-// src/notify.ts
-function notifyNeedsYou(_root, _feature, _thread, _activity, _env) {
 }
 
 // src/subagents.ts
@@ -26120,7 +26294,7 @@ function recordLimits(root, event, at) {
 }
 
 // src/commands/record.ts
-function register4(program3) {
+function register5(program3) {
   program3.command("record").description("plugin entry point: read a session event on stdin and update the matching thread's status and activity").allowExcessArguments().allowUnknownOption().action(neverFail(recordEvent));
 }
 async function recordEvent() {
@@ -26806,7 +26980,7 @@ var open_default = open2;
 
 // src/goto.ts
 import { execFile as execFile8, spawn as spawn3 } from "child_process";
-import { accessSync, constants, existsSync as existsSync5 } from "fs";
+import { accessSync, constants, existsSync as existsSync6 } from "fs";
 import { basename as basename2, delimiter, join as join6 } from "path";
 var GotoRefused = class extends Error {
   constructor(reason, message) {
@@ -26933,7 +27107,7 @@ async function findSession(root, id, env) {
   if (!node2) throw new GotoRefused("unknown", `unknown id "${id}"`);
   if (node2.kind === "head") throw new GotoRefused("head", `"${id}" is a head; a head has no session`);
   const wt = worktreePath(root, id);
-  const plan = planGoto({ ...node2, dir: existsSync5(wt) ? wt : root }, await gather(env, root));
+  const plan = planGoto({ ...node2, dir: existsSync6(wt) ? wt : root }, await gather(env, root));
   if (!plan) throw new GotoRefused("no-session", `No session for ${id} yet`);
   return plan;
 }
@@ -27000,7 +27174,7 @@ import { extname as extname2, join as join13, resolve as resolve6, sep as sep4 }
 
 // node_modules/chokidar/index.js
 import { EventEmitter as EventEmitter2 } from "events";
-import { realpathSync as realpathSync4 } from "fs";
+import { realpathSync as realpathSync5 } from "fs";
 import { readdir as readdir2 } from "fs/promises";
 import * as sp6 from "path";
 
@@ -27279,7 +27453,7 @@ function readdirp(root, options = {}) {
 }
 
 // node_modules/chokidar/backend.js
-import { watch as fsWatch, realpathSync as realpathSync3 } from "fs";
+import { watch as fsWatch, realpathSync as realpathSync4 } from "fs";
 import { lstat as lstat2, open as open3, stat as stat2 } from "fs/promises";
 import * as sp2 from "path";
 
@@ -27357,16 +27531,16 @@ function logicalPathKey(path4) {
   const resolved = sp.resolve(path4);
   return isWindows || !resolved.includes("\\") ? resolved.replace(BACK_SLASH_RE, "/") : normalizePath(resolved);
 }
-function isInsideRelativePath(relative7) {
-  return relative7 !== ".." && !relative7.startsWith(`..${sp.sep}`) && !sp.isAbsolute(relative7);
+function isInsideRelativePath(relative8) {
+  return relative8 !== ".." && !relative8.startsWith(`..${sp.sep}`) && !sp.isAbsolute(relative8);
 }
 function isSameOrInside(root, candidate) {
-  const relative7 = sp.relative(root, candidate);
-  return relative7 === "" || isInsideRelativePath(relative7);
+  const relative8 = sp.relative(root, candidate);
+  return relative8 === "" || isInsideRelativePath(relative8);
 }
 function isStrictlyInside(root, candidate) {
-  const relative7 = sp.relative(root, candidate);
-  return relative7 !== "" && isInsideRelativePath(relative7);
+  const relative8 = sp.relative(root, candidate);
+  return relative8 !== "" && isInsideRelativePath(relative8);
 }
 function isMatcherObject(matcher) {
   return typeof matcher === "object" && matcher !== null && !(matcher instanceof RegExp);
@@ -27535,7 +27709,7 @@ function toNativeWatchPath(path4) {
   if (!isWindows)
     return nativePath;
   try {
-    return realpathSync3.native(nativePath);
+    return realpathSync4.native(nativePath);
   } catch {
     return nativePath;
   }
@@ -29146,16 +29320,16 @@ var ObservationEngine = class {
     return this.fsw.isPathGenerationActive(path4, wh.pathGeneration);
   }
   candidateDepth(root, candidate) {
-    const relative7 = sp5.relative(root, candidate);
-    return relative7 ? relative7.split(sp5.sep).length : 0;
+    const relative8 = sp5.relative(root, candidate);
+    return relative8 ? relative8.split(sp5.sep).length : 0;
   }
   candidateIgnored(root, candidate, stats) {
-    const relative7 = sp5.relative(root, candidate);
+    const relative8 = sp5.relative(root, candidate);
     let ancestor = root;
     if (this.fsw.isIgnored(ancestor))
       return true;
-    if (relative7) {
-      const parts = relative7.split(sp5.sep);
+    if (relative8) {
+      const parts = relative8.split(sp5.sep);
       for (let index = 0; index < parts.length - 1; index++) {
         ancestor = sp5.join(ancestor, parts[index]);
         if (this.fsw.isIgnored(ancestor))
@@ -30364,7 +30538,7 @@ var FSWatcher = class extends EventEmitter2 {
       return this.#realDirs.get(key);
     let realPath;
     try {
-      realPath = realpathSync4.native(directory);
+      realPath = realpathSync5.native(directory);
     } catch {
     }
     this.#realDirs.set(key, realPath);
@@ -30742,11 +30916,11 @@ data: ${JSON.stringify(entry)}
       return json2(res, err instanceof NoGraph ? 404 : 500, { error: message });
     }
   };
-  const pieceRoute = (req, res, rawId, answer) => {
+  const pieceRoute = (req, res, rawId, answer2) => {
     if (!ownHost(req, port)) return json2(res, 403, { error: "only the viewer's own page, at 127.0.0.1 or localhost, can read this" });
     const id = NodeId.safeParse(rawId);
     if (!id.success) return json2(res, 400, { error: `invalid id "${rawId}"` });
-    answer(id.data);
+    answer2(id.data);
   };
   const usage = (res) => json2(res, 200, { limits: readLimits(root), pieces: listPieceUsage(root) });
   const subagents = (res, id) => json2(res, 200, readSubagents(root, id));
@@ -30816,7 +30990,7 @@ data: ${JSON.stringify(entry)}
 }
 
 // src/commands/run.ts
-function register5(program3) {
+function register6(program3) {
   program3.command("launch").argument("<id>", "a ready thread").description("start the OpenCode session for a ready thread in its own worktree: build in the background, discuss also in a tmux window").action(command(async (id) => console.log(await launch(repo(), parseNodeId(id), process.env))));
   program3.command("goto").argument("<id>", "a thread whose session is running").option("--print", "print the commands that bring the session up in a terminal instead of running them").option("--in <where>", "terminal (the OpenCode TUI) or desktop (OpenCode Desktop)", "terminal").description("bring up a thread's session: in a terminal running the OpenCode TUI, or as a tab in OpenCode Desktop").action(
     command(async (id, opts) => {
@@ -30943,11 +31117,12 @@ async function openViewer() {
 
 // src/cli.ts
 var program2 = new Command("atree").description("A live graph of a feature's planned work.");
-register3(program2);
-register5(program2);
-register2(program2);
-register(program2);
 register4(program2);
+register6(program2);
+register3(program2);
+register2(program2);
+register5(program2);
+register(program2);
 await program2.parseAsync();
 /*! Bundled license information:
 

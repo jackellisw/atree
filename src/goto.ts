@@ -4,8 +4,9 @@ import { basename, delimiter, join } from "node:path";
 import { z } from "zod";
 import { worktreePath } from "./hooks.js";
 import { api, cleanEnv } from "./opencode.js";
-import type { GotoOutcome, NodeId, OpenIn, Thread } from "./schema.js";
+import type { GotoOutcome, NodeId, OpenIn, SessionId, Thread } from "./schema.js";
 import * as store from "./store.js";
+import { findSubagent } from "./subagents.js";
 
 /** What the gatherers read from tmux, `ps` and Hyprland. `hypr` holds the pids that own a window, or null when Hyprland cannot be asked. */
 export type Facts = {
@@ -189,13 +190,28 @@ async function gather(env: NodeJS.ProcessEnv, root: string): Promise<Facts> {
   return { root, windows, clients, processes: procs, hypr };
 }
 
-/** Finds how to reach a thread's live session. */
-export async function findSession(root: string, id: NodeId, env: NodeJS.ProcessEnv): Promise<Plan> {
+/**
+ * The session to bring up: the thread's own, or with `subagent`, one its session started, as
+ * .atree/subagents/<id>.json records it. A request can only name a session the piece recorded.
+ */
+function target(root: string, id: NodeId, subagent?: SessionId): { piece: Piece; subagent: boolean } {
   const node = store.load(root).nodes.find((n) => n.id === id);
   if (!node) throw new GotoRefused("unknown", `unknown id "${id}"`);
   if (node.kind === "head") throw new GotoRefused("head", `"${id}" is a head; a head has no session`);
   const wt = worktreePath(root, id);
-  const plan = planGoto({ ...node, dir: existsSync(wt) ? wt : root }, await gather(env, root));
+  const dir = existsSync(wt) ? wt : root;
+  if (subagent === undefined) return { piece: { ...node, dir }, subagent: false };
+  const found = findSubagent(root, id, subagent);
+  if (!found) throw new GotoRefused("no-session", `${id} recorded no subagent ${subagent}`);
+  return { piece: { id, title: found.title || "the subagent", session_id: found.session_id, dir }, subagent: true };
+}
+
+/** Finds how to reach a thread's live session, or with `subagent`, one of its subagents' sessions. */
+export async function findSession(root: string, id: NodeId, env: NodeJS.ProcessEnv, subagent?: SessionId): Promise<Plan> {
+  const { piece, subagent: isSubagent } = target(root, id, subagent);
+  const facts = await gather(env, root);
+  // The tmux window named after the piece holds its own session, not a subagent's.
+  const plan = isSubagent ? (viaOpenClient(piece, facts) ?? { attach: ["opencode", "-s", piece.session_id!, piece.dir] }) : planGoto(piece, facts);
   if (!plan) throw new GotoRefused("no-session", `No session for ${id} yet`);
   return plan;
 }
@@ -234,10 +250,8 @@ export function desktopRunning(processes: Proc[]): boolean {
  * listens for. Starts Desktop when it is not running; it opens the tab once it loads. Brings it to the front under
  * Hyprland, where a window cannot raise itself.
  */
-async function gotoDesktop(root: string, id: NodeId, env: NodeJS.ProcessEnv): Promise<GotoOutcome> {
-  const node = store.load(root).nodes.find((n) => n.id === id);
-  if (!node) throw new GotoRefused("unknown", `unknown id "${id}"`);
-  if (node.kind === "head") throw new GotoRefused("head", `"${id}" is a head; a head has no session`);
+async function gotoDesktop(root: string, id: NodeId, env: NodeJS.ProcessEnv, subagent?: SessionId): Promise<GotoOutcome> {
+  const { piece: node } = target(root, id, subagent);
   if (node.session_id === null) throw new GotoRefused("no-session", `No session for ${id} yet`);
   await api("post", "/api/rpc/atree/open", { input: { sessionID: node.session_id } }, root, env);
   const [procs, hypr] = await Promise.all([processes(env, root), hyprWindows(env, root)]);
@@ -252,11 +266,12 @@ async function gotoDesktop(root: string, id: NodeId, env: NodeJS.ProcessEnv): Pr
 
 /**
  * Takes the user to a thread's session. In a terminal: an existing window where there is one, else a new terminal
- * running the OpenCode TUI. In Desktop: a tab in OpenCode Desktop.
+ * running the OpenCode TUI. In Desktop: a tab in OpenCode Desktop. With `subagent`, the same for one of the
+ * subagents the thread's session started.
  */
-export async function goto(root: string, id: NodeId, env: NodeJS.ProcessEnv, where: OpenIn = "terminal"): Promise<GotoOutcome> {
-  if (where === "desktop") return gotoDesktop(root, id, env);
-  const plan = await findSession(root, id, env);
+export async function goto(root: string, id: NodeId, env: NodeJS.ProcessEnv, where: OpenIn = "terminal", subagent?: SessionId): Promise<GotoOutcome> {
+  if (where === "desktop") return gotoDesktop(root, id, env, subagent);
+  const plan = await findSession(root, id, env, subagent);
   if ("run" in plan) {
     for (const argv of plan.run) {
       const r = await capture(argv, env, root);

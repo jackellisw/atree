@@ -5,6 +5,7 @@ import lockfile from "proper-lockfile";
 import { worktreePath } from "./hooks.js";
 import { ensureIntegrationWorktree, integrationPath } from "./integration.js";
 import { branchFor } from "./launch.js";
+import { reportFailure } from "./lead.js";
 import { cleanEnv } from "./opencode.js";
 import { type Graph, GraphError, type NodeId } from "./schema.js";
 
@@ -53,9 +54,17 @@ export async function hasWork(root: string, id: NodeId, env: NodeJS.ProcessEnv):
  *
  * A piece whose branch holds nothing the feature branch lacks changes nothing, so it passes without a merge or a check.
  * A plan with no feature branch runs the check in the piece's worktree and merges nothing. Never touches the main
- * checkout. Throws on a failure that is not the piece's fault, such as a missing feature branch.
+ * checkout. Throws on a failure that is not the piece's fault, such as a missing feature branch. A failed check or a
+ * conflict is also sent to the plan's lead session, when one runs.
  */
 export async function gate(root: string, graph: Graph, id: NodeId, env: NodeJS.ProcessEnv): Promise<GateResult> {
+  const result = await checkAndMerge(root, graph, id, env);
+  // A failed check or a conflict also goes to the lead, once the lock is released.
+  if (!result.ok) await reportFailure(root, graph, id, result, env);
+  return result;
+}
+
+async function checkAndMerge(root: string, graph: Graph, id: NodeId, env: NodeJS.ProcessEnv): Promise<GateResult> {
   const piece = worktreePath(root, id);
   const hasTree = existsSync(join(piece, ".git"));
   if (hasTree) {

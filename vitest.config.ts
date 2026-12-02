@@ -1,6 +1,8 @@
 import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
+  // The CLI's build loads .md files as text (docs/lead.md); tests that import src/ see them the same way.
+  plugins: [{ name: "md-text", transform: (code, id) => (id.endsWith(".md") ? `export default ${JSON.stringify(code)};` : null) }],
   test: {
     globalSetup: ["test/global-setup.ts"],
     testTimeout: 30_000,

@@ -4,6 +4,7 @@ import * as ask from "./commands/ask.js";
 import * as autopilot from "./commands/autopilot.js";
 import * as config from "./commands/config.js";
 import * as done from "./commands/done.js";
+import * as lead from "./commands/lead.js";
 import * as plan from "./commands/plan.js";
 import * as record from "./commands/record.js";
 import * as run from "./commands/run.js";
@@ -17,5 +18,6 @@ config.register(program);
 record.register(program);
 ask.register(program);
 autopilot.register(program);
+lead.register(program);
 
 await program.parseAsync();

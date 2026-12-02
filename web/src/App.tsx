@@ -40,6 +40,7 @@ import { Finder, type FinderItem, useJump } from "./Finder.js";
 import { Doing, Glyph, KIND_LABEL, type Kind, type Tone, cls } from "./marks.js";
 import { CARD, type Link, type Plan, layout, rootOf, roots } from "./layout.js";
 import { PieceUsage } from "./PieceUsage.js";
+import { Lead } from "./Lead.js";
 import { Pulses } from "./Pulses.js";
 import { Subagents } from "./Subagents.js";
 import { Timeline } from "./Timeline.js";
@@ -819,6 +820,7 @@ export function App() {
             onOpen={open}
           />
         )}
+        {live && <Lead graph={live} entries={log} />}
         {connection === "lost" && graph && (
           <p className="banner" role="status">
             Lost the connection to <code>atree serve</code>, so this plan may be out of date. Run <code>atree open</code> to restart it. This

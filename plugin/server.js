@@ -4,6 +4,10 @@ import { existsSync as existsSync2 } from "fs";
 import { dirname, join as join2 } from "path";
 import { fileURLToPath } from "url";
 
+// src/plugin/reconcile.ts
+async function reconcile(_ctx, _atree, _root) {
+}
+
 // src/rpc.ts
 var Session = {
   type: "object",
@@ -121,9 +125,40 @@ ${step}
   });
 }
 
+// src/plugin/tick.ts
+function startTick(_ctx, _atree, _root) {
+  return () => {
+  };
+}
+
 // src/plugin/translate.ts
 var str = (v) => typeof v === "string" ? v : void 0;
 var obj = (v) => v !== null && typeof v === "object" && !Array.isArray(v) ? v : {};
+var num = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
+function tokens(v) {
+  const t = obj(v);
+  const cache = obj(t.cache);
+  return { input: num(t.input) ?? 0, output: num(t.output) ?? 0, reasoning: num(t.reasoning) ?? 0, cache: { read: num(cache.read) ?? 0, write: num(cache.write) ?? 0 } };
+}
+function limitWindow(v) {
+  const w = obj(v);
+  const utilization = num(w.utilization);
+  if (utilization === void 0) return void 0;
+  const resetsAt = num(w.resetsAt);
+  return { utilization, resets_at: resetsAt === void 0 ? null : new Date(resetsAt * 1e3).toISOString() };
+}
+function limitsOf(native) {
+  const windows = obj(obj(obj(native).rateLimit).unifiedWindows);
+  const five = limitWindow(windows.five_hour);
+  const seven = limitWindow(windows.seven_day);
+  if (five === void 0 && seven === void 0) return null;
+  return { kind: "limits", ...five && { five_hour: five }, ...seven && { seven_day: seven } };
+}
+function subagentState(type) {
+  if (type === "session.execution.started") return "running";
+  if (type === "session.execution.succeeded" || type === "session.execution.failed" || type === "session.execution.interrupted") return "finished";
+  return null;
+}
 var Translator = class {
   tools = /* @__PURE__ */ new Map();
   lastText = /* @__PURE__ */ new Map();
@@ -177,6 +212,14 @@ var Translator = class {
         return out({ kind: "said", text: `Stopped with an error: ${str(obj(d.error).message) ?? "no message"}` });
       case "session.execution.interrupted":
         return out({ kind: "said", text: this.takeLast(sessionID) || "Stopped" });
+      case "session.usage.updated": {
+        const cost = num(d.cost);
+        return cost === void 0 ? null : out({ kind: "usage", cost, tokens: tokens(d.tokens) });
+      }
+      case "session.step.ended": {
+        const limits = limitsOf(d.native);
+        return limits === null ? null : out(limits);
+      }
       default:
         return null;
     }
@@ -187,6 +230,7 @@ var Translator = class {
     return text;
   }
 };
+var LATEST_ONLY = /* @__PURE__ */ new Set(["tool", "usage", "limits"]);
 var RecordQueue = class {
   constructor(run) {
     this.run = run;
@@ -196,7 +240,7 @@ var RecordQueue = class {
   running = false;
   push(r) {
     const last = this.pending.at(-1);
-    if (last && last.event.kind === "tool" && r.event.kind === "tool" && last.session_id === r.session_id) this.pending[this.pending.length - 1] = r;
+    if (last && LATEST_ONLY.has(r.event.kind) && last.event.kind === r.event.kind && last.session_id === r.session_id) this.pending[this.pending.length - 1] = r;
     else this.pending.push(r);
     void this.drain();
   }
@@ -303,11 +347,12 @@ ${feature}`,
         known = (async () => {
           let owner = sessionID;
           let info = obj(await ctx.session.get({ sessionID }));
+          const title = str(info.title) ?? "";
           for (let hop = 0; hop < 8 && str(info.parentID); hop++) {
             owner = str(info.parentID);
             info = obj(await ctx.session.get({ sessionID: owner }));
           }
-          return { owner, here: str(obj(info.location).directory) === loc };
+          return { owner, here: str(obj(info.location).directory) === loc, title };
         })();
         known.catch(() => owners.delete(sessionID));
         owners.set(sessionID, known);
@@ -322,16 +367,26 @@ ${feature}`,
         if (!existsSync2(graph)) continue;
         const t = translator.translate(e);
         if (t === null) continue;
-        void ownerOf(t.sessionID).then(({ owner, here: mine }) => {
-          if (!mine || owner !== t.sessionID && !CHILD_EVENTS.has(e.type)) return;
+        void ownerOf(t.sessionID).then(({ owner, here: mine, title }) => {
+          if (!mine) return;
           const at = new Date(e.created ?? Date.now()).toISOString();
-          queue.push({ session_id: owner, cwd: loc, at, event: t.event });
+          const push = (event) => queue.push({ session_id: owner, cwd: loc, at, event });
+          if (owner === t.sessionID) return push(t.event);
+          const state = subagentState(e.type);
+          if (state !== null) return push({ kind: "subagent", session_id: t.sessionID, title, state });
+          if (CHILD_EVENTS.has(e.type) || t.event.kind === "limits") push(t.event);
         }).catch(() => {
         });
       }
     })().catch(() => {
     });
-    return () => controller.abort();
+    void reconcile(ctx, atree, root).catch(() => {
+    });
+    const stopTick = startTick(ctx, atree, root);
+    return () => {
+      controller.abort();
+      stopTick();
+    };
   }
 };
 async function sessionDirectory(ctx, sessionID) {

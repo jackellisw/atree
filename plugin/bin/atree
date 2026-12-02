@@ -504,14 +504,14 @@ var require_graceful_fs = __commonJS({
         return close;
       })(fs8.close);
       fs8.closeSync = (function(fs$closeSync) {
-        function closeSync(fd) {
+        function closeSync2(fd) {
           fs$closeSync.apply(fs8, arguments);
           resetQueue();
         }
-        Object.defineProperty(closeSync, previousSymbol, {
+        Object.defineProperty(closeSync2, previousSymbol, {
           value: fs$closeSync
         });
-        return closeSync;
+        return closeSync2;
       })(fs8.closeSync);
       if (/\bgfs4\b/i.test(process.env.NODE_DEBUG || "")) {
         process.on("exit", function() {
@@ -24810,7 +24810,9 @@ async function messages(sessionId, limit, cwd, env) {
 // src/schema.ts
 var NodeId = external_exports.string().regex(/^[a-z0-9][a-z0-9-]*$/, "ids are lowercase slugs: letters, digits and hyphens").brand();
 var SessionId = external_exports.string().regex(/^(ses_[A-Za-z0-9]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/, "an OpenCode session id, ses_ then letters and digits").brand();
-var Status = external_exports.enum(["queued", "building", "needs_you", "done"]);
+var Status = external_exports.enum(["queued", "building", "needs_you", "checking", "done"]);
+var RUNNING = /* @__PURE__ */ new Set(["building", "needs_you", "checking"]);
+var isRunning = (status) => RUNNING.has(status);
 var MarkStatus = Status.extract(["building", "needs_you"]);
 var Mode = external_exports.enum(["discuss", "build"]);
 var common = {
@@ -24826,7 +24828,9 @@ var ThreadNode = external_exports.object({
   kind: external_exports.literal("thread"),
   mode: Mode,
   session_id: SessionId.nullable(),
-  status: Status
+  status: Status,
+  /** The gate's command for this piece, overriding Graph.check. "" means no check. */
+  check: external_exports.string().optional()
 });
 var Node = external_exports.discriminatedUnion("kind", [HeadNode, ThreadNode]);
 var Activity = external_exports.object({
@@ -24840,6 +24844,50 @@ var ActivityMessage = external_exports.union([SentActivity, external_exports.obj
 var TranscriptMessage = external_exports.object({ role: external_exports.enum(["user", "assistant", "tool"]), text: external_exports.string(), at: external_exports.string() });
 var Transcript = external_exports.object({ messages: external_exports.array(TranscriptMessage) });
 var Notes = external_exports.object({ brief: external_exports.string().nullable(), summary: external_exports.string().nullable() });
+var Recipient = external_exports.union([external_exports.literal("lead"), external_exports.literal("user"), NodeId]);
+var LogKind = external_exports.enum(["started", "status", "checked", "merged", "told", "asked", "answered", "split", "budget", "archived"]);
+var LogEntry = external_exports.object({
+  at: external_exports.iso.datetime(),
+  kind: LogKind,
+  /** The piece it is about. */
+  id: NodeId.optional(),
+  /** For told, asked and answered: who it went to. */
+  to: Recipient.optional(),
+  /** One line for people. */
+  text: external_exports.string(),
+  data: external_exports.record(external_exports.string(), external_exports.unknown()).optional()
+});
+var CheckNote = external_exports.discriminatedUnion("ok", [
+  external_exports.object({ at: external_exports.iso.datetime(), ok: external_exports.literal(true), merged: external_exports.string() }),
+  external_exports.object({ at: external_exports.iso.datetime(), ok: external_exports.literal(false), reason: external_exports.enum(["dirty", "conflict", "check"]), detail: external_exports.string() })
+]);
+var Tokens = external_exports.object({
+  input: external_exports.number(),
+  output: external_exports.number(),
+  reasoning: external_exports.number(),
+  cache: external_exports.object({ read: external_exports.number(), write: external_exports.number() })
+});
+var PieceUsage = external_exports.object({ session_id: SessionId, at: external_exports.iso.datetime(), cost: external_exports.number(), tokens: Tokens });
+var LimitWindow = external_exports.object({ utilization: external_exports.number().min(0), resets_at: external_exports.iso.datetime().nullable() });
+var Limits = external_exports.object({ at: external_exports.iso.datetime(), five_hour: LimitWindow.optional(), seven_day: LimitWindow.optional() });
+var UsageReport = external_exports.object({ limits: Limits.nullable(), pieces: external_exports.array(external_exports.object({ id: NodeId, usage: PieceUsage })) });
+var Subagent = external_exports.object({
+  session_id: SessionId,
+  title: external_exports.string(),
+  state: external_exports.enum(["running", "finished"]),
+  started_at: external_exports.iso.datetime(),
+  at: external_exports.iso.datetime()
+});
+var Subagents = external_exports.array(Subagent);
+var AskId = external_exports.string().regex(/^[a-z0-9][a-z0-9-]*$/, "ask ids are lowercase slugs: letters, digits and hyphens").brand();
+var Ask = external_exports.object({
+  id: AskId,
+  from: NodeId,
+  to: Recipient,
+  question: external_exports.string(),
+  at: external_exports.iso.datetime(),
+  answer: external_exports.object({ text: external_exports.string(), at: external_exports.iso.datetime() }).nullable()
+});
 var GotoOutcome = external_exports.discriminatedUnion("result", [
   external_exports.object({ result: external_exports.literal("focused"), window: external_exports.enum(["terminal", "desktop"]), note: external_exports.string() }),
   external_exports.object({ result: external_exports.literal("found"), note: external_exports.string() }),
@@ -24854,7 +24902,15 @@ var Graph = external_exports.object({
   /** Threads waiting to start, in order. Absent means empty. */
   build_queue: external_exports.array(NodeId).optional(),
   /** How many build pieces may run at once. Absent means 1. */
-  max_builds: external_exports.number().int().min(1).optional()
+  max_builds: external_exports.number().int().min(1).optional(),
+  /** The feature branch, atree-feature/<slug>, that pieces merge into, and the commit it was cut from. */
+  integration: external_exports.object({ branch: external_exports.string().min(1), base: external_exports.string().min(1) }).optional(),
+  /** The gate's command, run with sh -c in the feature branch's worktree. */
+  check: external_exports.string().optional(),
+  /** With `on`, the queue takes every ready build piece. `budget`: the share of the 5-hour model limit above which nothing new starts. */
+  autopilot: external_exports.object({ on: external_exports.boolean(), budget: external_exports.number().min(0).max(1) }).optional(),
+  /** The session that takes failed checks, conflicts and questions before the user. */
+  lead_session_id: SessionId.optional()
 }).superRefine((graph, ctx) => {
   for (const message of graphProblems(graph)) ctx.addIssue({ code: "custom", message });
 });
@@ -25043,7 +25099,7 @@ function replaceNode(graph, node2) {
 // src/store.ts
 var import_proper_lockfile = __toESM(require_proper_lockfile(), 1);
 import { execFileSync } from "child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync } from "fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
 import { basename, dirname, join } from "path";
 var NotARepo = class extends Error {
   name = "NotARepo";
@@ -25181,6 +25237,95 @@ function listActivity(root) {
     return id && activity ? [{ id, activity }] : [];
   });
 }
+var logFile = (root) => join(dir(root), "log.jsonl");
+function appendLog(root, entry) {
+  mkdirSync(dir(root), { recursive: true });
+  appendFileSync(logFile(root), JSON.stringify(LogEntry.parse(entry)) + "\n");
+}
+function readLog(root, opts = {}) {
+  let text;
+  try {
+    text = readFileSync(logFile(root), "utf8");
+  } catch {
+    return [];
+  }
+  const after = opts.since === void 0 ? null : Date.parse(opts.since);
+  return parseLog(text).filter((e) => after === null || Number.isNaN(after) || Date.parse(e.at) > after);
+}
+function readLogFrom(root, offset) {
+  let fd;
+  try {
+    fd = openSync(logFile(root), "r");
+  } catch {
+    return { entries: [], offset: 0 };
+  }
+  try {
+    const size = fstatSync(fd).size;
+    const from = size < offset ? 0 : offset;
+    if (size === from) return { entries: [], offset: from };
+    const buf = Buffer.alloc(size - from);
+    readSync(fd, buf, 0, buf.length, from);
+    const end = buf.lastIndexOf(10);
+    if (end === -1) return { entries: [], offset: from };
+    return { entries: parseLog(buf.subarray(0, end + 1).toString("utf8")), offset: from + end + 1 };
+  } finally {
+    closeSync(fd);
+  }
+}
+function logSize(root) {
+  return statSync(logFile(root), { throwIfNoEntry: false })?.size ?? 0;
+}
+function parseLog(text) {
+  return text.split("\n").flatMap((line) => {
+    if (line.trim() === "") return [];
+    try {
+      const parsed = LogEntry.safeParse(JSON.parse(line));
+      return parsed.success ? [parsed.data] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+var STATUS_WORDS = {
+  queued: "is back in the queue",
+  building: "is building",
+  needs_you: "needs you",
+  checking: "is being checked",
+  done: "is done"
+};
+function logStatus(root, thread, from, to, at) {
+  appendLog(root, { at, kind: "status", id: thread.id, text: `${thread.title} ${STATUS_WORDS[to]}`, data: { from, to } });
+}
+var pieceNoteFile = (root, note, id) => join(dir(root), note, `${id}.json`);
+function readJson(file2, schema) {
+  let raw;
+  try {
+    raw = JSON.parse(readFileSync(file2, "utf8"));
+  } catch {
+    return null;
+  }
+  const parsed = schema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+function listPieceNotes(root, note) {
+  const folder = join(dir(root), note);
+  const files = existsSync(folder) ? readdirSync(folder) : [];
+  return files.flatMap((f) => {
+    if (!f.endsWith(".json")) return [];
+    const id = NodeId.safeParse(basename(f, ".json"));
+    return id.success ? [id.data] : [];
+  });
+}
+var readPieceUsage = (root, id) => readJson(pieceNoteFile(root, "usage", id), PieceUsage);
+function listPieceUsage(root) {
+  return listPieceNotes(root, "usage").flatMap((id) => {
+    const usage = readPieceUsage(root, id);
+    return usage === null ? [] : [{ id, usage }];
+  });
+}
+var readSubagents = (root, id) => readJson(pieceNoteFile(root, "subagents", id), Subagents) ?? [];
+var limitsFile = (root) => join(dir(root), "usage.json");
+var readLimits = (root) => readJson(limitsFile(root), Limits);
 function writeThenRename(file2, text) {
   const tmp = `${file2}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, text);
@@ -25249,7 +25394,7 @@ async function tellWaiting(root, env) {
 
 // src/launch.ts
 import { execFile, spawn as spawn2 } from "child_process";
-import { appendFileSync, existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync2 } from "fs";
+import { appendFileSync as appendFileSync2, existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync2 } from "fs";
 import { dirname as dirname2, isAbsolute as isAbsolute2, join as join3 } from "path";
 
 // src/hooks.ts
@@ -25270,24 +25415,31 @@ function findThread(graph, root, session) {
 }
 function applyMark(graph, root, session, status, now2) {
   const target = findThread(graph, root, session);
-  if (!target || target.status === "done") return graph;
+  if (!target || target.status === "done" || target.status === "checking") return graph;
   if (target.status === status && target.session_id === session.session_id) return graph;
   return replaceNode(graph, { ...target, status, session_id: session.session_id, updated_at: now2 });
 }
 var Input = external_exports.record(external_exports.string(), external_exports.unknown());
-var SessionEvent = external_exports.discriminatedUnion("kind", [
-  external_exports.object({ kind: external_exports.literal("tool"), tool: external_exports.string(), input: Input }),
-  external_exports.object({ kind: external_exports.literal("permission"), tool: external_exports.string(), input: Input, action: external_exports.string(), resources: external_exports.array(external_exports.string()) }),
-  external_exports.object({ kind: external_exports.literal("question") }),
-  external_exports.object({ kind: external_exports.literal("said"), text: external_exports.string() }),
-  external_exports.object({ kind: external_exports.literal("working"), text: external_exports.string().optional() })
-]);
+var ToolEvent = external_exports.object({ kind: external_exports.literal("tool"), tool: external_exports.string(), input: Input });
+var PermissionEvent = external_exports.object({ kind: external_exports.literal("permission"), tool: external_exports.string(), input: Input, action: external_exports.string(), resources: external_exports.array(external_exports.string()) });
+var QuestionEvent = external_exports.object({ kind: external_exports.literal("question") });
+var SaidEvent = external_exports.object({ kind: external_exports.literal("said"), text: external_exports.string() });
+var WorkingEvent = external_exports.object({ kind: external_exports.literal("working"), text: external_exports.string().optional() });
+var UsageEvent = external_exports.object({ kind: external_exports.literal("usage"), cost: external_exports.number(), tokens: Tokens });
+var LimitsEvent = external_exports.object({ kind: external_exports.literal("limits"), five_hour: LimitWindow.optional(), seven_day: LimitWindow.optional() });
+var SubagentEvent = external_exports.object({ kind: external_exports.literal("subagent"), session_id: SessionId, title: external_exports.string(), state: external_exports.enum(["running", "finished"]) });
+var ActivityEvent = external_exports.discriminatedUnion("kind", [ToolEvent, PermissionEvent, QuestionEvent, SaidEvent, WorkingEvent]);
+var SideEvent = external_exports.discriminatedUnion("kind", [UsageEvent, LimitsEvent, SubagentEvent]);
+var SessionEvent = external_exports.discriminatedUnion("kind", [ToolEvent, PermissionEvent, QuestionEvent, SaidEvent, WorkingEvent, UsageEvent, LimitsEvent, SubagentEvent]);
+var isSideEvent = (event) => event.kind === "usage" || event.kind === "limits" || event.kind === "subagent";
 var Recorded = external_exports.object({ session_id: SessionId, cwd: external_exports.string(), at: external_exports.iso.datetime(), event: SessionEvent });
 function record2(root, graph, r) {
   const session = { session_id: r.session_id, cwd: r.cwd };
   const thread = findThread(graph, root, session);
   if (!thread) return null;
-  return { status: statusFor(r.event), thread, activity: activityFor(r.event, root, thread, r.session_id, r.at) };
+  const event = r.event;
+  if (isSideEvent(event)) return { thread, side: event };
+  return { thread, status: statusFor(event), activity: activityFor(event, root, thread, r.session_id, r.at) };
 }
 var MAX_TEXT = 140;
 function oneLine(text) {
@@ -25351,6 +25503,7 @@ function toolText(name, input2, worktree) {
   return TOOL_TEXT[name]?.(f, shown) ?? name;
 }
 function statusFor(event) {
+  if (isSideEvent(event)) return null;
   if (event.kind === "working") return "building";
   if (event.kind === "permission" || event.kind === "question" || event.kind === "said") return "needs_you";
   return null;
@@ -25449,11 +25602,19 @@ async function start(root, plan, env, note = "") {
     });
     throw err;
   }
+  const at = (/* @__PURE__ */ new Date()).toISOString();
+  let thread = null;
   update(root, (g) => {
     const n = g.nodes.find((x) => x.id === id);
     if (n?.kind !== "thread" || n.status === "done" || n.session_id !== null) return g;
-    return replaceNode(g, { ...n, session_id: sessionId, updated_at: (/* @__PURE__ */ new Date()).toISOString() });
+    thread = n;
+    return replaceNode(g, { ...n, session_id: sessionId, updated_at: at });
   });
+  const started = thread;
+  if (started !== null) {
+    logStatus(root, started, "queued", "building", at);
+    appendLog(root, { at, kind: "started", id, text: `Started ${started.title}${note}`, data: { session_id: sessionId, mode: plan.mode } });
+  }
   if (plan.mode === "build") return `atree: started ${id}${note} in the background (session ${sessionId}); see it with atree goto ${id}`;
   const where = await openWindow(id, dir2, sessionId, env);
   return `atree: started ${id}${note} (session ${sessionId}); ${where}`;
@@ -25498,7 +25659,7 @@ async function excludeWorktrees(root, env) {
   const text = existsSync3(file2) ? readFileSync2(file2, "utf8") : "";
   if (text.split("\n").some((l) => l.trim() === EXCLUDE)) return;
   mkdirSync2(dirname2(file2), { recursive: true });
-  appendFileSync(file2, `${text === "" || text.endsWith("\n") ? "" : "\n"}${EXCLUDE}
+  appendFileSync2(file2, `${text === "" || text.endsWith("\n") ? "" : "\n"}${EXCLUDE}
 `);
 }
 function git(cwd, env, ...args) {
@@ -25553,7 +25714,7 @@ function run(file2, args, cwd, env, stderr = "pass") {
 var queueOf = (graph) => graph.build_queue ?? [];
 var maxBuilds = (graph) => graph.max_builds ?? 1;
 var runningBuilds = (graph) => graph.nodes.filter(
-  (n) => n.kind === "thread" && n.mode === "build" && (n.status === "building" || n.status === "needs_you") && !graph.nodes.some((c) => c.parent === n.id && !isDone(graph, c.id))
+  (n) => n.kind === "thread" && n.mode === "build" && isRunning(n.status) && !graph.nodes.some((c) => c.parent === n.id && !isDone(graph, c.id))
 ).length;
 function queueBuilds(graph, ids) {
   const queue = queueOf(graph);
@@ -25680,13 +25841,19 @@ function register(program3) {
       if (opts.summary !== void 0 && opts.summary.trim() === "") throw new GraphError("--summary needs text");
       const root = repo();
       const summary = opts.summary;
+      const at = now();
+      let finished = null;
       update(root, (g) => {
-        const next = markDone(g, nodeId, now());
+        const next = markDone(g, nodeId, at);
+        const before = g.nodes.find((n) => n.id === nodeId);
+        finished = next !== g && before?.kind === "thread" ? { thread: before, from: before.status } : null;
         if (summary === void 0) return next;
         if (next === g) throw new GraphError(`"${nodeId}" is already done; give --summary with the first done`);
         writeSummary(root, nodeId, summary);
         return next;
       });
+      const change = finished;
+      if (change !== null) logStatus(root, change.thread, change.from, "done", at);
       try {
         const told = await tellWaiting(root, process.env);
         for (const line of told.lines) console.log(line);
@@ -25772,6 +25939,20 @@ function describe3(graph, n) {
   return parts.join("  ");
 }
 
+// src/notify.ts
+function notifyNeedsYou(_root, _feature, _thread, _activity, _env) {
+}
+
+// src/subagents.ts
+function recordSubagent(_root, _id, _event, _at) {
+}
+
+// src/usage.ts
+function recordUsage(_root, _id, _sessionId, _event, _at) {
+}
+function recordLimits(_root, _event, _at) {
+}
+
 // src/commands/record.ts
 function register3(program3) {
   program3.command("record").description("plugin entry point: read a session event on stdin and update the matching thread's status and activity").allowExcessArguments().allowUnknownOption().action(neverFail(recordEvent));
@@ -25779,11 +25960,33 @@ function register3(program3) {
 async function recordEvent() {
   const r = Recorded.safeParse(JSON.parse(await readStdin()));
   if (!r.success) return;
+  const { session_id, cwd, at, event } = r.data;
   const root = repo();
-  const found = record2(root, load(root), r.data);
+  const graph = load(root);
+  if (event.kind === "limits") return recordLimits(root, event, at);
+  const found = record2(root, graph, r.data);
   if (found === null) return;
-  const { status, thread, activity } = found;
-  if (status !== null) update(root, (g) => applyMark(g, root, { session_id: r.data.session_id, cwd: r.data.cwd }, status, r.data.at));
+  if ("side" in found) {
+    if (found.side.kind === "usage") recordUsage(root, found.thread.id, session_id, found.side, at);
+    if (found.side.kind === "subagent") recordSubagent(root, found.thread.id, found.side, at);
+    return;
+  }
+  const { thread, status, activity } = found;
+  if (status !== null) {
+    const session = { session_id, cwd };
+    let moved = null;
+    update(root, (g) => {
+      const before = findThread(g, root, session);
+      const after = applyMark(g, root, session, status, at);
+      if (before !== void 0 && after !== g && before.status !== status) moved = { thread: before, from: before.status };
+      return after;
+    });
+    const change = moved;
+    if (change !== null) {
+      logStatus(root, change.thread, change.from, status, at);
+      if (status === "needs_you") notifyNeedsYou(root, graph.feature, change.thread, activity, process.env);
+    }
+  }
   writeActivity(root, thread.id, activity);
 }
 
@@ -26625,7 +26828,7 @@ function planCommands(plan) {
 }
 
 // src/server.ts
-import { createReadStream, statSync } from "fs";
+import { createReadStream, statSync as statSync2 } from "fs";
 import { createServer } from "http";
 import { extname as extname2, join as join11, resolve as resolve6, sep as sep4 } from "path";
 
@@ -30257,7 +30460,7 @@ function sameServer(req, port, action) {
 }
 function servedFile(webDir, target) {
   if (target !== webDir && !target.startsWith(webDir + sep4)) return null;
-  if (statSync(target, { throwIfNoEntry: false })?.isFile()) return target;
+  if (statSync2(target, { throwIfNoEntry: false })?.isFile()) return target;
   const isPagePath = extname2(target) === "";
   return isPagePath ? join11(webDir, "index.html") : null;
 }
@@ -30276,11 +30479,18 @@ data: ${json3}
 `);
   const sent = (id, activity) => ({ id, ...activity });
   const activityJson = (id, activity) => JSON.stringify(sent(id, activity));
+  const sendLog = (res, entry) => res.write(`event: log
+data: ${JSON.stringify(entry)}
+
+`);
+  let logOffset = logSize(root);
   const graphFile2 = join11(root, ".atree", "graph.json");
+  const logFile2 = join11(root, ".atree", "log.jsonl");
   const watcher = watch(join11(root, ".atree"), { ignoreInitial: true, depth: 1 });
   watcher.on("all", (event, path4) => {
     const id = activityId(root, resolve6(path4));
     if (id !== null) return activityChanged(id, event === "unlink");
+    if (resolve6(path4) === logFile2) return logGrew();
     if (resolve6(path4) !== graphFile2) return;
     const next = snapshot(root);
     if (!next.ok || next.json === lastSent) return;
@@ -30288,6 +30498,11 @@ data: ${json3}
     for (const res of clients) send(res, next.json);
   });
   watcher.on("error", keepLastGraphOnScreen);
+  function logGrew() {
+    const read = readLogFrom(root, logOffset);
+    logOffset = read.offset;
+    for (const entry of read.entries) for (const res of clients) sendLog(res, entry);
+  }
   function activityChanged(id, unlinked) {
     let json3 = JSON.stringify({ id, gone: true });
     if (!unlinked) {
@@ -30329,7 +30544,7 @@ data: ${json3}
     }
     const path4 = servedFile(webDir, target);
     if (path4 === null) return json2(res, 404, { error: `not found: ${pathname}` });
-    if (!statSync(path4, { throwIfNoEntry: false })?.isFile()) {
+    if (!statSync2(path4, { throwIfNoEntry: false })?.isFile()) {
       return json2(res, 500, { error: `viewer not built: no ${path4}; run npm run build` });
     }
     res.writeHead(200, { "content-type": TYPES[extname2(path4)] ?? "application/octet-stream", "cache-control": "no-cache" });
@@ -30367,6 +30582,13 @@ data: ${json3}
     if (!id.success) return json2(res, 400, { error: `invalid id "${rawId}"` });
     answer(id.data);
   };
+  const usage = (res) => json2(res, 200, { limits: readLimits(root), pieces: listPieceUsage(root) });
+  const subagents = (res, id) => json2(res, 200, readSubagents(root, id));
+  const log = (req, res, since) => {
+    if (!ownHost(req, port)) return json2(res, 403, { error: "only the viewer's own page, at 127.0.0.1 or localhost, can read this" });
+    if (since !== null && Number.isNaN(Date.parse(since))) return json2(res, 400, { error: `since must be an ISO time, not "${since}"` });
+    return json2(res, 200, readLog(root, since === null ? {} : { since }));
+  };
   const notes = (res, id) => json2(res, 200, { brief: readBrief(root, id), summary: readSummary(root, id) });
   const transcript = async (res, id) => {
     let sessionId = null;
@@ -30403,6 +30625,9 @@ data: ${json3}
     }
     if (pathname === "/activity") return json2(res, 200, listActivity(root).map(({ id, activity }) => sent(id, activity)));
     if (pathname === "/events") return events(req, res);
+    if (pathname === "/log") return log(req, res, searchParams.get("since"));
+    if (pathname === "/usage") return usage(res);
+    if (pathname.startsWith("/subagents/")) return pieceRoute(req, res, pathname.slice("/subagents/".length), (id) => subagents(res, id));
     if (pathname.startsWith("/notes/")) return pieceRoute(req, res, pathname.slice("/notes/".length), (id) => notes(res, id));
     if (pathname.startsWith("/transcript/")) return pieceRoute(req, res, pathname.slice("/transcript/".length), (id) => void transcript(res, id));
     return file2(pathname, res);

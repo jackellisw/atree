@@ -1,0 +1,115 @@
+/* The model limits in the header: a small bar per window, and the plan's cost. */
+.usage-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px 14px;
+  padding-left: 14px;
+  border-left: 1px solid var(--rule);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.limit {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.limit__name {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.limit__meter {
+  width: 48px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--rule);
+  overflow: hidden;
+}
+
+.limit__meter > span {
+  display: block;
+  height: 100%;
+  background: var(--muted);
+}
+
+.limit__percent {
+  min-width: 3ch;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.limit__reset {
+  color: var(--quiet);
+}
+
+.limit--high .limit__meter > span {
+  background: var(--title);
+}
+
+.limit--high .limit__percent {
+  color: var(--title);
+  font-weight: 600;
+}
+
+.usage-bar__cost {
+  color: var(--title);
+  font-variant-numeric: tabular-nums;
+}
+
+/*
+ * A piece's cost on its card: quiet text at the right of the status line, out of the card's flow, so it never takes
+ * a line from the title or what the session is doing. The status keeps the room it needs, and the cost gives way to
+ * the "Open session" hint that shows on hover in the same place.
+ */
+.piece-usage {
+  position: absolute;
+  right: 10px;
+  bottom: 8px;
+  max-width: 80px;
+  overflow: hidden;
+  color: var(--quiet);
+  font-size: 11px;
+  line-height: 16px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: opacity 0.12s ease-out;
+}
+
+.card:has(.piece-usage) .card__status > span:first-child {
+  max-width: calc(100% - 84px);
+}
+
+.react-flow__node.is-openable:hover .piece-usage,
+.react-flow__node.is-openable:focus-visible .piece-usage {
+  opacity: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .piece-usage {
+    transition: none;
+  }
+}
+
+.details-usage__total {
+  margin: 6px 0 0;
+  color: var(--ink);
+}
+
+.details-usage__total strong {
+  color: var(--title);
+  font-weight: 600;
+}
+
+.details-usage__parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--muted);
+  font-size: 12px;
+}

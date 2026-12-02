@@ -54,6 +54,17 @@ describe("init and add", () => {
     expect(head).not.toHaveProperty("session_id");
   });
 
+  test("add refuses lead and user, the ids atree ask reads as the lead and the user", async () => {
+    const root = await repoWithGraph();
+    for (const id of ["lead", "user"]) {
+      const r = await cli(root, ["add", id, "--title", "T", "--mode", "build"]);
+      expect(r.code, id).toBe(1);
+      expect(r.stderr).toContain(`"${id}" is reserved`);
+    }
+    await ok(root, ["add", "lead-session", "--title", "Lead session", "--mode", "build"]);
+    expect(readGraph(root).nodes.map((n) => n.id)).toEqual(["lead-session"]);
+  });
+
   test("add refuses a duplicate id", async () => {
     const root = await repoWithGraph();
     await ok(root, ["add", "a", "--title", "A", "--mode", "build"]);

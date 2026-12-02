@@ -367,7 +367,11 @@ export function isReady(graph: Graph, id: NodeId): boolean {
 
 export type NewNode = { id: string; kind: string; title: string; mode?: string | undefined; parent?: string | undefined };
 
+/** Ids `atree ask` reads as the lead and the user, so no node may take them. */
+const RESERVED_IDS = new Set(["lead", "user"]);
+
 export function newNode(input: NewNode, now: string): Node {
+  if (RESERVED_IDS.has(input.id)) throw new GraphError(`"${input.id}" is reserved: atree ask uses it for the ${input.id}; pick another id`);
   const base = { id: input.id, title: input.title, parent: input.parent ?? null, depends_on: [], updated_at: now };
   let raw: unknown;
   if (input.kind === "head") {

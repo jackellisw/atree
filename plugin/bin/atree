@@ -26535,6 +26535,25 @@ function recordLimits(root, event, at) {
 // src/commands/record.ts
 function register5(program3) {
   program3.command("record").description("plugin entry point: read a session event on stdin and update the matching thread's status and activity").allowExcessArguments().allowUnknownOption().action(neverFail(recordEvent));
+  program3.command("reconcile <id> <session>", { hidden: true }).description("plugin entry point: mark a building or checking piece whose session a restart stopped as needing you").action(neverFail(stoppedByRestart));
+}
+var STOPPED = "Stopped by a restart";
+async function stoppedByRestart(id, session) {
+  const root = repo();
+  const at = (/* @__PURE__ */ new Date()).toISOString();
+  let moved = null;
+  const graph = update(root, (g) => {
+    const n = g.nodes.find((x) => x.id === id);
+    if (n?.kind !== "thread" || n.status !== "building" && n.status !== "checking" || n.session_id !== session) return g;
+    moved = { thread: n, from: n.status };
+    return replaceNode(g, { ...n, status: "needs_you", updated_at: at });
+  });
+  const change = moved;
+  if (change === null) return;
+  const activity = activityFor({ kind: "said", text: STOPPED }, root, change.thread, change.thread.session_id, at);
+  logStatus(root, change.thread, change.from, "needs_you", at);
+  writeActivity(root, change.thread.id, activity);
+  notifyNeedsYou(root, graph.feature, change.thread, activity, process.env);
 }
 async function recordEvent() {
   const r = Recorded.safeParse(JSON.parse(await readStdin()));

@@ -1,138 +1,13 @@
 // src/plugin/index.ts
-import { execFile, execFileSync, spawn } from "child_process";
+import { execFile as execFile2, execFileSync, spawn } from "child_process";
 import { existsSync as existsSync2 } from "fs";
-import { dirname, join as join2 } from "path";
+import { dirname, join as join3 } from "path";
 import { fileURLToPath } from "url";
 
 // src/plugin/reconcile.ts
-async function reconcile(_ctx, _atree, _root) {
-}
-
-// src/rpc.ts
-var Session = {
-  type: "object",
-  properties: { sessionID: { type: "string", minLength: 1 } },
-  required: ["sessionID"],
-  additionalProperties: false
-};
-var Empty = { type: "object", additionalProperties: false };
-var ATREE_RPC = {
-  id: "atree",
-  methods: {
-    /** Asks Desktop to open the session. */
-    open: { input: Session, output: Empty },
-    /** The last open request, if it is fresh: what a Desktop that just started should open. */
-    pending: { input: Empty, output: { type: "object", properties: { sessionID: { type: "string" } }, additionalProperties: false } },
-    /** Desktop opened the session, so a Desktop that starts later does not open it again. */
-    opened: { input: Session, output: Empty }
-  },
-  events: {
-    open: { schema: Session }
-  }
-};
-var PENDING_MS = 6e4;
-
-// src/plugin/rpc.ts
-async function registerOpen(ctx) {
-  const fresh = async () => {
-    const r = await ctx.storage.get("open");
-    return typeof r?.sessionID === "string" && typeof r.at === "number" && Date.now() - r.at < PENDING_MS ? r : null;
-  };
-  const registration = await ctx.rpc.register(ATREE_RPC, {
-    open: async ({ sessionID }) => {
-      await ctx.storage.set("open", { sessionID, at: Date.now() });
-      await registration.events.emit("open", { sessionID });
-      return {};
-    },
-    pending: async () => {
-      const r = await fresh();
-      return r === null ? {} : { sessionID: r.sessionID };
-    },
-    opened: async ({ sessionID }) => {
-      if ((await fresh())?.sessionID === sessionID) await ctx.storage.remove("open");
-      return {};
-    }
-  });
-}
-
-// src/plugin/shell.ts
-import { delimiter } from "path";
-var DONE_TIMEOUT_MS = 30 * 6e4;
-var runsDone = (command) => /^\s*atree\s+done(\s|$)/.test(command);
-async function hookShell(ctx, bin, model) {
-  await ctx.shell.hook("create.before", (e) => {
-    const path = e.env.PATH ?? process.env.PATH ?? "";
-    if (!path.split(delimiter).includes(bin)) e.env.PATH = path === "" ? bin : `${bin}${delimiter}${path}`;
-    if (model !== void 0 && !e.env.ATREE_MODEL) e.env.ATREE_MODEL = model;
-    if (e.command !== void 0 && runsDone(e.command) && (e.timeout === void 0 || e.timeout < DONE_TIMEOUT_MS)) e.timeout = DONE_TIMEOUT_MS;
-  });
-}
-
-// src/plugin/skills.ts
-import { existsSync, readFileSync, readdirSync } from "fs";
+import { execFile } from "child_process";
+import { readFileSync } from "fs";
 import { join } from "path";
-function readSkills(dir) {
-  if (!existsSync(dir)) return [];
-  return readdirSync(dir).flatMap((id) => {
-    const path = join(dir, id, "SKILL.md");
-    if (!existsSync(path)) return [];
-    const text = readFileSync(path, "utf8");
-    const m = /^---\n([\s\S]*?)\n---\n?/.exec(text);
-    const field = (key) => m ? new RegExp(`^${key}:\\s*(.+)$`, "m").exec(m[1])?.[1]?.trim() : void 0;
-    const hidden = field("disable-model-invocation") === "true";
-    return [{ id, name: field("name") ?? id, description: field("description") ?? "", path, content: m ? text.slice(m[0].length) : text, ...hidden && { autoinvoke: false } }];
-  });
-}
-var EXTENDED = ["architect", "grilling"];
-function planningStep(atreePlan) {
-  let fenced = false;
-  const steps = atreePlan.split("\n").flatMap((line) => {
-    if (/^\s*```/.test(line)) fenced = !fenced;
-    if (fenced || !/^#+\s/.test(line)) return [line];
-    if (/^#\s/.test(line)) return [];
-    return [`#${line}`];
-  }).join("\n").trim();
-  return [
-    "## Then, if the plan splits into pieces: record it in atree",
-    "Do this once the user has agreed the design. Skip it when the work fits one session.",
-    "The pieces come from what was just settled: one piece per module or boundary of the chosen design, keeping the files each one owns. Do not ask the user to restate the plan. If `atree status` already shows a plan for this repo, add the new pieces to it instead of running `atree init`.",
-    steps
-  ].join("\n\n");
-}
-function extendedSkills(option) {
-  if (option === void 0) return EXTENDED;
-  if (option === false) return [];
-  return Array.isArray(option) ? option.filter((x) => typeof x === "string") : EXTENDED;
-}
-var SKILLS_WAIT_MS = 1e4;
-async function extendPlanning(ctx, ids, step) {
-  const listed = async () => {
-    const r = await ctx.skill.list().catch(() => []);
-    return (Array.isArray(r) ? r : r.data ?? []).map((x) => x.id);
-  };
-  for (const deadline = Date.now() + SKILLS_WAIT_MS; Date.now() < deadline; await new Promise((r) => setTimeout(r, 100))) {
-    const now = await listed();
-    if (ids.some((id) => now.includes(id))) break;
-  }
-  await ctx.skill.transform((editor) => {
-    const present = new Set(editor.list().map((x) => x.id));
-    for (const id of ids) {
-      if (!present.has(id)) continue;
-      editor.update(id, (skill) => {
-        skill.content = `${skill.content.trimEnd()}
-
-${step}
-`;
-      });
-    }
-  });
-}
-
-// src/plugin/tick.ts
-function startTick(_ctx, _atree, _root) {
-  return () => {
-  };
-}
 
 // src/plugin/translate.ts
 var str = (v) => typeof v === "string" ? v : void 0;
@@ -259,6 +134,191 @@ var RecordQueue = class {
   }
 };
 
+// src/plugin/reconcile.ts
+var CARRY_ON = "OpenCode restarted and your turn stopped. Carry on with your piece from where you left off.";
+var RECONCILE_TIMEOUT_MS = 2e4;
+function readPlan(root) {
+  let graph;
+  try {
+    graph = obj(JSON.parse(readFileSync(join(root, ".atree", "graph.json"), "utf8")));
+  } catch {
+    return null;
+  }
+  const nodes = Array.isArray(graph.nodes) ? graph.nodes.map(obj) : [];
+  const held = nodes.flatMap((n) => {
+    const id = str(n.id);
+    const session = str(n.session_id);
+    const status = str(n.status);
+    if (n.kind !== "thread" || id === void 0 || session === void 0) return [];
+    return status === "building" || status === "checking" ? [{ id, session }] : [];
+  });
+  return { held, autopilot: obj(graph.autopilot).on === true };
+}
+async function running(ctx, sessionID) {
+  let info;
+  try {
+    info = obj(await ctx.session.get({ sessionID }));
+  } catch {
+    return null;
+  }
+  const time = obj(info.time);
+  const num2 = (v) => typeof v === "number" && Number.isFinite(v) ? v : void 0;
+  const busy = num2(time.busy);
+  const idle = num2(time.idle);
+  const updated = num2(time.updated) ?? num2(time.created);
+  if (updated === void 0) return null;
+  return { running: busy !== void 0 && (idle === void 0 || busy > idle), stamp: updated };
+}
+function markStopped(atree, root, piece) {
+  return new Promise(
+    (resolve) => execFile("node", [atree, "reconcile", piece.id, piece.session], { cwd: root, timeout: RECONCILE_TIMEOUT_MS }, () => resolve())
+  );
+}
+async function reconcile(ctx, atree, root) {
+  const plan = readPlan(root);
+  if (plan === null) return;
+  await Promise.all(
+    plan.held.map(async (piece) => {
+      try {
+        const state = await running(ctx, piece.session);
+        if (state === null || state.running) return;
+        if (!plan.autopilot) return await markStopped(atree, root, piece);
+        const key = `reconciled:${piece.session}`;
+        if (await ctx.storage.get(key) === state.stamp) return;
+        await ctx.storage.set(key, state.stamp);
+        await ctx.session.prompt({ sessionID: piece.session, text: CARRY_ON, delivery: "queue" });
+      } catch {
+      }
+    })
+  );
+}
+
+// src/rpc.ts
+var Session = {
+  type: "object",
+  properties: { sessionID: { type: "string", minLength: 1 } },
+  required: ["sessionID"],
+  additionalProperties: false
+};
+var Empty = { type: "object", additionalProperties: false };
+var ATREE_RPC = {
+  id: "atree",
+  methods: {
+    /** Asks Desktop to open the session. */
+    open: { input: Session, output: Empty },
+    /** The last open request, if it is fresh: what a Desktop that just started should open. */
+    pending: { input: Empty, output: { type: "object", properties: { sessionID: { type: "string" } }, additionalProperties: false } },
+    /** Desktop opened the session, so a Desktop that starts later does not open it again. */
+    opened: { input: Session, output: Empty }
+  },
+  events: {
+    open: { schema: Session }
+  }
+};
+var PENDING_MS = 6e4;
+
+// src/plugin/rpc.ts
+async function registerOpen(ctx) {
+  const fresh = async () => {
+    const r = await ctx.storage.get("open");
+    return typeof r?.sessionID === "string" && typeof r.at === "number" && Date.now() - r.at < PENDING_MS ? r : null;
+  };
+  const registration = await ctx.rpc.register(ATREE_RPC, {
+    open: async ({ sessionID }) => {
+      await ctx.storage.set("open", { sessionID, at: Date.now() });
+      await registration.events.emit("open", { sessionID });
+      return {};
+    },
+    pending: async () => {
+      const r = await fresh();
+      return r === null ? {} : { sessionID: r.sessionID };
+    },
+    opened: async ({ sessionID }) => {
+      if ((await fresh())?.sessionID === sessionID) await ctx.storage.remove("open");
+      return {};
+    }
+  });
+}
+
+// src/plugin/shell.ts
+import { delimiter } from "path";
+var DONE_TIMEOUT_MS = 30 * 6e4;
+var runsDone = (command) => /^\s*atree\s+done(\s|$)/.test(command);
+async function hookShell(ctx, bin, model) {
+  await ctx.shell.hook("create.before", (e) => {
+    const path = e.env.PATH ?? process.env.PATH ?? "";
+    if (!path.split(delimiter).includes(bin)) e.env.PATH = path === "" ? bin : `${bin}${delimiter}${path}`;
+    if (model !== void 0 && !e.env.ATREE_MODEL) e.env.ATREE_MODEL = model;
+    if (e.command !== void 0 && runsDone(e.command) && (e.timeout === void 0 || e.timeout < DONE_TIMEOUT_MS)) e.timeout = DONE_TIMEOUT_MS;
+  });
+}
+
+// src/plugin/skills.ts
+import { existsSync, readFileSync as readFileSync2, readdirSync } from "fs";
+import { join as join2 } from "path";
+function readSkills(dir) {
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir).flatMap((id) => {
+    const path = join2(dir, id, "SKILL.md");
+    if (!existsSync(path)) return [];
+    const text = readFileSync2(path, "utf8");
+    const m = /^---\n([\s\S]*?)\n---\n?/.exec(text);
+    const field = (key) => m ? new RegExp(`^${key}:\\s*(.+)$`, "m").exec(m[1])?.[1]?.trim() : void 0;
+    const hidden = field("disable-model-invocation") === "true";
+    return [{ id, name: field("name") ?? id, description: field("description") ?? "", path, content: m ? text.slice(m[0].length) : text, ...hidden && { autoinvoke: false } }];
+  });
+}
+var EXTENDED = ["architect", "grilling"];
+function planningStep(atreePlan) {
+  let fenced = false;
+  const steps = atreePlan.split("\n").flatMap((line) => {
+    if (/^\s*```/.test(line)) fenced = !fenced;
+    if (fenced || !/^#+\s/.test(line)) return [line];
+    if (/^#\s/.test(line)) return [];
+    return [`#${line}`];
+  }).join("\n").trim();
+  return [
+    "## Then, if the plan splits into pieces: record it in atree",
+    "Do this once the user has agreed the design. Skip it when the work fits one session.",
+    "The pieces come from what was just settled: one piece per module or boundary of the chosen design, keeping the files each one owns. Do not ask the user to restate the plan. If `atree status` already shows a plan for this repo, add the new pieces to it instead of running `atree init`.",
+    steps
+  ].join("\n\n");
+}
+function extendedSkills(option) {
+  if (option === void 0) return EXTENDED;
+  if (option === false) return [];
+  return Array.isArray(option) ? option.filter((x) => typeof x === "string") : EXTENDED;
+}
+var SKILLS_WAIT_MS = 1e4;
+async function extendPlanning(ctx, ids, step) {
+  const listed = async () => {
+    const r = await ctx.skill.list().catch(() => []);
+    return (Array.isArray(r) ? r : r.data ?? []).map((x) => x.id);
+  };
+  for (const deadline = Date.now() + SKILLS_WAIT_MS; Date.now() < deadline; await new Promise((r) => setTimeout(r, 100))) {
+    const now = await listed();
+    if (ids.some((id) => now.includes(id))) break;
+  }
+  await ctx.skill.transform((editor) => {
+    const present = new Set(editor.list().map((x) => x.id));
+    for (const id of ids) {
+      if (!present.has(id)) continue;
+      editor.update(id, (skill) => {
+        skill.content = `${skill.content.trimEnd()}
+
+${step}
+`;
+      });
+    }
+  });
+}
+
+// src/plugin/tick.ts
+function startTick(_ctx, _atree, _root) {
+  return () => {
+  };
+}
+
 // src/plugin/index.ts
 var CHILD_EVENTS = /* @__PURE__ */ new Set(["permission.asked", "form.created", "permission.replied", "form.replied", "form.cancelled"]);
 var RECORD_TIMEOUT_MS = 2e4;
@@ -290,13 +350,13 @@ var plugin_default = {
   id: "atree",
   async setup(ctx) {
     const loc = ctx.location.directory;
-    const bin = join2(here, "bin");
-    const atree = join2(bin, "atree");
+    const bin = join3(here, "bin");
+    const atree = join3(bin, "atree");
     const model = str(ctx.options?.model)?.trim() || void 0;
     await hookShell(ctx, bin, model);
     await registerOpen(ctx).catch(() => {
     });
-    const skills = readSkills(join2(here, "skills"));
+    const skills = readSkills(join3(here, "skills"));
     await ctx.skill.transform((editor) => skills.forEach((s) => editor.add(s)));
     const plan = skills.find((s) => s.id === "atree-plan");
     const extend = extendedSkills(ctx.options?.extend);
@@ -308,7 +368,7 @@ var plugin_default = {
         execute: async ({ sessionID }) => {
           const dir = await sessionDirectory(ctx, sessionID).catch(() => loc);
           const text = await new Promise(
-            (resolve) => execFile(
+            (resolve) => execFile2(
               "node",
               [atree, "open"],
               { cwd: dir ?? loc, timeout: 15e3, env: { ...process.env, ...model ? { ATREE_MODEL: model } : {} } },
@@ -340,7 +400,7 @@ ${feature}`,
     );
     const root = repoRoot(loc);
     if (root === null) return;
-    const graph = join2(root, ".atree", "graph.json");
+    const graph = join3(root, ".atree", "graph.json");
     const translator = new Translator();
     const queue = new RecordQueue(runRecord(atree, loc));
     const owners = /* @__PURE__ */ new Map();

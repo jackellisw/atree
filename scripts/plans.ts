@@ -119,7 +119,81 @@ const large: SamplePlan = {
   ],
 };
 
-export const PLANS = { demo, large } satisfies Record<string, SamplePlan>;
+const AFTER_FOUNDATION = ["integration-branch", "usage", "notify", "ask-answer", "subagents", "pulses", "timeline", "graph-lines", "home", "reconcile"];
+
+/** The shape of the plan that built atree's agentic features: six heads, and a docs piece that waits on every other piece. */
+const agentic: SamplePlan = {
+  feature: "Agentic atree",
+  pieces: [
+    head("base", "Base: split modules and new types"),
+    head("verify", "Verified merges"),
+    head("autonomy", "Autopilot"),
+    head("lead", "Lead session"),
+    head("live-view", "Live view"),
+    head("daily", "Daily use"),
+    build("split-modules", "Split cli.ts and plugin.ts into modules", "base"),
+    build("foundation", "New types, event log and placeholders", "base"),
+    build("integration-branch", "Feature branch", "verify"),
+    build("gate", "Check and merge on done", "verify"),
+    build("usage", "Model limits and cost", "autonomy"),
+    build("autopilot", "Autopilot", "autonomy"),
+    build("notify", "Desktop notifications", "autonomy"),
+    discuss("lead-rules", "What the lead may decide", "lead"),
+    build("ask-answer", "Questions between sessions", "lead"),
+    build("lead-session", "Lead session", "lead"),
+    build("subagents", "Subagents on the graph", "live-view"),
+    build("pulses", "Messages on the lines", "live-view"),
+    build("timeline", "Timeline", "live-view"),
+    build("graph-lines", "Lines that point at their pieces", "live-view"),
+    build("home", "Home view across repos", "daily"),
+    build("reconcile", "Recover after a restart", "daily"),
+    build("archive", "Archive finished plans", "daily"),
+    build("docs", "Docs and planning steps"),
+  ],
+  depends: [
+    ["foundation", "split-modules"],
+    ...AFTER_FOUNDATION.map((id): [string, string] => [id, "foundation"]),
+    ["gate", "integration-branch"],
+    ["autopilot", "gate"],
+    ["autopilot", "usage"],
+    ["lead-session", "lead-rules"],
+    ["lead-session", "ask-answer"],
+    ["lead-session", "gate"],
+    ["archive", "home"],
+    ...[
+      "split-modules",
+      "foundation",
+      "integration-branch",
+      "gate",
+      "usage",
+      "autopilot",
+      "notify",
+      "lead-rules",
+      "ask-answer",
+      "lead-session",
+      "subagents",
+      "pulses",
+      "timeline",
+      "home",
+      "reconcile",
+      "archive",
+      "graph-lines",
+    ].map((on): [string, string] => ["docs", on]),
+  ],
+  live: [
+    ["split-modules", "building"],
+    ["split-modules", "done"],
+    ["foundation", "building"],
+    ["foundation", "done"],
+    ["lead-rules", "building"],
+    ["lead-rules", "done"],
+    ["integration-branch", "building"],
+    ["usage", "building"],
+    ["graph-lines", "building"],
+  ],
+};
+
+export const PLANS = { demo, large, agentic } satisfies Record<string, SamplePlan>;
 
 /** The plan's structure as a graph: every piece and dependency, no sessions, so every thread is a draft. */
 export function planGraph(plan: SamplePlan, now = "2026-11-27T00:00:00.000Z"): Graph {

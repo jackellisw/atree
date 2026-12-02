@@ -20,6 +20,8 @@ export type Measures = {
   crossCrossings: number;
   crossOverTree: number;
   linesThroughCards: number;
+  /** Line ends that are not on the edge of the card the line starts or ends at. */
+  endsOffCard: number;
   cardOverlaps: number;
   treeLength: number;
   crossLength: number;
@@ -83,13 +85,36 @@ export function polylinesMeet(p: Point[], q: Point[]): boolean {
 /** True when the line passes through the inside of the box, not just along its edge. */
 function crossesBox(line: Point[], box: Box): boolean {
   const inset = 2;
-  const inside = (p: Point) =>
-    p.x > box.x + inset && p.x < box.x + box.width - inset && p.y > box.y + inset && p.y < box.y + box.height - inset;
+  const [x1, x2, y1, y2] = [box.x + inset, box.x + box.width - inset, box.y + inset, box.y + box.height - inset];
   for (let i = 1; i < line.length; i++) {
     const [a, b] = [line[i - 1]!, line[i]!];
-    for (let s = 0; s <= 8; s++) if (inside({ x: a.x + ((b.x - a.x) * s) / 8, y: a.y + ((b.y - a.y) * s) / 8 })) return true;
+    // Liang–Barsky: clip the segment to the box; any length left inside means it crosses.
+    let [t0, t1] = [0, 1];
+    const d = { x: b.x - a.x, y: b.y - a.y };
+    const sides: [number, number][] = [
+      [-d.x, a.x - x1],
+      [d.x, x2 - a.x],
+      [-d.y, a.y - y1],
+      [d.y, y2 - a.y],
+    ];
+    let inside = true;
+    for (const [p, q] of sides) {
+      if (p === 0) {
+        if (q <= 0) inside = false;
+      } else if (p < 0) t0 = Math.max(t0, q / p);
+      else t1 = Math.min(t1, q / p);
+    }
+    if (inside && t0 < t1) return true;
   }
   return false;
+}
+
+/** True when the point lies on the box's edge. */
+function onEdge(p: Point, box: Box): boolean {
+  const near = (a: number, b: number) => Math.abs(a - b) <= 0.5;
+  const across = p.x >= box.x - 0.5 && p.x <= box.x + box.width + 0.5;
+  const down = p.y >= box.y - 0.5 && p.y <= box.y + box.height + 0.5;
+  return (across && (near(p.y, box.y) || near(p.y, box.y + box.height))) || (down && (near(p.x, box.x) || near(p.x, box.x + box.width)));
 }
 
 const length = (line: Point[]) => line.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - line[i]!.x, p.y - line[i]!.y), 0);
@@ -135,6 +160,10 @@ export function measure(drawing: Drawing): Measures {
       (n, l) => n + boxes.filter(({ id, box }) => id !== l.source && id !== l.target && crossesBox(l.points, box)).length,
       0,
     ),
+    endsOffCard: lines.reduce((n, l) => {
+      const box = (id: string) => ({ ...positions.get(id)!, ...card });
+      return n + (onEdge(l.points[0]!, box(l.source)) ? 0 : 1) + (onEdge(l.points[l.points.length - 1]!, box(l.target)) ? 0 : 1);
+    }, 0),
     cardOverlaps: overlaps,
     treeLength: Math.round(tree.reduce((sum, l) => sum + length(l.points), 0)),
     crossLength: Math.round(cross.reduce((sum, l) => sum + length(l.points), 0)),

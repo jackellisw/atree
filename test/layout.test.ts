@@ -96,6 +96,48 @@ describe("layout", () => {
     expect(m.cardOverlaps).toBe(0);
     expect(m.treeSpan).toEqual({ 1: m.treeLinks });
   });
+
+  test.each(Object.keys(PLANS))("every line in the %s plan runs from its source card's edge to its target card's edge, through no other card", (name) => {
+    const m = measure(drawing(planGraph(PLANS[name as keyof typeof PLANS])));
+    expect(m.crossLinks).toBeGreaterThan(0);
+    expect(m.endsOffCard).toBe(0);
+    expect(m.linesThroughCards).toBe(0);
+  });
+
+  test("a line to a distant piece goes round the cards between them", () => {
+    // d sits under b, two columns right of a, with c between them on d's row.
+    const pieces = [head("h"), piece("a", "h"), piece("b", "h"), piece("x", "h"), piece("c", "b"), piece("d", "x")];
+    const m = measure(drawing(plan(pieces, [["d", "a"]])));
+    expect(m.crossLinks).toBe(1);
+    expect(m.endsOffCard).toBe(0);
+    expect(m.linesThroughCards).toBe(0);
+  });
+
+  test("the lines into a piece that waits on many pieces join one trunk and meet its card at one point", () => {
+    const graph = planGraph(PLANS.agentic);
+    const { links } = layout(graph);
+    const docs = graph.nodes.find((n) => n.id === "docs")!;
+    const into = links.filter((l) => l.target === "docs");
+    expect(into).toHaveLength(docs.depends_on.length);
+    expect(into.length).toBeGreaterThan(10);
+    const ends = new Set(into.map((l) => JSON.stringify(samplePath(l.d).at(-1))));
+    expect(ends.size).toBe(1);
+  });
+
+  test("lines from a piece many pieces wait on leave its card at one point", () => {
+    const { links } = layout(planGraph(PLANS.agentic));
+    const out = links.filter((l) => l.source === "foundation" && l.kind === "depends");
+    expect(out.length).toBeGreaterThan(5);
+    expect(new Set(out.map((l) => JSON.stringify(samplePath(l.d)[0]))).size).toBe(1);
+  });
+
+  test("a status change leaves every line where it was", () => {
+    const graph = planGraph(PLANS.demo);
+    const before = layout(graph).links;
+    layout(planGraph(PLANS.large));
+    const moved = { ...graph, nodes: graph.nodes.map((n) => (n.kind === "thread" ? { ...n, status: "building" as const } : n)) };
+    expect(layout(moved).links).toEqual(before);
+  });
 });
 
 describe("measure", () => {
@@ -121,6 +163,22 @@ describe("measure", () => {
     expect(m.cardOverlaps).toBe(1);
     expect(polylinesMeet(samplePath("M 0 0 L 10 0"), samplePath("M 5 -5 L 5 5"))).toBe(true);
     expect(polylinesMeet(samplePath("M 0 0 L 10 0"), samplePath("M 0 1 L 10 1"))).toBe(false);
+  });
+
+  test("counts line ends off their own card, and lines through another card even with no corner inside it", () => {
+    const card = { width: 100, height: 40 };
+    const positions = new Map([
+      ["a", { x: 0, y: 0 }],
+      ["b", { x: 400, y: 0 }],
+      ["c", { x: 200, y: 0 }],
+    ]);
+    const parents = new Map<string, string>();
+    const across = measure({ card, positions, parents, links: [{ kind: "cross", source: "a", target: "b", d: "M 100 20 L 400 20" }] });
+    expect(across.endsOffCard).toBe(0);
+    expect(across.linesThroughCards).toBe(1);
+    const short = measure({ card, positions, parents, links: [{ kind: "cross", source: "a", target: "b", d: "M 50 40 L 50 60 L 380 60 L 380 80" }] });
+    expect(short.endsOffCard).toBe(1);
+    expect(short.linesThroughCards).toBe(0);
   });
 });
 

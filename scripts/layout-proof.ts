@@ -1,5 +1,5 @@
 // node scripts/layout-proof.ts [--before <old web/src/layout.ts>]
-// Lays out each sample plan and prints what the drawing measures: crossings, lines through cards, line length,
+// Lays out each sample plan and prints what the drawing measures: crossings, lines through cards, line ends off their card, line length,
 // and rows between each child and its parent. With --before, prints the old layout's numbers beside the new.
 import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -21,26 +21,16 @@ export function drawing(graph: Graph): Drawing {
   };
 }
 
-/** The layout on master before this change: layered rows, with parent and depends links routed through lanes. */
-type OldLayout = {
-  NODE: { width: number; height: number };
-  layout: (g: Graph) => { positions: Map<string, { x: number; y: number }>; paths: Map<string, { x: number; y: number }[]> };
-  links: (g: Graph) => { id: string; source: string; target: string; kind: "parent" | "depends" }[];
-  curve: (points: { x: number; y: number }[]) => string;
-};
+/** Another version of web/src/layout.ts, such as the one on master before a change. */
+type OldLayout = { CARD: Drawing["card"]; layout: typeof layout };
 
 function oldDrawing(old: OldLayout, graph: Graph): Drawing {
   const plan = old.layout(graph);
   return {
-    card: old.NODE,
+    card: old.CARD,
     positions: plan.positions,
     parents: parents(graph),
-    links: old.links(graph).map((l) => ({
-      kind: l.kind === "parent" ? "tree" : "cross",
-      source: l.source,
-      target: l.target,
-      d: old.curve(plan.paths.get(l.id)!),
-    })),
+    links: plan.links.map((l) => ({ ...l, kind: l.kind === "depends" ? "cross" : "tree" })),
   };
 }
 
@@ -52,6 +42,7 @@ const ROWS: [keyof Measures, string][] = [
   ["crossCrossings", "dependency lines crossing each other"],
   ["crossOverTree", "dependency lines crossing tree lines"],
   ["linesThroughCards", "lines running through a card"],
+  ["endsOffCard", "line ends off their card"],
   ["cardOverlaps", "overlapping cards"],
   ["treeLength", "tree line length (px)"],
   ["crossLength", "dependency line length (px)"],

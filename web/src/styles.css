@@ -566,10 +566,10 @@ h1 {
   stroke: var(--link-done);
 }
 
+/* Every line is solid but a running piece's: a dash means work is moving along it. */
 .link--depends path {
   stroke: var(--plan-quiet);
   stroke-width: 1.25;
-  stroke-dasharray: 3 4;
 }
 
 .link--depends.link--faded path {

@@ -1,5 +1,5 @@
 import { type ChildProcess, execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -38,8 +38,21 @@ export const ENV: Record<string, string | undefined> = {
 
 export type Result = { code: number | null; stdout: string; stderr: string };
 
+/**
+ * Folders tempDir made in this process. Each is a repo with worktrees, so thousands of runs fill /tmp's file slots.
+ * test/cleanup.ts removes them after each test file; Vitest ends its workers without running exit handlers.
+ */
+const made: string[] = [];
+
+export function removeTempDirs(): void {
+  for (const dir of made.splice(0)) rmSync(dir, { recursive: true, force: true });
+}
+process.once("exit", removeTempDirs);
+
 export function tempDir(): string {
-  return realpathSync(mkdtempSync(join(tmpdir(), "atree-")));
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "atree-")));
+  made.push(dir);
+  return dir;
 }
 
 export function git(cwd: string, ...args: string[]): string {

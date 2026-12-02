@@ -12,6 +12,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Recorded, SessionEvent } from "../hooks.js";
+import { notifyEnv } from "../notify.js";
 import type { ATREE_RPC } from "../rpc.js";
 import { reconcile } from "./reconcile.js";
 import { registerOpen } from "./rpc.js";
@@ -28,10 +29,10 @@ const CHILD_EVENTS = new Set(["permission.asked", "form.created", "permission.re
 
 const RECORD_TIMEOUT_MS = 20_000;
 
-function runRecord(atree: string, cwd: string): (r: Recorded) => Promise<void> {
+function runRecord(atree: string, cwd: string, env: Record<string, string>): (r: Recorded) => Promise<void> {
   return (r) =>
     new Promise((resolve) => {
-      const child = spawn("node", [atree, "record"], { cwd, stdio: ["pipe", "ignore", "ignore"] });
+      const child = spawn("node", [atree, "record"], { cwd, env: { ...process.env, ...env }, stdio: ["pipe", "ignore", "ignore"] });
       const timer = setTimeout(() => child.kill(), RECORD_TIMEOUT_MS);
       const done = () => {
         clearTimeout(timer);
@@ -102,7 +103,9 @@ export default {
     // The plugin's `model` option picks the model atree starts sessions with, wherever atree runs from an OpenCode shell.
     const model = str(ctx.options?.model)?.trim() || undefined;
 
-    await hookShell(ctx, bin, model);
+    // The plugin's `notify: false` turns off desktop notifications, for records and for atree run from the agent's shell.
+    const notify = notifyEnv(ctx.options);
+    await hookShell(ctx, bin, model, notify);
     await registerOpen(ctx).catch(() => {});
     const skills = readSkills(join(here, "skills"));
     await ctx.skill.transform((editor) => skills.forEach((s) => editor.add(s)));
@@ -148,7 +151,7 @@ export default {
     if (root === null) return;
     const graph = join(root, ".atree", "graph.json");
     const translator = new Translator();
-    const queue = new RecordQueue(runRecord(atree, loc));
+    const queue = new RecordQueue(runRecord(atree, loc, notify));
     /**
      * Each session's owner, the top session a subagent belongs to, whether that owner runs at this location, and the
      * session's own title. The promise is kept, not its value, so every event of a session waits on one lookup and

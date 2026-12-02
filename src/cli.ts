@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { Command } from "commander";
+import * as config from "./commands/config.js";
 import * as done from "./commands/done.js";
 import * as plan from "./commands/plan.js";
 import * as record from "./commands/record.js";
@@ -10,6 +11,7 @@ const program = new Command("atree").description("A live graph of a feature's pl
 plan.register(program);
 run.register(program);
 done.register(program);
+config.register(program);
 record.register(program);
 
 await program.parseAsync();

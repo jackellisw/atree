@@ -245,7 +245,8 @@ describe("launch", () => {
       expect(prompt).toContain("The piece");
       expect(prompt).toContain("on the branch atree/piece");
       expect(prompt).toMatch(/files .*brief names/);
-      expect(prompt).toMatch(/one branch and one PR .*main/);
+      expect(prompt).toContain("Commit your work on atree/piece. Do not push it and do not open a PR");
+      expect(prompt).toMatch(/Before you run `atree done`, run the project's own verification: its verification skill if it has one, else its tests\. Say in the summary what you ran/);
       expect(prompt).toContain("atree done piece");
       expect(prompt).toContain(mode === "build" ? "This is a build piece" : "This is a discuss piece");
     }

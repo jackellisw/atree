@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { headStatus, isReady, parseGraph, unblocks, type NodeId } from "../src/schema.js";
-import { cli, graphText, node, ok, readGraph, tempRepo } from "./helpers.js";
+import { cli, git, graphText, node, ok, readGraph, tempRepo } from "./helpers.js";
 
 async function repoWithGraph(): Promise<string> {
   const root = tempRepo();
@@ -11,9 +11,14 @@ async function repoWithGraph(): Promise<string> {
 }
 
 describe("init and add", () => {
-  test("init creates an empty version 1 graph for the feature", async () => {
+  test("init creates an empty version 1 graph for the feature, with its feature branch", async () => {
     const root = await repoWithGraph();
-    expect(readGraph(root)).toEqual({ version: 1, feature: "Webhook delivery v1", nodes: [] });
+    expect(readGraph(root)).toEqual({
+      version: 1,
+      feature: "Webhook delivery v1",
+      nodes: [],
+      integration: { branch: "atree-feature/webhook-delivery-v1", base: git(root, "rev-parse", "HEAD").trim() },
+    });
   });
 
   test("init refuses when a graph already exists", async () => {

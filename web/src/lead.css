@@ -1,0 +1,39 @@
+/* The lead's card sits in its own strip between the filters and the plan. */
+.lead {
+  display: flex;
+  justify-content: center;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--rule);
+}
+
+.lead__card {
+  width: min(420px, 100%);
+  border-color: var(--plan);
+  background: var(--head);
+}
+
+.lead__title {
+  margin: 0;
+  color: var(--title);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.lead__latest {
+  margin: 0;
+  overflow: hidden;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lead__latest time {
+  color: var(--muted);
+}
+
+.lead__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--flow);
+}

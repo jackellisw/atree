@@ -6,4 +6,6 @@ export default defineConfig({
   target: "node22",
   platform: "node",
   clean: true,
+  // docs/lead.md, the lead session's rules, is built into the CLI as text.
+  loader: { ".md": "text" },
 });

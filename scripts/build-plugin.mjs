@@ -29,6 +29,8 @@ await build({
   platform: "node",
   noExternal: [/./],
   silent: true,
+  // docs/lead.md, the lead session's rules, is built into the CLI as text.
+  loader: { ".md": "text" },
   // commander and proper-lockfile are CommonJS and call require(); an ES module has none.
   banner: { js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' },
 });

@@ -25,8 +25,12 @@ const GUARD = (() => {
 /** The variables that tie a process to the session or terminal the tests run in. */
 const NESTING = ["TMUX", "TMUX_PANE", "OPENCODE_SESSION_ID", "CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT", "ATREE_MODEL", "ATREE_TERMINAL", "ATREE_PORT", "ATREE_PORT_BASE"];
 
+/** Where the CLI keeps its registry of plans in tests, so no test writes the user's ~/.local/state/atree/plans.json. */
+export const STATE_HOME = realpathSync(mkdtempSync(join(tmpdir(), "atree-state-")));
+
 export const ENV: Record<string, string | undefined> = {
   ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !NESTING.includes(k))),
+  XDG_STATE_HOME: STATE_HOME,
   PATH: `${GUARD}${delimiter}${process.env.PATH ?? ""}`,
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_NOSYSTEM: "1",

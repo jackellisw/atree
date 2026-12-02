@@ -1,6 +1,7 @@
 import type { Command } from "commander";
 import { type GateResult, gate, hasWork } from "../gate.js";
 import { branchFor } from "../launch.js";
+import { touch } from "../registry.js";
 import { tellWaiting } from "../rollup.js";
 import { GraphError, type NodeId, type Status, type Thread, markDone, parseNodeId, replaceNode } from "../schema.js";
 import * as store from "../store.js";
@@ -50,6 +51,7 @@ export function register(program: Command): void {
         const change = finished as { thread: Thread; from: Status } | null;
         if (change === null) return;
         if (toCheck === null) store.logStatus(root, change.thread, change.from, "done", at);
+        await touch(root);
         // The piece is done whatever happens next: a failed tell or pump must not fail done, or a retry would be refused as already done.
         try {
           const told = await tellWaiting(root, process.env);

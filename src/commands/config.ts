@@ -1,5 +1,6 @@
 import type { Command } from "commander";
 import { adoptFeatureBranch, cutFeatureBranch, dropBranch } from "../integration.js";
+import { touch } from "../registry.js";
 import type { Graph } from "../schema.js";
 import * as store from "../store.js";
 import { command, repo } from "./shared.js";
@@ -39,6 +40,7 @@ export async function initPlan(root: string, feature: string, env: NodeJS.Proces
     if (integration !== null) await dropBranch(root, integration.branch, env);
     throw err;
   }
+  await touch(root, { env });
   if (integration === null) {
     return "atree: the repo has no commits yet, so the plan has no feature branch; after the first commit, set one with atree config --integration <branch>";
   }

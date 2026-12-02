@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
 import { z } from "zod";
+import { type ArchivedPlan, listArchived } from "./archive.js";
 import { type NodeId, Status } from "./schema.js";
 import * as store from "./store.js";
 
@@ -22,10 +23,13 @@ export type RegistryEntry = z.infer<typeof RegistryEntry>;
 
 const Registry = z.object({ version: z.literal(1), plans: z.array(RegistryEntry) });
 
-/** One plan as the home view shows it. */
+/** One repo's plan as the home view shows it, with the plans it archived. */
 export type HomePlan = {
   root: string;
-  feature: string;
+  /** The plan in the repo now, or null when its last plan was archived and no new one started. */
+  feature: string | null;
+  /** Newest first. */
+  archived: ArchivedPlan[];
   /** The running viewer for the repo, or null when none answers for it. */
   viewer: string | null;
   /** The newest of the registry's last change and the plan's own. */
@@ -57,10 +61,11 @@ export function readRegistry(env: NodeJS.ProcessEnv = process.env): RegistryEntr
  * Records that the plan in `root` changed now, with its viewer's port when `port` is given. Never throws: the
  * registry only helps the home view, so a command that changed a plan must not fail over it.
  */
-export async function touch(root: string, opts: { port?: number; env?: NodeJS.ProcessEnv } = {}): Promise<void> {
+export async function touch(root: string, opts: { port?: number; env?: NodeJS.ProcessEnv; feature?: string } = {}): Promise<void> {
   try {
     const env = opts.env ?? process.env;
-    const feature = store.load(root).feature;
+    // `atree archive` names the feature it just moved away.
+    const feature = opts.feature ?? store.load(root).feature;
     const file = registryFile(env);
     mkdirSync(dirname(file), { recursive: true });
     const release = await lockfile.lock(file, { lockfilePath: `${file}.lock`, realpath: false, stale: 10_000, retries: { retries: 50, minTimeout: 20, maxTimeout: 200 } });
@@ -96,19 +101,22 @@ async function liveViewer(root: string, port: number | undefined): Promise<strin
 
 /**
  * Every recorded plan that still exists, read fresh from its repo: plans that need the user first, then newest change
- * first. A repo whose plan is gone, archived or unreadable is left out.
+ * first. A repo whose plan is gone or unreadable is left out, unless it has archived plans to show.
  */
 export async function homePlans(env: NodeJS.ProcessEnv = process.env): Promise<HomePlan[]> {
   const found = await Promise.all(
     readRegistry(env).map(async (entry): Promise<HomePlan | null> => {
       if (!existsSync(entry.root)) return null;
+      const archived = listArchived(entry.root);
+      const counts = Object.fromEntries(Status.options.map((s) => [s, 0])) as Record<Status, number>;
       let graph;
       try {
         graph = store.load(entry.root);
       } catch {
-        return null;
+        if (archived.length === 0) return null;
+        const viewer = await liveViewer(entry.root, entry.port);
+        return { root: entry.root, feature: null, archived, viewer, updated_at: entry.updated_at, counts, needs_you: [] };
       }
-      const counts = Object.fromEntries(Status.options.map((s) => [s, 0])) as Record<Status, number>;
       const needs: HomePlan["needs_you"] = [];
       let updated = entry.updated_at;
       for (const n of graph.nodes) {
@@ -117,7 +125,7 @@ export async function homePlans(env: NodeJS.ProcessEnv = process.env): Promise<H
         counts[n.status] += 1;
         if (n.status === "needs_you") needs.push({ id: n.id, title: n.title, text: store.loadActivity(entry.root, n.id)?.text ?? null });
       }
-      return { root: entry.root, feature: graph.feature, viewer: await liveViewer(entry.root, entry.port), updated_at: updated, counts, needs_you: needs };
+      return { root: entry.root, feature: graph.feature, archived, viewer: await liveViewer(entry.root, entry.port), updated_at: updated, counts, needs_you: needs };
     }),
   );
   return found

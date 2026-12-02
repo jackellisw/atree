@@ -61,10 +61,10 @@ function PlanCard({ plan, now }: { plan: HomePlan; now: number }) {
   const total = Object.values(plan.counts).reduce((a, b) => a + b, 0);
   const name = plan.root.split("/").filter(Boolean).at(-1) ?? plan.root;
   return (
-    <li className={`home-plan${plan.needs_you.length > 0 ? " home-plan--needs" : ""}`} data-testid="plan" aria-label={plan.feature}>
+    <li className={`home-plan${plan.needs_you.length > 0 ? " home-plan--needs" : ""}`} data-testid="plan" aria-label={plan.feature ?? name}>
       <div className="home-plan__head">
         <h2 className="home-plan__feature">
-          {plan.viewer === null ? plan.feature : <a href={plan.viewer}>{plan.feature}</a>}
+          {plan.feature === null ? "No plan now" : plan.viewer === null ? plan.feature : <a href={plan.viewer}>{plan.feature}</a>}
         </h2>
         <span className="home-plan__repo" title={plan.root}>
           {name}
@@ -73,18 +73,20 @@ function PlanCard({ plan, now }: { plan: HomePlan; now: number }) {
           {ago(plan.updated_at, now)}
         </span>
       </div>
-      <ul className="tally home-plan__tally" data-testid="plan-tally">
-        {TALLY.filter(([s]) => plan.counts[s] > 0).map(([s, text]) => (
-          <li key={s}>
-            <Glyph tone={s === "queued" ? "waiting" : s} />
-            {text(plan.counts[s])}
+      {plan.feature !== null && (
+        <ul className="tally home-plan__tally" data-testid="plan-tally">
+          {TALLY.filter(([s]) => plan.counts[s] > 0).map(([s, text]) => (
+            <li key={s}>
+              <Glyph tone={s === "queued" ? "waiting" : s} />
+              {text(plan.counts[s])}
+            </li>
+          ))}
+          <li>
+            <Glyph tone="done" />
+            {plan.counts.done} of {total} done
           </li>
-        ))}
-        <li>
-          <Glyph tone="done" />
-          {plan.counts.done} of {total} done
-        </li>
-      </ul>
+        </ul>
+      )}
       {plan.needs_you.length > 0 && (
         <ol className="home-plan__needs" data-testid="plan-needs-you">
           {plan.needs_you.map((p) => {
@@ -109,10 +111,26 @@ function PlanCard({ plan, now }: { plan: HomePlan; now: number }) {
           })}
         </ol>
       )}
-      {plan.viewer === null && (
+      {plan.feature === null ? (
         <p className="home-plan__off">
-          No viewer running. Run <code>atree open</code> in <span title={plan.root}>{plan.root}</span>.
+          Run <code>atree init</code> in <span title={plan.root}>{plan.root}</span> to start the next plan.
         </p>
+      ) : (
+        plan.viewer === null && (
+          <p className="home-plan__off">
+            No viewer running. Run <code>atree open</code> in <span title={plan.root}>{plan.root}</span>.
+          </p>
+        )
+      )}
+      {plan.archived.length > 0 && (
+        <ol className="tally home-plan__tally" data-testid="plan-archived" aria-label="Archived plans">
+          {plan.archived.map((a) => (
+            <li key={a.dir} title={`.atree/history/${a.dir}`}>
+              <Glyph tone="done" />
+              {a.feature}, {a.pieces} {a.pieces === 1 ? "piece" : "pieces"}, archived {a.archived_at.slice(0, 10)}
+            </li>
+          ))}
+        </ol>
       )}
     </li>
   );
@@ -121,6 +139,7 @@ function PlanCard({ plan, now }: { plan: HomePlan; now: number }) {
 export function Home() {
   const load = usePlans();
   const plans = load.state === "loaded" ? load.plans : [];
+  const live = plans.filter((p) => p.feature !== null).length;
   const waiting = plans.reduce((n, p) => n + p.needs_you.length, 0);
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
@@ -139,7 +158,7 @@ export function Home() {
         <h1>Plans on this machine</h1>
         {load.state === "loaded" && plans.length > 0 && (
           <p className="home__summary" data-testid="home-summary">
-            {waiting === 0 ? "Nothing needs you" : `${waiting} ${waiting === 1 ? "piece needs" : "pieces need"} you`} across {plans.length} {plans.length === 1 ? "plan" : "plans"}
+            {waiting === 0 ? "Nothing needs you" : `${waiting} ${waiting === 1 ? "piece needs" : "pieces need"} you`} across {live} {live === 1 ? "plan" : "plans"}
           </p>
         )}
       </header>

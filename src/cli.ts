@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 import { Command } from "commander";
+import * as archive from "./commands/archive.js";
 import * as ask from "./commands/ask.js";
 import * as autopilot from "./commands/autopilot.js";
 import * as config from "./commands/config.js";
@@ -19,5 +20,6 @@ record.register(program);
 ask.register(program);
 autopilot.register(program);
 lead.register(program);
+archive.register(program);
 
 await program.parseAsync();

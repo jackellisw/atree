@@ -43,6 +43,7 @@ import { PieceUsage } from "./PieceUsage.js";
 import { Pulses } from "./Pulses.js";
 import { Subagents } from "./Subagents.js";
 import { Timeline } from "./Timeline.js";
+import { Autopilot } from "./Autopilot.js";
 import { UsageBar } from "./UsageBar.js";
 
 /** `doing`: what the session is doing right now, kept only on a thread that is building or needs you. */
@@ -800,6 +801,7 @@ export function App() {
           <h1>{graph?.feature ?? "atree"}</h1>
           {graph && <Tally pieces={pieces} />}
           <UsageBar />
+          {graph && <Autopilot graph={graph} />}
           <OpenInChoice value={openIn} onChange={setOpenIn} />
           <span className={`connection connection--${connection}`}>{CONNECTION_LABEL[connection]}</span>
         </header>

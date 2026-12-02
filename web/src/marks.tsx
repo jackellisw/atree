@@ -2,7 +2,7 @@ import type { Activity } from "../../src/schema.js";
 
 /** Head: a goal. Draft: a planned thread no session has started. Thread: a thread a session has started. */
 export type Kind = "head" | "draft" | "thread";
-export type Tone = "waiting" | "blocked" | "ready" | "building" | "needs_you" | "done";
+export type Tone = "waiting" | "blocked" | "ready" | "building" | "needs_you" | "checking" | "done";
 
 export const KIND_LABEL: Record<Kind, string> = { head: "Head", draft: "Draft", thread: "Thread" };
 
@@ -27,6 +27,14 @@ export function Glyph({ tone, head = false }: { tone: Tone; head?: boolean }) {
         return <circle cx="8" cy="8" r="6" className="g-fill" />;
       case "needs_you":
         return <path d="M8 1.6l6.6 12.1H1.4z" className="g-fill" />;
+      case "checking":
+        // Half full: its work is in, and the check on the combined code has not finished.
+        return (
+          <>
+            <circle cx="8" cy="8" r="5.6" className="g-hollow" />
+            <path d="M8 2.4a5.6 5.6 0 0 1 0 11.2z" className="g-fill" />
+          </>
+        );
       case "done":
         return (
           <>

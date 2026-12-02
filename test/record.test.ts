@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { type SessionEvent, activityFor, oneLine, statusFor, toolText } from "../src/hooks.js";
+import { type ActivityEvent, type SessionEvent, activityFor, oneLine, statusFor, toolText } from "../src/hooks.js";
 import { RecordQueue, Translator } from "../src/plugin/index.js";
 import type { NodeId, SessionId, Thread } from "../src/schema.js";
 import {
@@ -277,12 +277,63 @@ describe("toolText", () => {
   });
 });
 
+describe("record: usage, limits and subagents", () => {
+  const TOKENS = { input: 1, output: 2, reasoning: 0, cache: { read: 0, write: 0 } };
+  const side: SessionEvent[] = [
+    { kind: "usage", cost: 0.5, tokens: TOKENS },
+    { kind: "limits", five_hour: { utilization: 0.3, resets_at: null } },
+    { kind: "subagent", session_id: "ses_child" as SessionId, title: "Explore", state: "running" },
+  ];
+
+  test.each(side.map((e) => [e.kind, e] as const))("%s changes no status, no activity and no log", async (_, event) => {
+    const root = await repoWithThreads("a");
+    await recordIn(root, "a", S1, SAID);
+    const before = { graph: graphText(root), activity: readActivity(root, "a"), log: readLogText(root) };
+    expectQuietSuccess(await record(root, S1, worktreeDir(root, "a"), event));
+    expect({ graph: graphText(root), activity: readActivity(root, "a"), log: readLogText(root) }).toEqual(before);
+  });
+});
+
+describe("record logs status changes", () => {
+  test("each change of status is one status entry; an event that keeps the status adds none", async () => {
+    const root = await repoWithThreads("a");
+    await recordIn(root, "a", S1, WORKING, "2026-12-01T10:00:00.000Z");
+    await recordIn(root, "a", S1, tool("shell", { command: "ls" }));
+    await recordIn(root, "a", S1, { kind: "working", text: "Carrying on after your answer" });
+    await recordIn(root, "a", S1, SAID, "2026-12-01T10:01:00.000Z");
+    expect(readLog(root)).toEqual([
+      { at: "2026-12-01T10:00:00.000Z", kind: "status", id: "a", text: "a is building", data: { from: "queued", to: "building" } },
+      { at: "2026-12-01T10:01:00.000Z", kind: "status", id: "a", text: "a needs you", data: { from: "building", to: "needs_you" } },
+    ]);
+  });
+
+  test("done logs the move to done once", async () => {
+    const root = await repoWithThreads("a");
+    await recordIn(root, "a", S1, WORKING);
+    await ok(root, ["done", "a"]);
+    await ok(root, ["done", "a"]);
+    expect(readLog(root).filter((e) => e.data?.to === "done")).toMatchObject([{ kind: "status", id: "a", data: { from: "building", to: "done" } }]);
+  });
+});
+
+function readLogText(root: string): string | null {
+  try {
+    return readFileSync(join(root, ".atree", "log.jsonl"), "utf8");
+  } catch {
+    return null;
+  }
+}
+
+function readLog(root: string): { at: string; kind: string; id?: string; text: string; data?: Record<string, unknown> }[] {
+  return (readLogText(root) ?? "").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l));
+}
+
 describe("statusFor and activityFor", () => {
   const ROOT = "/repo";
   const thread = { id: "api" as NodeId } as Thread;
   const SID = S1 as SessionId;
   const AT = "2026-11-28T10:00:00.000Z";
-  const activity = (event: SessionEvent) => activityFor(event, ROOT, thread, SID, AT);
+  const activity = (event: ActivityEvent) => activityFor(event, ROOT, thread, SID, AT);
 
   test("working builds; a permission, a question and last words need you; a tool call leaves the status alone", () => {
     expect(statusFor({ kind: "working" })).toBe("building");
@@ -346,7 +397,24 @@ describe("Translator", () => {
     expect(t.translate(ev("session.execution.succeeded", { sessionID: A }))).toEqual({ sessionID: A, event: { kind: "said", text: "" } });
   });
 
-  test("a tool call it never saw announced uses its own name, else 'tool'", () => {
+  test("usage, and model limits from a step's native rateLimit; a step without limits is nothing", () => {
+    const t = new Translator();
+    const tokens = { input: 10, output: 4, reasoning: 1, cache: { read: 2, write: 3 } };
+    expect(t.translate(ev("session.usage.updated", { sessionID: A, cost: 0.75, tokens }))).toEqual({ sessionID: A, event: { kind: "usage", cost: 0.75, tokens } });
+    const native = { rateLimit: { unifiedWindows: { five_hour: { utilization: 0.42, resetsAt: 1_800_000_000 }, seven_day: { utilization: 0.1 } } } };
+    expect(t.translate(ev("session.step.ended", { sessionID: A, native }))).toEqual({
+      sessionID: A,
+      event: {
+        kind: "limits",
+        five_hour: { utilization: 0.42, resets_at: new Date(1_800_000_000_000).toISOString() },
+        seven_day: { utilization: 0.1, resets_at: null },
+      },
+    });
+    expect(t.translate(ev("session.step.ended", { sessionID: A, native: {} }))).toBeNull();
+    expect(t.translate(ev("session.step.ended", { sessionID: A }))).toBeNull();
+  });
+
+    test("a tool call it never saw announced uses its own name, else 'tool'", () => {
     const t = new Translator();
     expect(t.translate(ev("session.tool.called", { sessionID: A, id: "c", name: "grep", input: { pattern: "x" } }))?.event).toEqual({
       kind: "tool",

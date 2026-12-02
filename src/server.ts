@@ -4,7 +4,19 @@ import { extname, join, resolve, sep } from "node:path";
 import { watch } from "chokidar";
 import { GotoRefused, type Refusal, goto } from "./goto.js";
 import { launch } from "./launch.js";
-import { type Activity, type ActivityMessage, GraphError, NodeId, type Notes, OpenIn, type SentActivity, type Transcript } from "./schema.js";
+import {
+  type Activity,
+  type ActivityMessage,
+  GraphError,
+  type LogEntry,
+  NodeId,
+  type Notes,
+  OpenIn,
+  type SentActivity,
+  type Subagents,
+  type Transcript,
+  type UsageReport,
+} from "./schema.js";
 import * as store from "./store.js";
 import { worktreePath } from "./hooks.js";
 import { messages } from "./opencode.js";
@@ -88,13 +100,19 @@ export async function startServer(opts: { root: string; port: number; webDir: st
   const sent = (id: NodeId, activity: Activity): SentActivity => ({ id, ...activity });
   const activityJson = (id: NodeId, activity: Activity) => JSON.stringify(sent(id, activity) satisfies ActivityMessage);
 
+  const sendLog = (res: ServerResponse, entry: LogEntry) => res.write(`event: log\ndata: ${JSON.stringify(entry)}\n\n`);
+  // Only entries appended after the server starts are streamed; GET /log has the rest.
+  let logOffset = store.logSize(root);
+
   const graphFile = join(root, ".atree", "graph.json");
+  const logFile = join(root, ".atree", "log.jsonl");
   // At depth 0 chokidar 6 never reports graph.json inside a .atree/ created after the watch starts, so watch at depth 1.
   // Depth 1 also reaches .atree/activity/<id>.json.
   const watcher = watch(join(root, ".atree"), { ignoreInitial: true, depth: 1 });
   watcher.on("all", (event, path) => {
     const id = store.activityId(root, resolve(path));
     if (id !== null) return activityChanged(id, event === "unlink");
+    if (resolve(path) === logFile) return logGrew();
     if (resolve(path) !== graphFile) return;
     const next = snapshot(root);
     if (!next.ok || next.json === lastSent) return;
@@ -102,6 +120,12 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     for (const res of clients) send(res, next.json);
   });
   watcher.on("error", keepLastGraphOnScreen);
+
+  function logGrew(): void {
+    const read = store.readLogFrom(root, logOffset);
+    logOffset = read.offset;
+    for (const entry of read.entries) for (const res of clients) sendLog(res, entry);
+  }
 
   function activityChanged(id: NodeId, unlinked: boolean): void {
     let json = JSON.stringify({ id, gone: true } satisfies ActivityMessage);
@@ -192,6 +216,18 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     answer(id.data);
   };
 
+  const usage = (res: ServerResponse) =>
+    json(res, 200, { limits: store.readLimits(root), pieces: store.listPieceUsage(root) } satisfies UsageReport);
+
+  const subagents = (res: ServerResponse, id: NodeId) => json(res, 200, store.readSubagents(root, id) satisfies Subagents);
+
+  /** The event log, oldest first; `since` keeps only entries after that ISO time. It holds questions and answers, so it is read like a piece's own files. */
+  const log = (req: IncomingMessage, res: ServerResponse, since: string | null) => {
+    if (!ownHost(req, port)) return json(res, 403, { error: "only the viewer's own page, at 127.0.0.1 or localhost, can read this" });
+    if (since !== null && Number.isNaN(Date.parse(since))) return json(res, 400, { error: `since must be an ISO time, not "${since}"` });
+    return json(res, 200, store.readLog(root, since === null ? {} : { since }) satisfies LogEntry[]);
+  };
+
   const notes = (res: ServerResponse, id: NodeId) =>
     json(res, 200, { brief: store.readBrief(root, id), summary: store.readSummary(root, id) } satisfies Notes);
 
@@ -232,6 +268,9 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     }
     if (pathname === "/activity") return json(res, 200, store.listActivity(root).map(({ id, activity }) => sent(id, activity)));
     if (pathname === "/events") return events(req, res);
+    if (pathname === "/log") return log(req, res, searchParams.get("since"));
+    if (pathname === "/usage") return usage(res);
+    if (pathname.startsWith("/subagents/")) return pieceRoute(req, res, pathname.slice("/subagents/".length), (id) => subagents(res, id));
     if (pathname.startsWith("/notes/")) return pieceRoute(req, res, pathname.slice("/notes/".length), (id) => notes(res, id));
     if (pathname.startsWith("/transcript/")) return pieceRoute(req, res, pathname.slice("/transcript/".length), (id) => void transcript(res, id));
     return file(pathname, res);

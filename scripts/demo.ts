@@ -238,6 +238,7 @@ const NEXT: Record<Exclude<Status, "done">, Step[]> = {
   needs_you: [
     { weight: 1, say: "you answered, building again", run: (r, id) => working(r, id, randomOf(REPLIES)) },
   ],
+  checking: [{ weight: 1, say: "its check passed", run: finish }],
 };
 
 function pick<T>(items: T[], weight: (t: T) => number): T {

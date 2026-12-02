@@ -385,6 +385,50 @@ describe("GET /notes/<id>", () => {
   });
 });
 
+describe("GET /log, /usage and /subagents/<id>", () => {
+  test("/log answers the log, oldest first, and with since only what came after; only to the viewer's own Host", async () => {
+    const root = await repoWithGraph();
+    const port = await serve(root);
+    expect(await get(port, "/log")).toMatchObject({ status: 200, body: [] });
+    await recordIn(root, "a", S1, { kind: "working" }, "2026-12-01T10:00:00.000Z");
+    await recordIn(root, "a", S1, { kind: "said", text: "Done." }, "2026-12-01T10:01:00.000Z");
+    expect((await get(port, "/log")).body).toMatchObject([{ data: { to: "building" } }, { data: { to: "needs_you" } }]);
+    expect((await get(port, "/log?since=2026-12-01T10:00:00.000Z")).body).toMatchObject([{ data: { to: "needs_you" } }]);
+    expect((await get(port, "/log?since=soon")).status).toBe(400);
+    expect((await get(port, "/log", `evil.example:${port}`)).status).toBe(403);
+  });
+
+  test("/usage answers the limits and each piece's cost; /subagents/<id> a piece's subagents", async () => {
+    const root = await repoWithGraph();
+    const at = "2026-12-01T10:00:00.000Z";
+    const usage = { session_id: S1, at, cost: 2, tokens: { input: 1, output: 1, reasoning: 0, cache: { read: 0, write: 0 } } };
+    mkdirSync(join(root, ".atree", "usage"), { recursive: true });
+    writeFileSync(join(root, ".atree", "usage", "a.json"), JSON.stringify(usage));
+    writeFileSync(join(root, ".atree", "usage.json"), JSON.stringify({ at, five_hour: { utilization: 0.5, resets_at: null } }));
+    const sub = { session_id: S2, title: "Explore", state: "finished", started_at: at, at };
+    mkdirSync(join(root, ".atree", "subagents"), { recursive: true });
+    writeFileSync(join(root, ".atree", "subagents", "a.json"), JSON.stringify([sub]));
+    const port = await serve(root);
+    expect(await get(port, "/usage")).toMatchObject({ status: 200, body: { limits: { five_hour: { utilization: 0.5 } }, pieces: [{ id: "a", usage }] } });
+    expect(await get(port, "/subagents/a")).toMatchObject({ status: 200, body: [sub] });
+    expect(await get(port, "/subagents/b")).toMatchObject({ status: 200, body: [] });
+    expect((await get(port, "/subagents/Bad_Id")).status).toBe(400);
+  });
+
+  test("/events streams each new log entry as event: log", async () => {
+    const root = await repoWithGraph();
+    await recordIn(root, "a", S1, { kind: "working" });
+    const port = await serve(root);
+    const events = await subscribe(port);
+    try {
+      await recordIn(root, "a", S1, { kind: "said", text: "Done." }, "2026-12-01T10:01:00.000Z");
+      expect(await events.next("log")).toMatchObject({ kind: "status", id: "a", at: "2026-12-01T10:01:00.000Z", data: { to: "needs_you" } });
+    } finally {
+      events.close();
+    }
+  });
+});
+
 function stubBrowser(): { env: Record<string, string>; opened: () => string | null } {
   const dir = tempDir();
   const log = join(dir, "opened.txt");

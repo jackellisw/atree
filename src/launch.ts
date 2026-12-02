@@ -97,11 +97,20 @@ export async function start(root: string, plan: Launch, env: NodeJS.ProcessEnv, 
     await deleteSession(sessionId, dir, env).catch(() => {});
     throw err;
   }
+  const at = new Date().toISOString();
+  let thread: Thread | null = null;
   store.update(root, (g) => {
     const n = g.nodes.find((x) => x.id === id);
     if (n?.kind !== "thread" || n.status === "done" || n.session_id !== null) return g;
-    return replaceNode(g, { ...n, session_id: sessionId, updated_at: new Date().toISOString() });
+    thread = n;
+    return replaceNode(g, { ...n, session_id: sessionId, updated_at: at });
   });
+  const started = thread as Thread | null;
+  if (started !== null) {
+    // claim turned the piece building before its session existed; it counts from here, once the session has its prompt.
+    store.logStatus(root, started, "queued", "building", at);
+    store.appendLog(root, { at, kind: "started", id, text: `Started ${started.title}${note}`, data: { session_id: sessionId, mode: plan.mode } });
+  }
   if (plan.mode === "build") return `atree: started ${id}${note} in the background (session ${sessionId}); see it with atree goto ${id}`;
   const where = await openWindow(id, dir, sessionId, env);
   return `atree: started ${id}${note} (session ${sessionId}); ${where}`;

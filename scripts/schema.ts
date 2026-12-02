@@ -25,7 +25,7 @@ The \`atree\` CLI is the only writer that atree ships. A harness that calls thes
 | \`atree unbuild <id>\` | Takes a thread out of \`build_queue\`, then runs the pump |
 | \`atree pump\` | Runs the pump |
 
-The pump walks \`build_queue\` in order. It drops each entry that is no longer a \`queued\` thread, and launches each ready one, except that a \`build\` thread waits while \`max_builds\` build threads are \`building\` or \`needs_you\`. A \`discuss\` thread never waits for a slot. A thread whose session fails to start goes back to \`queued\` and to the back of the queue.
+The pump walks \`build_queue\` in order. It drops each entry that is no longer a \`queued\` thread, and launches each ready one, except that a \`build\` thread waits while \`max_builds\` build threads are \`building\`, \`needs_you\` or \`checking\`. A \`discuss\` thread never waits for a slot. A thread whose session fails to start goes back to \`queued\` and to the back of the queue.
 
 A harness that writes the file itself must follow the same rules as the CLI:
 
@@ -45,6 +45,10 @@ The graph:
 | \`nodes\` | nodes | Every head and thread |
 | \`build_queue\` | thread ids | Optional, default empty. Threads waiting to start, in order |
 | \`max_builds\` | integer, 1 or more | Optional, default 1. How many \`build\` threads may run at once |
+| \`integration\` | \`{ branch, base }\` | Optional. The feature branch pieces merge into, \`atree-feature/<slug>\`, and the commit it was cut from |
+| \`check\` | text | Optional. The command \`atree done\` runs with \`sh -c\` on the feature branch after merging a piece |
+| \`autopilot\` | \`{ on, budget }\` | Optional. With \`on\`, the queue takes every ready build thread. \`budget\`, 0 to 1: the share of the 5-hour model limit above which nothing new starts |
+| \`lead_session_id\` | OpenCode session id | Optional. The session that takes failed checks, conflicts and questions before the user |
 
 Each node:
 
@@ -58,6 +62,7 @@ Each node:
 | \`depends_on\` | ids | Extra "this waits on that" links across branches |
 | \`session_id\` | OpenCode session id (\`ses_...\`) or null | Threads only. The OpenCode session that owns the thread. Graphs written for Claude Code hold UUIDs, which still parse |
 | \`status\` | ${Status.options.map((s) => `\`${s}\``).join(", ")} | Threads only. Heads have no stored status |
+| \`check\` | text | Threads only, optional. Overrides the graph's \`check\` for this thread. \`""\` means no check |
 | \`updated_at\` | ISO time | Last change |
 
 ## Rules the JSON Schema cannot express
@@ -86,9 +91,10 @@ These are never stored:
 | Its session starts a turn (\`session.execution.started\`), or carries on after an answer | \`building\` |
 | Its session asks for permission (\`permission.asked\`) or asks a question (\`form.created\`) | \`needs_you\` |
 | Its session ends a turn (\`session.execution.succeeded\`, \`failed\` or \`interrupted\`) | \`needs_you\` |
+| \`atree done <id>\`, while it merges and checks the thread | \`checking\` |
 | \`atree done <id>\` | \`done\` |
 
-No session event changes a \`done\` thread. Only an explicit \`done\` finishes a thread.
+No session event changes a \`done\` or \`checking\` thread. A \`checking\` thread counts as running: it holds a build slot and is never ready. Only an explicit \`done\` finishes a thread.
 
 ## JSON Schema
 `;

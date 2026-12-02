@@ -46,6 +46,9 @@ test("`vite web` passes every route the viewer calls on to atree serve, past its
   expect(await read("/activity")).toMatchObject({ status: 200, body: [{ id: "a" }] });
   expect(await read("/notes/a")).toEqual({ status: 200, body: { brief: "The brief.", summary: null } });
   expect(await read("/transcript/a")).toMatchObject({ status: 200, body: { messages: [{ role: "user" }, { role: "tool" }] } });
+  expect(await read("/log")).toMatchObject({ status: 200, body: [{ kind: "status", id: "a" }] });
+  expect(await read("/usage")).toEqual({ status: 200, body: { limits: null, pieces: [] } });
+  expect(await read("/subagents/a")).toEqual({ status: 200, body: [] });
 
   // An unknown id is refused by goto itself, so this answer shows the request got past the checks in front of it.
   const res = await fetch(`${dev}/goto/nope`, { method: "POST", headers: { origin: dev, "x-atree": "goto" } });

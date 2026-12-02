@@ -13,8 +13,13 @@ export const SessionId = z
   .brand<"SessionId">();
 export type SessionId = z.infer<typeof SessionId>;
 
-export const Status = z.enum(["queued", "building", "needs_you", "done"]);
+/** `checking`: `atree done` is merging the piece into the feature branch and running the check on the result. */
+export const Status = z.enum(["queued", "building", "needs_you", "checking", "done"]);
 export type Status = z.infer<typeof Status>;
+
+/** A thread in one of these has a session at work on it. A running build piece holds a build slot. */
+export const RUNNING: ReadonlySet<Status> = new Set<Status>(["building", "needs_you", "checking"]);
+export const isRunning = (status: Status): boolean => RUNNING.has(status);
 
 export const MarkStatus = Status.extract(["building", "needs_you"]);
 export type MarkStatus = z.infer<typeof MarkStatus>;
@@ -36,6 +41,8 @@ const ThreadNode = z.object({
   mode: Mode,
   session_id: SessionId.nullable(),
   status: Status,
+  /** The gate's command for this piece, overriding Graph.check. "" means no check. */
+  check: z.string().optional(),
 });
 
 export const Node = z.discriminatedUnion("kind", [HeadNode, ThreadNode]);
@@ -74,6 +81,89 @@ export type Transcript = z.infer<typeof Transcript>;
 export const Notes = z.object({ brief: z.string().nullable(), summary: z.string().nullable() });
 export type Notes = z.infer<typeof Notes>;
 
+/** Who a message between sessions went to: a piece, the lead session, or the user. */
+export const Recipient = z.union([z.literal("lead"), z.literal("user"), NodeId]);
+export type Recipient = z.infer<typeof Recipient>;
+
+export const LogKind = z.enum(["started", "status", "checked", "merged", "told", "asked", "answered", "split", "budget", "archived"]);
+export type LogKind = z.infer<typeof LogKind>;
+
+/** One line of .atree/log.jsonl. The timeline, the pulses on the graph and the history read only this. */
+export const LogEntry = z.object({
+  at: z.iso.datetime(),
+  kind: LogKind,
+  /** The piece it is about. */
+  id: NodeId.optional(),
+  /** For told, asked and answered: who it went to. */
+  to: Recipient.optional(),
+  /** One line for people. */
+  text: z.string(),
+  data: z.record(z.string(), z.unknown()).optional(),
+});
+export type LogEntry = z.infer<typeof LogEntry>;
+
+/** What the gate found when it last checked a piece, kept in .atree/checks/<id>.json. */
+export const CheckNote = z.discriminatedUnion("ok", [
+  z.object({ at: z.iso.datetime(), ok: z.literal(true), merged: z.string() }),
+  z.object({ at: z.iso.datetime(), ok: z.literal(false), reason: z.enum(["dirty", "conflict", "check"]), detail: z.string() }),
+]);
+export type CheckNote = z.infer<typeof CheckNote>;
+
+export const Tokens = z.object({
+  input: z.number(),
+  output: z.number(),
+  reasoning: z.number(),
+  cache: z.object({ read: z.number(), write: z.number() }),
+});
+export type Tokens = z.infer<typeof Tokens>;
+
+/** A piece's session's running cost in USD and tokens, as session.usage.updated last gave it: .atree/usage/<id>.json. */
+export const PieceUsage = z.object({ session_id: SessionId, at: z.iso.datetime(), cost: z.number(), tokens: Tokens });
+export type PieceUsage = z.infer<typeof PieceUsage>;
+
+/** One model limit window. `utilization` runs from 0 to 1; `resets_at` is an ISO time. */
+export const LimitWindow = z.object({ utilization: z.number().min(0), resets_at: z.iso.datetime().nullable() });
+export type LimitWindow = z.infer<typeof LimitWindow>;
+
+/** The latest model limits any session reported: .atree/usage.json. */
+export const Limits = z.object({ at: z.iso.datetime(), five_hour: LimitWindow.optional(), seven_day: LimitWindow.optional() });
+export type Limits = z.infer<typeof Limits>;
+
+/** What GET /usage answers: the model limits, and each piece's running cost. */
+export const UsageReport = z.object({ limits: Limits.nullable(), pieces: z.array(z.object({ id: NodeId, usage: PieceUsage })) });
+export type UsageReport = z.infer<typeof UsageReport>;
+
+/** A subagent a piece's session started. */
+export const Subagent = z.object({
+  session_id: SessionId,
+  title: z.string(),
+  state: z.enum(["running", "finished"]),
+  started_at: z.iso.datetime(),
+  at: z.iso.datetime(),
+});
+export type Subagent = z.infer<typeof Subagent>;
+
+/** Every subagent of a piece, oldest first: .atree/subagents/<id>.json, and what GET /subagents/<id> answers. */
+export const Subagents = z.array(Subagent);
+export type Subagents = z.infer<typeof Subagents>;
+
+export const AskId = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9-]*$/, "ask ids are lowercase slugs: letters, digits and hyphens")
+  .brand<"AskId">();
+export type AskId = z.infer<typeof AskId>;
+
+/** A question one session put to a piece, the lead or the user, and its answer once given: .atree/asks/<ask-id>.json. */
+export const Ask = z.object({
+  id: AskId,
+  from: NodeId,
+  to: Recipient,
+  question: z.string(),
+  at: z.iso.datetime(),
+  answer: z.object({ text: z.string(), at: z.iso.datetime() }).nullable(),
+});
+export type Ask = z.infer<typeof Ask>;
+
 /** What POST /goto/<id> answers: a window now focused, a session found but not brought up, a new terminal, or a command to copy. */
 export const GotoOutcome = z.discriminatedUnion("result", [
   z.object({ result: z.literal("focused"), window: z.enum(["terminal", "desktop"]), note: z.string() }),
@@ -96,6 +186,14 @@ export const Graph = z
     build_queue: z.array(NodeId).optional(),
     /** How many build pieces may run at once. Absent means 1. */
     max_builds: z.number().int().min(1).optional(),
+    /** The feature branch, atree-feature/<slug>, that pieces merge into, and the commit it was cut from. */
+    integration: z.object({ branch: z.string().min(1), base: z.string().min(1) }).optional(),
+    /** The gate's command, run with sh -c in the feature branch's worktree. */
+    check: z.string().optional(),
+    /** With `on`, the queue takes every ready build piece. `budget`: the share of the 5-hour model limit above which nothing new starts. */
+    autopilot: z.object({ on: z.boolean(), budget: z.number().min(0).max(1) }).optional(),
+    /** The session that takes failed checks, conflicts and questions before the user. */
+    lead_session_id: SessionId.optional(),
   })
   .superRefine((graph, ctx) => {
     for (const message of graphProblems(graph)) ctx.addIssue({ code: "custom", message });

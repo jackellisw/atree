@@ -21,6 +21,7 @@ import {
   ActivityMessage,
   type Graph,
   GotoOutcome,
+  LogEntry,
   OpenIn,
   type Node,
   NodeId,
@@ -38,11 +39,16 @@ import { Details } from "./Details.js";
 import { Finder, type FinderItem, useJump } from "./Finder.js";
 import { Doing, Glyph, KIND_LABEL, type Kind, type Tone, cls } from "./marks.js";
 import { CARD, type Link, type Plan, layout, rootOf, roots } from "./layout.js";
+import { PieceUsage } from "./PieceUsage.js";
+import { Pulses } from "./Pulses.js";
+import { Subagents } from "./Subagents.js";
+import { Timeline } from "./Timeline.js";
+import { UsageBar } from "./UsageBar.js";
 
 /** `doing`: what the session is doing right now, kept only on a thread that is building or needs you. */
 export type Piece = { node: Node; kind: Kind; tone: Tone; label: string; unblocks: number; doing: Activity | null };
 
-const THREAD_LABEL: Record<Status, string> = { queued: "Starting", building: "Building", needs_you: "Needs you", done: "Done" };
+const THREAD_LABEL: Record<Status, string> = { queued: "Starting", building: "Building", needs_you: "Needs you", checking: "Checking", done: "Done" };
 
 function toPiece(graph: Graph, node: Node, activity: Activity | undefined): Piece {
   const unblocks = waiters(graph, node.id).size;
@@ -54,7 +60,7 @@ function toPiece(graph: Graph, node: Node, activity: Activity | undefined): Piec
   }
   if (node.status !== "queued" || node.session_id !== null) {
     const tone = node.status === "queued" ? "building" : node.status;
-    const live = tone === "building" || tone === "needs_you";
+    const live = tone === "building" || tone === "needs_you" || tone === "checking";
     const kids = graph.nodes.filter((n) => n.parent === node.id);
     const split = kids.length === 0 ? "" : ` · ${kids.filter((k) => isDone(graph, k.id)).length}/${kids.length} pieces done`;
     return { node, kind: "thread", tone, label: THREAD_LABEL[node.status] + split, unblocks, doing: live ? (activity ?? null) : null };
@@ -207,7 +213,8 @@ const byUnblocks = (a: Piece, b: Piece) => b.unblocks - a.unblocks || a.node.id.
 
 type Connection = "connecting" | "live" | "lost";
 
-type Live = { graph: Graph | null; activity: ReadonlyMap<NodeId, Activity>; connection: Connection };
+/** `log`: the log entries streamed since the page opened, oldest first. */
+type Live = { graph: Graph | null; activity: ReadonlyMap<NodeId, Activity>; log: readonly LogEntry[]; connection: Connection };
 
 /**
  * The graph arrives as default messages and each thread's activity as `event: activity` messages. EventSource
@@ -216,6 +223,7 @@ type Live = { graph: Graph | null; activity: ReadonlyMap<NodeId, Activity>; conn
 function useLive(): Live {
   const [graph, setGraph] = useState<Graph | null>(null);
   const [activity, setActivity] = useState<ReadonlyMap<NodeId, Activity>>(new Map());
+  const [log, setLog] = useState<readonly LogEntry[]>([]);
   const [connection, setConnection] = useState<Connection>("connecting");
   useEffect(() => {
     const source = new EventSource("/events");
@@ -239,9 +247,13 @@ function useLive(): Live {
         return after;
       });
     });
+    source.addEventListener("log", (event: MessageEvent<string>) => {
+      const entry = LogEntry.safeParse(JSON.parse(event.data));
+      if (entry.success) setLog((before) => [...before, entry.data]);
+    });
     return () => source.close();
   }, []);
-  return { graph, activity, connection };
+  return { graph, activity, log, connection };
 }
 
 function useChangeCounts(pieces: Piece[]): Map<NodeId, number> {
@@ -326,6 +338,7 @@ function CardView({ data }: NodeProps<CardNode>) {
         {node.title}
       </div>
       {piece.doing && <Doing activity={piece.doing} room={titleLines > 1 ? 1 : 2} testId={`activity-${node.id}`} />}
+      {kind === "thread" && <PieceUsage id={node.id} />}
       <div className="card__status">
         <span data-testid={`status-${node.id}`} title={label}>
           {label}
@@ -356,6 +369,7 @@ function CardView({ data }: NodeProps<CardNode>) {
           </button>
         )}
       </div>
+      {kind === "thread" && <Subagents id={node.id} />}
       <Handle type="source" position={Position.Bottom} isConnectable={false} />
     </div>
   );
@@ -464,6 +478,7 @@ function KeepClear({ id }: { id: NodeId | null }) {
 type View = { graph: Graph; pieces: Piece[]; plan: Plan; visible: Set<NodeId>; focus: Focus; pointed: NodeId | null };
 
 type CanvasProps = View & {
+  log: readonly LogEntry[];
   changes: Map<NodeId, number>;
   detailed: NodeId | null;
   onPoint: (id: NodeId | null) => void;
@@ -473,7 +488,7 @@ type CanvasProps = View & {
 };
 
 function Canvas(props: CanvasProps) {
-  const { graph, pieces, plan, visible, focus, pointed, changes, detailed, onPoint, onOpen, onStart, showDetails } = props;
+  const { graph, pieces, plan, visible, focus, pointed, log, changes, detailed, onPoint, onOpen, onStart, showDetails } = props;
   const nodes = useMemo<CardNode[]>(
     () =>
       pieces
@@ -543,6 +558,7 @@ function Canvas(props: CanvasProps) {
       maxZoom={2}
     >
       <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} />
+      <Pulses graph={graph} plan={plan} entries={log} />
       <Controls showInteractive={false} showFitView={false}>
         <ControlButton onClick={fit} title="Fit the plan to the window" aria-label="Fit the plan to the window">
           <svg viewBox="0 0 16 16" aria-hidden="true">
@@ -645,6 +661,7 @@ function Tally({ pieces }: { pieces: Piece[] }) {
   const entries: [Tone, string][] = [
     ["needs_you", `${n("needs_you")} need you`],
     ["building", `${n("building")} building`],
+    ["checking", `${n("checking")} checking`],
     ["ready", `${n("ready")} ready to launch`],
     ["blocked", `${n("blocked")} waiting`],
     ["done", `${n("done")} of ${threads.length} done`],
@@ -697,7 +714,10 @@ function onCardKey(event: KeyboardEvent, open: (id: NodeId) => void, details: (i
 const CONNECTION_LABEL: Record<Connection, string> = { connecting: "Connecting", live: "Live", lost: "Reconnecting" };
 
 export function App() {
-  const { graph, activity, connection } = useLive();
+  const { graph: live, activity, log, connection } = useLive();
+  /** The graph as it stood at a point the timeline scrubbed back to, or null for the live one. */
+  const [scrubbed, setScrubbed] = useState<Graph | null>(null);
+  const graph = scrubbed ?? live;
   const plan = useMemo<Plan>(() => (graph ? layout(graph) : { positions: new Map(), links: [] }), [graph]);
   const pieces = useMemo(() => (graph ? graph.nodes.map((n) => toPiece(graph, n, activity.get(n.id))) : []), [graph, activity]);
   const changes = useChangeCounts(pieces);
@@ -779,6 +799,7 @@ export function App() {
           </svg>
           <h1>{graph?.feature ?? "atree"}</h1>
           {graph && <Tally pieces={pieces} />}
+          <UsageBar />
           <OpenInChoice value={openIn} onChange={setOpenIn} />
           <span className={`connection connection--${connection}`}>{CONNECTION_LABEL[connection]}</span>
         </header>
@@ -817,6 +838,7 @@ export function App() {
               visible={visible}
               focus={focus}
               pointed={pointed}
+              log={log}
               changes={changes}
               detailed={detailed}
               onPoint={setPointed}
@@ -864,6 +886,7 @@ export function App() {
             </p>
           )}
         </div>
+        {live && <Timeline graph={live} entries={log} onScrub={setScrubbed} />}
         <Finder items={finderItems} shown={visible} onShowAll={() => setRoot(ALL)} onOpen={openById} onDetails={showDetails} />
       </div>
     </ReactFlowProvider>

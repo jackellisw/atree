@@ -289,3 +289,21 @@ test("Start on a ready card starts its session, a click on a draft only shows it
   await expect.poll(() => s.calls("xdg-terminal-exec").map((c) => c.argv)).toEqual([["opencode", "-s", "ses_test2", wt]]);
   expect(node(root, "policy")).toMatchObject({ status: "building", session_id: "ses_test2" });
 });
+
+test("a piece being checked has its own tone on its card and in the tally, and is not in Needs you", async ({ page }) => {
+  const root = tempRepo();
+  await ok(root, ["init", "Checks"]);
+  await ok(root, ["add", "api", "--title", "Delivery API", "--mode", "build"]);
+  await startedIn(root, "api", "ses_check1", "building");
+  const graph = readGraph(root);
+  graph.nodes = graph.nodes.map((n) => (n.id === "api" ? { ...n, status: "checking" } : n));
+  writeFileSync(graphPath(root), JSON.stringify(graph, null, 2) + "\n");
+
+  const port = await freePort();
+  server = await startServe(root, port);
+  await page.goto(`http://127.0.0.1:${port}/`);
+  await expect(page.getByTestId("status-api")).toHaveText("Checking");
+  await expect(page.getByTestId("node-api")).toHaveClass(/tone--checking/);
+  await expect(page.locator(".tally")).toContainText("1 checking");
+  await expect(page.getByTestId("needs-you").getByRole("listitem")).toHaveCount(0);
+});

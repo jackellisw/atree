@@ -313,6 +313,12 @@ h1 {
   box-shadow: 0 0 0 1px var(--title);
 }
 
+/* Checking: its work is in and being merged and checked; nothing for the user to do yet. */
+.chip.tone--checking {
+  border-style: dotted;
+  border-color: var(--muted);
+}
+
 /* The Needs-you chip opens the session; this square beside it centres the card on the map instead. */
 .chip__locate {
   display: grid;
@@ -397,7 +403,8 @@ h1 {
 }
 
 .glyph.tone--building,
-.glyph.tone--needs_you {
+.glyph.tone--needs_you,
+.glyph.tone--checking {
   color: var(--title);
 }
 
@@ -833,6 +840,17 @@ h1 {
 
 .card--thread.tone--building .card__status {
   color: var(--title);
+}
+
+.card--thread.tone--checking {
+  border-style: dotted;
+  border-color: var(--muted);
+  background: var(--raised);
+}
+
+.card--thread.tone--checking .card__status {
+  color: var(--title);
+  font-style: italic;
 }
 
 .card--thread.tone--done {

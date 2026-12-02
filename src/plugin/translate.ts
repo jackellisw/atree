@@ -1,10 +1,43 @@
-import type { Recorded, SessionEvent } from "../hooks.js";
+import type { LimitsEvent, Recorded, SessionEvent } from "../hooks.js";
+import type { LimitWindow, Tokens } from "../schema.js";
 
 export type Json = Record<string, unknown>;
 export type ServiceEvent = { type: string; created?: number; location?: { directory?: string }; data?: Json };
 
 export const str = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined);
 export const obj = (v: unknown): Json => (v !== null && typeof v === "object" && !Array.isArray(v) ? (v as Json) : {});
+const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+
+function tokens(v: unknown): Tokens {
+  const t = obj(v);
+  const cache = obj(t.cache);
+  return { input: num(t.input) ?? 0, output: num(t.output) ?? 0, reasoning: num(t.reasoning) ?? 0, cache: { read: num(cache.read) ?? 0, write: num(cache.write) ?? 0 } };
+}
+
+/** One window of `native.rateLimit.unifiedWindows`: `utilization` from 0 to 1, `resetsAt` in epoch seconds. */
+function limitWindow(v: unknown): LimitWindow | undefined {
+  const w = obj(v);
+  const utilization = num(w.utilization);
+  if (utilization === undefined) return undefined;
+  const resetsAt = num(w.resetsAt);
+  return { utilization, resets_at: resetsAt === undefined ? null : new Date(resetsAt * 1000).toISOString() };
+}
+
+/** The model limits a finished step reports, or null when its provider reports none. */
+export function limitsOf(native: unknown): LimitsEvent | null {
+  const windows = obj(obj(obj(native).rateLimit).unifiedWindows);
+  const five = limitWindow(windows.five_hour);
+  const seven = limitWindow(windows.seven_day);
+  if (five === undefined && seven === undefined) return null;
+  return { kind: "limits", ...(five && { five_hour: five }), ...(seven && { seven_day: seven }) };
+}
+
+/** Whether a service event starts or ends a session's turn: for a subagent's own session, that it runs or finished. */
+export function subagentState(type: string): "running" | "finished" | null {
+  if (type === "session.execution.started") return "running";
+  if (type === "session.execution.succeeded" || type === "session.execution.failed" || type === "session.execution.interrupted") return "finished";
+  return null;
+}
 
 /**
  * Turns the service's events into atree's, one session at a time. It remembers each tool call's name, announced
@@ -64,6 +97,14 @@ export class Translator {
         return out({ kind: "said", text: `Stopped with an error: ${str(obj(d.error).message) ?? "no message"}` });
       case "session.execution.interrupted":
         return out({ kind: "said", text: this.takeLast(sessionID) || "Stopped" });
+      case "session.usage.updated": {
+        const cost = num(d.cost);
+        return cost === undefined ? null : out({ kind: "usage", cost, tokens: tokens(d.tokens) });
+      }
+      case "session.step.ended": {
+        const limits = limitsOf(d.native);
+        return limits === null ? null : out(limits);
+      }
       default:
         return null;
     }
@@ -76,9 +117,12 @@ export class Translator {
   }
 }
 
+/** Kinds where only the latest counts: a record of one waiting behind another of the same kind and session replaces it. */
+const LATEST_ONLY = new Set<SessionEvent["kind"]>(["tool", "usage", "limits"]);
+
 /**
- * Runs records one at a time, in order. A tool record waiting behind another tool record replaces it: only the
- * latest tool call shows, and a busy session makes many.
+ * Runs records one at a time, in order. A tool, usage or limits record waiting behind another of its kind from the
+ * same session replaces it: only the latest shows, and a busy session makes many.
  */
 export class RecordQueue {
   private pending: Recorded[] = [];
@@ -88,7 +132,7 @@ export class RecordQueue {
 
   push(r: Recorded): void {
     const last = this.pending.at(-1);
-    if (last && last.event.kind === "tool" && r.event.kind === "tool" && last.session_id === r.session_id) this.pending[this.pending.length - 1] = r;
+    if (last && LATEST_ONLY.has(r.event.kind) && last.event.kind === r.event.kind && last.session_id === r.session_id) this.pending[this.pending.length - 1] = r;
     else this.pending.push(r);
     void this.drain();
   }

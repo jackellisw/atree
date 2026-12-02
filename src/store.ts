@@ -1,9 +1,25 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
 import { z } from "zod";
-import { Activity, type Graph, GraphError, NodeId, type SessionId, parseGraph } from "./schema.js";
+import {
+  Activity,
+  Ask,
+  AskId,
+  CheckNote,
+  type Graph,
+  GraphError,
+  Limits,
+  LogEntry,
+  NodeId,
+  PieceUsage,
+  type SessionId,
+  type Status,
+  Subagents,
+  type Thread,
+  parseGraph,
+} from "./schema.js";
 
 export class NotARepo extends Error {
   override name = "NotARepo";
@@ -179,6 +195,158 @@ export function listActivity(root: string): { id: NodeId; activity: Activity }[]
     const activity = id && loadActivity(root, id);
     return id && activity ? [{ id, activity }] : [];
   });
+}
+
+const logFile = (root: string) => join(dir(root), "log.jsonl");
+
+/** Adds one entry to .atree/log.jsonl. One write of one line, so writers in other processes never interleave inside it. */
+export function appendLog(root: string, entry: LogEntry): void {
+  mkdirSync(dir(root), { recursive: true });
+  appendFileSync(logFile(root), JSON.stringify(LogEntry.parse(entry)) + "\n");
+}
+
+/** The log, oldest first; with `since`, only entries after that ISO time. A line that is not an entry is skipped. */
+export function readLog(root: string, opts: { since?: string } = {}): LogEntry[] {
+  let text: string;
+  try {
+    text = readFileSync(logFile(root), "utf8");
+  } catch {
+    return [];
+  }
+  const after = opts.since === undefined ? null : Date.parse(opts.since);
+  return parseLog(text).filter((e) => after === null || Number.isNaN(after) || Date.parse(e.at) > after);
+}
+
+/**
+ * The entries appended since byte `offset`, and the offset to read from next. A line still being written is left for
+ * the next read. A log shorter than `offset` was replaced, so it is read from the start.
+ */
+export function readLogFrom(root: string, offset: number): { entries: LogEntry[]; offset: number } {
+  let fd: number;
+  try {
+    fd = openSync(logFile(root), "r");
+  } catch {
+    return { entries: [], offset: 0 };
+  }
+  try {
+    const size = fstatSync(fd).size;
+    const from = size < offset ? 0 : offset;
+    if (size === from) return { entries: [], offset: from };
+    const buf = Buffer.alloc(size - from);
+    readSync(fd, buf, 0, buf.length, from);
+    const end = buf.lastIndexOf(0x0a);
+    if (end === -1) return { entries: [], offset: from };
+    return { entries: parseLog(buf.subarray(0, end + 1).toString("utf8")), offset: from + end + 1 };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** The size of the log in bytes, where a reader that wants only new entries starts. */
+export function logSize(root: string): number {
+  return statSync(logFile(root), { throwIfNoEntry: false })?.size ?? 0;
+}
+
+function parseLog(text: string): LogEntry[] {
+  return text.split("\n").flatMap((line) => {
+    if (line.trim() === "") return [];
+    try {
+      const parsed = LogEntry.safeParse(JSON.parse(line));
+      return parsed.success ? [parsed.data] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+const STATUS_WORDS: Record<Status, string> = {
+  queued: "is back in the queue",
+  building: "is building",
+  needs_you: "needs you",
+  checking: "is being checked",
+  done: "is done",
+};
+
+/** Logs a thread's move from one status to another. */
+export function logStatus(root: string, thread: Thread, from: Status, to: Status, at: string): void {
+  appendLog(root, { at, kind: "status", id: thread.id, text: `${thread.title} ${STATUS_WORDS[to]}`, data: { from, to } });
+}
+
+/** A JSON file per piece and kind: what the gate found, the session's cost, and its subagents. */
+type PieceNote = "checks" | "usage" | "subagents";
+const pieceNoteFile = (root: string, note: PieceNote, id: NodeId) => join(dir(root), note, `${id}.json`);
+
+function writeJson(file: string, value: unknown): void {
+  mkdirSync(dirname(file), { recursive: true });
+  writeThenRename(file, JSON.stringify(value) + "\n");
+}
+
+function readJson<T>(file: string, schema: z.ZodType<T>): T | null {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return null;
+  }
+  const parsed = schema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+/** The ids of the pieces with a note of this kind. */
+function listPieceNotes(root: string, note: PieceNote): NodeId[] {
+  const folder = join(dir(root), note);
+  const files = existsSync(folder) ? readdirSync(folder) : [];
+  return files.flatMap((f) => {
+    if (!f.endsWith(".json")) return [];
+    const id = NodeId.safeParse(basename(f, ".json"));
+    return id.success ? [id.data] : [];
+  });
+}
+
+export const writeCheck = (root: string, id: NodeId, check: CheckNote) => writeJson(pieceNoteFile(root, "checks", id), CheckNote.parse(check));
+export const readCheck = (root: string, id: NodeId) => readJson(pieceNoteFile(root, "checks", id), CheckNote);
+export const clearCheck = (root: string, id: NodeId) => rmSync(pieceNoteFile(root, "checks", id), { force: true });
+
+export const writePieceUsage = (root: string, id: NodeId, usage: PieceUsage) => writeJson(pieceNoteFile(root, "usage", id), PieceUsage.parse(usage));
+export const readPieceUsage = (root: string, id: NodeId) => readJson(pieceNoteFile(root, "usage", id), PieceUsage);
+export function listPieceUsage(root: string): { id: NodeId; usage: PieceUsage }[] {
+  return listPieceNotes(root, "usage").flatMap((id) => {
+    const usage = readPieceUsage(root, id);
+    return usage === null ? [] : [{ id, usage }];
+  });
+}
+
+const subagentsLock = (root: string, id: NodeId) => join(dir(root), "subagents", `${id}.lock`);
+
+export const readSubagents = (root: string, id: NodeId): Subagents => readJson(pieceNoteFile(root, "subagents", id), Subagents) ?? [];
+/** Changes a piece's subagents under its own lock, so two records of one piece cannot lose each other's change. */
+export function updateSubagents(root: string, id: NodeId, fn: (subagents: Subagents) => Subagents): Subagents {
+  mkdirSync(join(dir(root), "subagents"), { recursive: true });
+  return withLock(subagentsLock(root, id), () => {
+    const next = Subagents.parse(fn(readSubagents(root, id)));
+    writeJson(pieceNoteFile(root, "subagents", id), next);
+    return next;
+  });
+}
+
+const limitsFile = (root: string) => join(dir(root), "usage.json");
+export const writeLimits = (root: string, limits: Limits) => writeJson(limitsFile(root), Limits.parse(limits));
+export const readLimits = (root: string) => readJson(limitsFile(root), Limits);
+
+const askFile = (root: string, id: AskId) => join(dir(root), "asks", `${id}.json`);
+export const writeAsk = (root: string, ask: Ask) => writeJson(askFile(root, ask.id), Ask.parse(ask));
+export const readAsk = (root: string, id: AskId) => readJson(askFile(root, id), Ask);
+/** Every question asked in this plan, oldest first. */
+export function listAsks(root: string): Ask[] {
+  const folder = join(dir(root), "asks");
+  const files = existsSync(folder) ? readdirSync(folder) : [];
+  return files
+    .flatMap((f) => {
+      const id = AskId.safeParse(basename(f, ".json"));
+      const ask = f.endsWith(".json") && id.success ? readAsk(root, id.data) : null;
+      return ask === null ? [] : [ask];
+    })
+    .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
 function writeThenRename(file: string, text: string): void {

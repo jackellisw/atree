@@ -111,12 +111,8 @@ export function worktreeDir(root: string, id: string): string {
 }
 
 /** A session event as the plugin sends it to `atree record`. */
-export type SessionEvent =
-  | { kind: "tool"; tool: string; input: Record<string, unknown> }
-  | { kind: "permission"; tool: string; input: Record<string, unknown>; action: string; resources: string[] }
-  | { kind: "question" }
-  | { kind: "said"; text: string }
-  | { kind: "working"; text?: string | undefined };
+export type { SessionEvent } from "../src/hooks.js";
+import type { SessionEvent } from "../src/hooks.js";
 
 /** The JSON the plugin pipes to `atree record`: one event of one session. */
 export function recorded(sessionId: string, cwd: string, event: SessionEvent, at = new Date().toISOString()): string {

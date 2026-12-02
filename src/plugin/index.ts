@@ -11,12 +11,14 @@ import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Recorded } from "../hooks.js";
+import type { Recorded, SessionEvent } from "../hooks.js";
 import type { ATREE_RPC } from "../rpc.js";
+import { reconcile } from "./reconcile.js";
 import { registerOpen } from "./rpc.js";
 import { hookShell } from "./shell.js";
 import { type SkillFile, extendPlanning, extendedSkills, planningStep, readSkills } from "./skills.js";
-import { RecordQueue, type ServiceEvent, Translator, obj, str } from "./translate.js";
+import { startTick } from "./tick.js";
+import { RecordQueue, type ServiceEvent, Translator, obj, str, subagentState } from "./translate.js";
 
 export { EXTENDED, extendedSkills, planningStep, readSkills } from "./skills.js";
 export { RecordQueue, type ServiceEvent, Translator } from "./translate.js";
@@ -148,22 +150,25 @@ export default {
     const translator = new Translator();
     const queue = new RecordQueue(runRecord(atree, loc));
     /**
-     * Each session's owner, the top session a subagent belongs to, and whether that owner runs at this location. The
-     * promise is kept, not its value, so every event of a session waits on one lookup and their records stay in order.
+     * Each session's owner, the top session a subagent belongs to, whether that owner runs at this location, and the
+     * session's own title. The promise is kept, not its value, so every event of a session waits on one lookup and
+     * their records stay in order.
      */
-    const owners = new Map<string, Promise<{ owner: string; here: boolean }>>();
+    type Owner = { owner: string; here: boolean; title: string };
+    const owners = new Map<string, Promise<Owner>>();
 
-    const ownerOf = (sessionID: string): Promise<{ owner: string; here: boolean }> => {
+    const ownerOf = (sessionID: string): Promise<Owner> => {
       let known = owners.get(sessionID);
       if (!known) {
         known = (async () => {
           let owner = sessionID;
           let info = obj(await ctx.session.get({ sessionID }));
+          const title = str(info.title) ?? "";
           for (let hop = 0; hop < 8 && str(info.parentID); hop++) {
             owner = str(info.parentID)!;
             info = obj(await ctx.session.get({ sessionID: owner }));
           }
-          return { owner, here: str(obj(info.location).directory) === loc };
+          return { owner, here: str(obj(info.location).directory) === loc, title };
         })();
         // A lookup that failed, perhaps while the service was busy, is tried again with the session's next event.
         known.catch(() => owners.delete(sessionID));
@@ -181,15 +186,26 @@ export default {
         const t = translator.translate(e);
         if (t === null) continue;
         void ownerOf(t.sessionID)
-          .then(({ owner, here: mine }) => {
-            if (!mine || (owner !== t.sessionID && !CHILD_EVENTS.has(e.type))) return;
+          .then(({ owner, here: mine, title }) => {
+            if (!mine) return;
             const at = new Date(e.created ?? Date.now()).toISOString();
-            queue.push({ session_id: owner as Recorded["session_id"], cwd: loc, at, event: t.event });
+            const push = (event: SessionEvent) => queue.push({ session_id: owner as Recorded["session_id"], cwd: loc, at, event });
+            if (owner === t.sessionID) return push(t.event);
+            // A subagent's own turn starting or ending is its piece's subagent running or finishing.
+            const state = subagentState(e.type);
+            if (state !== null) return push({ kind: "subagent", session_id: t.sessionID as Recorded["session_id"], title, state });
+            // Model limits are the user's whichever session reports them; the subagent's cost is its own, not its piece's.
+            if (CHILD_EVENTS.has(e.type) || t.event.kind === "limits") push(t.event);
           })
           .catch(() => {});
       }
     })().catch(() => {});
-    return () => controller.abort();
+    void reconcile(ctx, atree, root).catch(() => {});
+    const stopTick = startTick(ctx, atree, root);
+    return () => {
+      controller.abort();
+      stopTick();
+    };
   },
 };
 

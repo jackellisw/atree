@@ -1,6 +1,6 @@
 import type { Command } from "commander";
 import { tellWaiting } from "../rollup.js";
-import { GraphError, markDone, parseNodeId } from "../schema.js";
+import { GraphError, type Status, type Thread, markDone, parseNodeId } from "../schema.js";
 import * as store from "../store.js";
 import { command, now, printPump, repo } from "./shared.js";
 
@@ -16,8 +16,12 @@ export function register(program: Command): void {
         if (opts.summary !== undefined && opts.summary.trim() === "") throw new GraphError("--summary needs text");
         const root = repo();
         const summary = opts.summary;
+        const at = now();
+        let finished: { thread: Thread; from: Status } | null = null;
         store.update(root, (g) => {
-          const next = markDone(g, nodeId, now());
+          const next = markDone(g, nodeId, at);
+          const before = g.nodes.find((n) => n.id === nodeId);
+          finished = next !== g && before?.kind === "thread" ? { thread: before, from: before.status } : null;
           if (summary === undefined) return next;
           // Sessions already told this piece is done would never hear a later summary, so it comes with the first done only.
           if (next === g) throw new GraphError(`"${nodeId}" is already done; give --summary with the first done`);
@@ -25,6 +29,8 @@ export function register(program: Command): void {
           store.writeSummary(root, nodeId, summary);
           return next;
         });
+        const change = finished as { thread: Thread; from: Status } | null;
+        if (change !== null) store.logStatus(root, change.thread, change.from, "done", at);
         // The piece is done whatever happens next: a failed tell or pump must not fail done, or a retry would be refused as already done.
         try {
           const told = await tellWaiting(root, process.env);

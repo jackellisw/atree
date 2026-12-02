@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { type Launch, claim, release } from "../src/launch.js";
-import { type NodeId, parseGraph } from "../src/schema.js";
+import { type NodeId, isReady, parseGraph } from "../src/schema.js";
 import * as store from "../src/store.js";
 import { type LaunchStubs, cli, graphText, launchStubs, node, ok, readGraph, recordIn, startedIn, tempRepo } from "./helpers.js";
 
@@ -160,7 +160,21 @@ describe("the pump", () => {
     expect(started(s)).toEqual(["a"]);
   });
 
-  test("takes only ready pieces, in queue order", async () => {
+  test("a build piece being checked holds its slot and is never ready", async () => {
+    const s = launchStubs();
+    const root = await plan([["a", "build"], ["b", "build"]]);
+    expect((await run(root, s, "build", "--all")).code).toBe(0);
+    store.update(root, (g) => ({ ...g, nodes: g.nodes.map((n) => (n.id === "a" && n.kind === "thread" ? { ...n, status: "checking" as const } : n)) }));
+    expect((await run(root, s, "pump")).code).toBe(0);
+    expect(started(s)).toEqual(["a"]);
+    expect(readGraph(root).build_queue).toEqual(["b"]);
+    expect(isReady(store.load(root), "a" as NodeId)).toBe(false);
+    // A session event does not move it out of checking; only done does.
+    await recordIn(root, "a", node(root, "a").session_id!, { kind: "said", text: "Waiting on the check." });
+    expect(node(root, "a").status).toBe("checking");
+  });
+
+    test("takes only ready pieces, in queue order", async () => {
     const s = launchStubs();
     const root = await plan([["a", "build"], ["b", "build", "a"], ["c", "build"], ["d", "build"]]);
     const r = await run(root, s, "build", "--all", "--max", "2");
@@ -193,6 +207,10 @@ describe("the pump", () => {
     expect(node(root, "b")).toMatchObject({ status: "building", session_id: "ses_test2" });
     expect((prompts(s)[1]!.data as { text: string }).text).toContain("A is built.");
     expect(readGraph(root).build_queue).toEqual(["c"]);
+    const log = store.readLog(root);
+    expect(log.filter((e) => e.kind === "started").map((e) => e.id)).toEqual(["a", "b"]);
+    expect(log.find((e) => e.kind === "started" && e.id === "b")).toMatchObject({ data: { session_id: "ses_test2", mode: "build" } });
+    expect(log.filter((e) => e.kind === "status").map((e) => `${e.id}:${String(e.data?.to)}`)).toEqual(["a:building", "a:done", "b:building"]);
   });
 
   test("a failed spawn puts the piece back in the queue as queued", async () => {

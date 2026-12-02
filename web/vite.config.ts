@@ -21,6 +21,9 @@ export default defineConfig({
       "/activity": toServe,
       "/notes": toServe,
       "/transcript": toServe,
+      "/log": toServe,
+      "/usage": toServe,
+      "/subagents": toServe,
       // goto also wants the Origin of serve's own page. Vite's CORS check already limits who can send this to local pages.
       "/goto": { ...toServe, configure: (proxy) => proxy.on("proxyReq", (req) => req.setHeader("origin", target)) },
     },

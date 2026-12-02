@@ -1,5 +1,5 @@
 import { type Launch, claim, release, start } from "./launch.js";
-import { type Graph, GraphError, type NodeId, isDone, isReady, waitingInQueue } from "./schema.js";
+import { type Graph, GraphError, type NodeId, isDone, isReady, isRunning, waitingInQueue } from "./schema.js";
 import * as store from "./store.js";
 
 const queueOf = (graph: Graph): NodeId[] => graph.build_queue ?? [];
@@ -14,7 +14,7 @@ const runningBuilds = (graph: Graph): number =>
     (n) =>
       n.kind === "thread" &&
       n.mode === "build" &&
-      (n.status === "building" || n.status === "needs_you") &&
+      isRunning(n.status) &&
       !graph.nodes.some((c) => c.parent === n.id && !isDone(graph, c.id)),
   ).length;
 

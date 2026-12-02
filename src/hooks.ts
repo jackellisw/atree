@@ -1,7 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
-import { type Activity, type Graph, type MarkStatus, NodeId, SessionId, type Thread, replaceNode } from "./schema.js";
+import { type Activity, type Graph, LimitWindow, type MarkStatus, NodeId, SessionId, type Thread, Tokens, replaceNode } from "./schema.js";
 
 /** Where `atree launch` puts a piece's git worktree, inside the main repo. */
 export const worktreePath = (root: string, id: NodeId) => join(root, ".atree", "worktrees", id);
@@ -24,10 +24,13 @@ export function findThread(graph: Graph, root: string, session: SessionRef): Thr
   return threads.find((n) => n.session_id === session.session_id) ?? threads.find((n) => n.id === wtId);
 }
 
-/** Records the session on the thread it finds. A done node never changes (change 2). */
+/**
+ * Records the session on the thread it finds. A done node never changes (change 2), and a checking one is left to
+ * `atree done`, which sets it done or back to building when the check ends.
+ */
 export function applyMark(graph: Graph, root: string, session: SessionRef, status: MarkStatus, now: string): Graph {
   const target = findThread(graph, root, session);
-  if (!target || target.status === "done") return graph;
+  if (!target || target.status === "done" || target.status === "checking") return graph;
   if (target.status === status && target.session_id === session.session_id) return graph;
   return replaceNode(graph, { ...target, status, session_id: session.session_id, updated_at: now });
 }
@@ -39,25 +42,54 @@ const Input = z.record(z.string(), z.unknown());
  * A permission's `tool` is "" when the plugin never saw the call that asks, so its text falls back to the action.
  * `working` carries text when the session carries on after an answer rather than starting on a new message.
  */
-export const SessionEvent = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("tool"), tool: z.string(), input: Input }),
-  z.object({ kind: z.literal("permission"), tool: z.string(), input: Input, action: z.string(), resources: z.array(z.string()) }),
-  z.object({ kind: z.literal("question") }),
-  z.object({ kind: z.literal("said"), text: z.string() }),
-  z.object({ kind: z.literal("working"), text: z.string().optional() }),
-]);
+const ToolEvent = z.object({ kind: z.literal("tool"), tool: z.string(), input: Input });
+const PermissionEvent = z.object({ kind: z.literal("permission"), tool: z.string(), input: Input, action: z.string(), resources: z.array(z.string()) });
+const QuestionEvent = z.object({ kind: z.literal("question") });
+const SaidEvent = z.object({ kind: z.literal("said"), text: z.string() });
+const WorkingEvent = z.object({ kind: z.literal("working"), text: z.string().optional() });
+
+/** The session's running cost and tokens, from session.usage.updated. */
+export const UsageEvent = z.object({ kind: z.literal("usage"), cost: z.number(), tokens: Tokens });
+export type UsageEvent = z.infer<typeof UsageEvent>;
+/** The model limits a step reported, from session.step.ended's native.rateLimit. */
+export const LimitsEvent = z.object({ kind: z.literal("limits"), five_hour: LimitWindow.optional(), seven_day: LimitWindow.optional() });
+export type LimitsEvent = z.infer<typeof LimitsEvent>;
+/** A subagent of the session started or finished. `session_id` is the subagent's own session. */
+export const SubagentEvent = z.object({ kind: z.literal("subagent"), session_id: SessionId, title: z.string(), state: z.enum(["running", "finished"]) });
+export type SubagentEvent = z.infer<typeof SubagentEvent>;
+
+/** The kinds the viewer shows as what the session is doing. */
+export const ActivityEvent = z.discriminatedUnion("kind", [ToolEvent, PermissionEvent, QuestionEvent, SaidEvent, WorkingEvent]);
+export type ActivityEvent = z.infer<typeof ActivityEvent>;
+
+/** Kinds that change no status and no activity: they go to their own notes. */
+export const SideEvent = z.discriminatedUnion("kind", [UsageEvent, LimitsEvent, SubagentEvent]);
+export type SideEvent = z.infer<typeof SideEvent>;
+
+export const SessionEvent = z.discriminatedUnion("kind", [ToolEvent, PermissionEvent, QuestionEvent, SaidEvent, WorkingEvent, UsageEvent, LimitsEvent, SubagentEvent]);
 export type SessionEvent = z.infer<typeof SessionEvent>;
+
+export const isSideEvent = (event: SessionEvent): event is SideEvent => event.kind === "usage" || event.kind === "limits" || event.kind === "subagent";
 
 /** What the plugin pipes to `atree record`: one event of one session, with the time the service gave it. */
 export const Recorded = z.object({ session_id: SessionId, cwd: z.string(), at: z.iso.datetime(), event: SessionEvent });
 export type Recorded = z.infer<typeof Recorded>;
 
-/** Marks the thread the session belongs to and records the event as its activity. Does nothing for other sessions. */
-export function record(root: string, graph: Graph, r: Recorded): { status: MarkStatus | null; thread: Thread; activity: Activity } | null {
+/**
+ * What a session's event does to the thread it belongs to: a new status and activity, or, for a side event, only the
+ * event to hand on. Null for a session of no thread.
+ */
+export function record(
+  root: string,
+  graph: Graph,
+  r: Recorded,
+): { thread: Thread; status: MarkStatus | null; activity: Activity } | { thread: Thread; side: SideEvent } | null {
   const session = { session_id: r.session_id, cwd: r.cwd };
   const thread = findThread(graph, root, session);
   if (!thread) return null;
-  return { status: statusFor(r.event), thread, activity: activityFor(r.event, root, thread, r.session_id, r.at) };
+  const event = r.event;
+  if (isSideEvent(event)) return { thread, side: event };
+  return { thread, status: statusFor(event), activity: activityFor(event, root, thread, r.session_id, r.at) };
 }
 
 const MAX_TEXT = 140;
@@ -137,13 +169,14 @@ export function toolText(name: string, input: Record<string, unknown>, worktree:
 
 /** The status a session event puts its thread in, or null when it leaves the status alone. */
 export function statusFor(event: SessionEvent): MarkStatus | null {
+  if (isSideEvent(event)) return null;
   if (event.kind === "working") return "building";
   if (event.kind === "permission" || event.kind === "question" || event.kind === "said") return "needs_you";
   return null;
 }
 
 /** The activity a session event shows on the thread. Paths are shown relative to the thread's worktree. */
-export function activityFor(event: SessionEvent, root: string, thread: Thread, sessionId: SessionId, at: string): Activity {
+export function activityFor(event: ActivityEvent, root: string, thread: Thread, sessionId: SessionId, at: string): Activity {
   const worktree = worktreePath(root, thread.id);
   const base = { session_id: sessionId, at };
   switch (event.kind) {

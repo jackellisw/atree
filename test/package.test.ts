@@ -228,7 +228,9 @@ describe("the plugin as OpenCode loads it, from a copy of plugin/", () => {
     f.send(ev("session.execution.started", { sessionID: "ses_elsewhere" }));
     f.send(ev("session.execution.succeeded", { sessionID: "ses_main" }, repo));
     f.send(ev("permission.asked", { sessionID: "ses_child", source: { id: "call_9" }, action: "bash", resources: ["rm -rf build"] }));
-    await until("the subagent's permission ask", () => graphNode().status === "needs_you");
+    // The main session's finished turn also makes the piece needs_you, so wait for the permission's own activity.
+    await until("the subagent's permission ask", () => readActivity(repo, "piece")?.kind === "permission");
+    expect(graphNode().status).toBe("needs_you");
     expect(graphNode().session_id).toBe("ses_main");
     expect(readActivity(repo, "piece")).toMatchObject({ kind: "permission", text: "Wants permission: bash rm -rf build", session_id: "ses_main" });
 

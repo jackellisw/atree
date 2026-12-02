@@ -69,11 +69,11 @@ export function load(root: string): Graph {
   return parseGraph(raw);
 }
 
-export function init(root: string, feature: string): Graph {
+export function init(root: string, feature: string, integration?: Graph["integration"]): Graph {
   mkdirSync(dir(root), { recursive: true });
   return withLock(graphLock(root), () => {
     if (existsSync(graphFile(root))) throw new GraphError(`${graphFile(root)} already exists`);
-    const graph = parseGraph({ version: 1, feature, nodes: [] });
+    const graph = parseGraph({ version: 1, feature, nodes: [], ...(integration === undefined ? {} : { integration }) });
     write(root, graph);
     return graph;
   });

@@ -1,7 +1,8 @@
-import { execFile, spawn } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, isAbsolute, join } from "node:path";
+import { spawn } from "node:child_process";
+import { existsSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { worktreePath } from "./hooks.js";
+import { excludeWorktrees, git, pieceBase } from "./integration.js";
 import { cleanEnv, createSession, deleteSession, prompt } from "./opencode.js";
 import { type Graph, GraphError, type NodeId, SessionId, type Thread, blockers, isReady, replaceNode, upstream } from "./schema.js";
 import * as store from "./store.js";
@@ -29,7 +30,7 @@ export function planLaunch(graph: Graph, id: NodeId, brief: string | null, readS
   });
   return {
     graph: replaceNode(graph, { ...n, status: "building", session_id: null, updated_at: now }),
-    launch: { id, mode: n.mode, prompt: launchPrompt(graph.feature, n, brief, decided), told: before.map((t) => t.id) },
+    launch: { id, mode: n.mode, prompt: launchPrompt(graph, n, brief, decided), told: before.map((t) => t.id) },
   };
 }
 
@@ -43,18 +44,21 @@ const MODE_TEXT = {
   build: "This is a build piece. Implement it and test it.",
 } as const;
 
-function launchPrompt(feature: string, n: Thread, brief: string | null, decided: string[]): string {
+function launchPrompt(graph: Graph, n: Thread, brief: string | null, decided: string[]): string {
+  const branch = branchFor(n.id);
+  const from = graph.integration === undefined ? "" : `, cut from the feature branch ${graph.integration.branch}, which holds the pieces merged into it so far`;
   return [
-    `You are working on one piece of the feature "${feature}", tracked by atree.`,
+    `You are working on one piece of the feature "${graph.feature}", tracked by atree.`,
     `Piece: ${n.id} (${n.title})`,
     MODE_TEXT[n.mode],
     `Brief:\n${brief ?? "No brief was written for this piece. Ask the user which files it owns before you change any."}`,
     ...(decided.length > 0 ? [["What earlier pieces decided:", ...decided].join("\n\n")] : []),
     [
       "Rules:",
-      `- You run in this piece's own git worktree, on the branch ${branchFor(n.id)}. Keep to the files and modules the brief names. Other pieces run in parallel and own the rest.`,
-      "- Use this one branch and one PR for this piece, straight to main.",
+      `- You run in this piece's own git worktree, on the branch ${branch}${from}. Keep to the files and modules the brief names. Other pieces run in parallel and own the rest.`,
+      `- Commit your work on ${branch}. Do not push it and do not open a PR; the branch is merged once the piece is done.`,
       `- If this piece is too big for one session, split it into child pieces, each owning files of its own inside this piece's files. For each child run \`atree add <child-id> --parent ${n.id} --mode discuss|build --title "<title>" --brief "<what it does and the files it owns>"\`. Run \`atree depends <child-id> <other-child-id>\` where one child needs another's result, then \`atree launch <child-id>\` for each child that \`atree status\` marks ready. Keep this session going: this piece waits on its children, and each child's summary reaches you here as a message after it finishes.`,
+      "- Before you run `atree done`, run the project's own verification: its verification skill if it has one, else its tests. Say in the summary what you ran and whether it passed.",
       `- When the piece is finished, run \`atree done ${n.id} --summary "<what you decided or built, and what the next pieces must know, in a few lines>"\`.`,
     ].join("\n"),
   ].join("\n\n");
@@ -141,42 +145,28 @@ async function openWindow(id: NodeId, dir: string, sessionId: SessionId, env: No
 }
 
 /**
- * The piece's git worktree at .atree/worktrees/<id>, on branch atree/<id> from the main checkout's HEAD. A relaunched
- * piece reuses its worktree, or its branch when the worktree was removed. Keeps .atree/worktrees/ out of git status.
+ * The piece's git worktree at .atree/worktrees/<id>, on branch atree/<id>, cut from the feature branch's tip when the
+ * plan has one, else from the main checkout's HEAD. A relaunched piece reuses its worktree, or its branch when the
+ * worktree was removed. Keeps .atree/worktrees/ out of git status.
  */
 export async function ensureWorktree(root: string, id: NodeId, env: NodeJS.ProcessEnv): Promise<string> {
   const dir = worktreePath(root, id);
   await excludeWorktrees(root, env);
   if (existsSync(join(dir, ".git"))) return dir;
   mkdirSync(dirname(dir), { recursive: true });
-  // A repo with no commits has no HEAD to branch from, and git's own message, "invalid reference: HEAD", does not say so.
-  if (!(await git(root, env, "rev-parse", "--verify", "--quiet", "HEAD^{commit}").then(() => true, () => false))) {
-    throw new Error("the repo has no commits yet, so the piece's worktree has nothing to branch from; make a first commit, then start it");
-  }
   const branch = branchFor(id);
   const hasBranch = await git(root, env, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`).then(() => true, () => false);
-  await git(root, env, "worktree", "add", ...(hasBranch ? [dir, branch] : ["-b", branch, dir, "HEAD"]));
+  if (hasBranch) {
+    await git(root, env, "worktree", "add", dir, branch);
+    return dir;
+  }
+  const base = await pieceBase(root, env);
+  // A repo with no commits has no HEAD to branch from, and git's own message, "invalid reference: HEAD", does not say so.
+  if (base === "HEAD" && !(await git(root, env, "rev-parse", "--verify", "--quiet", "HEAD^{commit}").then(() => true, () => false))) {
+    throw new Error("the repo has no commits yet, so the piece's worktree has nothing to branch from; make a first commit, then start it");
+  }
+  await git(root, env, "worktree", "add", "-b", branch, dir, base);
   return dir;
-}
-
-const EXCLUDE = "/.atree/worktrees/";
-
-async function excludeWorktrees(root: string, env: NodeJS.ProcessEnv): Promise<void> {
-  const raw = (await git(root, env, "rev-parse", "--git-path", "info/exclude")).trim();
-  const file = isAbsolute(raw) ? raw : join(root, raw);
-  const text = existsSync(file) ? readFileSync(file, "utf8") : "";
-  if (text.split("\n").some((l) => l.trim() === EXCLUDE)) return;
-  mkdirSync(dirname(file), { recursive: true });
-  appendFileSync(file, `${text === "" || text.endsWith("\n") ? "" : "\n"}${EXCLUDE}\n`);
-}
-
-function git(cwd: string, env: NodeJS.ProcessEnv, ...args: string[]): Promise<string> {
-  return new Promise((resolve, reject) => {
-    execFile("git", args, { cwd, env: cleanEnv(env), encoding: "utf8" }, (err, stdout, stderr) => {
-      if (err) return reject(new Error(`git ${args[0]} failed: ${(stderr || err.message).trim().split("\n").at(-1)}`));
-      resolve(stdout);
-    });
-  });
 }
 
 /**

@@ -15,14 +15,15 @@ import {
   waitingInQueue,
 } from "../schema.js";
 import * as store from "../store.js";
+import { initPlan } from "./config.js";
 import { command, now, readStdin, repo } from "./shared.js";
 
 export function register(program: Command): void {
   program
     .command("init")
     .argument("<feature>", "the feature this graph plans")
-    .description("create .atree/graph.json")
-    .action(command((feature: string) => void store.init(repo(), feature)));
+    .description("create .atree/graph.json and cut the feature branch, atree-feature/<slug>, from HEAD")
+    .action(command(async (feature: string) => void console.log(await initPlan(repo(), feature, process.env))));
 
   program
     .command("add")

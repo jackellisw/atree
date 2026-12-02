@@ -1485,7 +1485,7 @@ var require_lockfile = __commonJS({
         removeLock(file3, options, callback);
       });
     }
-    function check2(file2, options, callback) {
+    function check3(file2, options, callback) {
       options = {
         stale: 1e4,
         realpath: true,
@@ -1519,7 +1519,7 @@ var require_lockfile = __commonJS({
     });
     module.exports.lock = lock;
     module.exports.unlock = unlock;
-    module.exports.check = check2;
+    module.exports.check = check3;
     module.exports.getLocks = getLocks;
   }
 });
@@ -1593,34 +1593,34 @@ var require_adapter = __commonJS({
 var require_proper_lockfile = __commonJS({
   "node_modules/proper-lockfile/index.js"(exports, module) {
     "use strict";
-    var lockfile2 = require_lockfile();
+    var lockfile3 = require_lockfile();
     var { toPromise, toSync, toSyncOptions } = require_adapter();
     async function lock(file2, options) {
-      const release2 = await toPromise(lockfile2.lock)(file2, options);
+      const release2 = await toPromise(lockfile3.lock)(file2, options);
       return toPromise(release2);
     }
     function lockSync2(file2, options) {
-      const release2 = toSync(lockfile2.lock)(file2, toSyncOptions(options));
+      const release2 = toSync(lockfile3.lock)(file2, toSyncOptions(options));
       return toSync(release2);
     }
     function unlock(file2, options) {
-      return toPromise(lockfile2.unlock)(file2, options);
+      return toPromise(lockfile3.unlock)(file2, options);
     }
     function unlockSync(file2, options) {
-      return toSync(lockfile2.unlock)(file2, toSyncOptions(options));
+      return toSync(lockfile3.unlock)(file2, toSyncOptions(options));
     }
-    function check2(file2, options) {
-      return toPromise(lockfile2.check)(file2, options);
+    function check3(file2, options) {
+      return toPromise(lockfile3.check)(file2, options);
     }
     function checkSync(file2, options) {
-      return toSync(lockfile2.check)(file2, toSyncOptions(options));
+      return toSync(lockfile3.check)(file2, toSyncOptions(options));
     }
     module.exports = lock;
     module.exports.lock = lock;
     module.exports.unlock = unlock;
     module.exports.lockSync = lockSync2;
     module.exports.unlockSync = unlockSync;
-    module.exports.check = check2;
+    module.exports.check = check3;
     module.exports.checkSync = checkSync;
   }
 });
@@ -10081,7 +10081,7 @@ function isRecursive(inst, stack, resolve7) {
     return PROVEN;
   stack.add(inst);
   let result = NONE;
-  const check2 = (child) => {
+  const check3 = (child) => {
     if (result !== PROVEN && child?._zod) {
       const answer2 = isRecursive(child, stack, resolve7);
       if (answer2 > result)
@@ -10110,32 +10110,32 @@ function isRecursive(inst, stack, resolve7) {
     case "object": {
       const raw = rawShape(def);
       merge2(raw ? shape(raw, true) : ASSUMED);
-      check2(def.catchall);
+      check3(def.catchall);
       break;
     }
     case "array":
-      check2(def.element);
+      check3(def.element);
       break;
     case "tuple":
       for (const el of def.items)
-        check2(el);
-      check2(def.rest);
+        check3(el);
+      check3(def.rest);
       break;
     case "record":
     case "map":
-      check2(def.keyType);
-      check2(def.valueType);
+      check3(def.keyType);
+      check3(def.valueType);
       break;
     case "set":
-      check2(def.valueType);
+      check3(def.valueType);
       break;
     case "union":
       for (const el of def.options)
-        check2(el);
+        check3(el);
       break;
     case "intersection":
-      check2(def.left);
-      check2(def.right);
+      check3(def.left);
+      check3(def.right);
       break;
     case "optional":
     case "nullable":
@@ -10146,15 +10146,15 @@ function isRecursive(inst, stack, resolve7) {
     case "nonoptional":
     case "promise":
     case "success":
-      check2(def.innerType);
+      check3(def.innerType);
       break;
     case "pipe":
-      check2(def.in);
-      check2(def.out);
+      check3(def.in);
+      check3(def.out);
       break;
     case "function":
-      check2(def.input);
-      check2(def.output);
+      check3(def.input);
+      check3(def.output);
       break;
     // `$ZodLazy` caches its inner on the def, so a resolved edge is followed exactly
     case "lazy": {
@@ -10195,10 +10195,10 @@ function isRecursive(inst, stack, resolve7) {
         if (!value || typeof value !== "object")
           continue;
         if (value._zod)
-          check2(value);
+          check3(value);
         else if (Array.isArray(value))
           for (const el of value)
-            check2(el);
+            check3(el);
       }
     }
   }
@@ -18144,8 +18144,8 @@ function generateChecks(doc, ctx, schema, accessor) {
   if (!schemaChecks || schemaChecks.length === 0)
     return accessor;
   let currentAccessor = accessor;
-  for (const check2 of schemaChecks) {
-    const def = check2._zod.def;
+  for (const check3 of schemaChecks) {
+    const def = check3._zod.def;
     if (def.when && !WHEN_DEFAULTED_CHECKS.has(def.check)) {
       throw new ZodCompileUnsupportedError(`check with a custom "when" condition`);
     }
@@ -18193,7 +18193,7 @@ function generateChecks(doc, ctx, schema, accessor) {
         currentAccessor = generateStringFormatCheck(doc, ctx, def, currentAccessor);
         break;
       case "custom":
-        currentAccessor = generateCustomRefineCheck(doc, ctx, check2, currentAccessor);
+        currentAccessor = generateCustomRefineCheck(doc, ctx, check3, currentAccessor);
         break;
       case "bigint_format":
         generateBigIntFormatCheck(doc, def, currentAccessor);
@@ -18209,7 +18209,7 @@ function generateChecks(doc, ctx, schema, accessor) {
         break;
       case "overwrite": {
         const newAccessor = newVar(ctx);
-        generateOverwriteCheck(doc, ctx, check2, currentAccessor, newAccessor);
+        generateOverwriteCheck(doc, ctx, check3, currentAccessor, newAccessor);
         currentAccessor = newAccessor;
         break;
       }
@@ -18332,8 +18332,8 @@ function generatePropertyCheck(doc, ctx, def, accessor) {
   const propAccessor = `${accessor}[${JSON.stringify(def.property)}]`;
   generateCheck(doc, ctx, def.schema, propAccessor);
 }
-function generateOverwriteCheck(doc, ctx, check2, currentAccessor, newAccessor) {
-  const tx = check2._zod.def.tx;
+function generateOverwriteCheck(doc, ctx, check3, currentAccessor, newAccessor) {
+  const tx = check3._zod.def.tx;
   if (!tx) {
     throw new ZodCompileUnsupportedError("overwrite check without a transform function");
   }
@@ -18349,8 +18349,8 @@ function throwAsync() {
 function pushIssue(issue2) {
   this.issues.push(issue2);
 }
-function generateCustomRefineCheck(doc, ctx, check2, accessor) {
-  const def = check2._zod.def;
+function generateCustomRefineCheck(doc, ctx, check3, accessor) {
+  const def = check3._zod.def;
   if (def.fn) {
     if (isAsyncFunction(def.fn)) {
       throw new ZodCompileAsyncError("z.compile: async .refine() predicates are not supported");
@@ -18363,11 +18363,11 @@ function generateCustomRefineCheck(doc, ctx, check2, accessor) {
     doc.write(`if (!${resVar}) return INVALID;`);
     return accessor;
   }
-  if (check2._zod.check) {
-    if (isAsyncFunction(check2._zod.check)) {
+  if (check3._zod.check) {
+    if (isAsyncFunction(check3._zod.check)) {
       throw new ZodCompileAsyncError("z.compile: async .superRefine() / check functions are not supported");
     }
-    const checkFn = check2._zod.check;
+    const checkFn = check3._zod.check;
     const helperFn = (value) => {
       const fakePayload = { value, issues: [], addIssue: pushIssue };
       const result = checkFn(fakePayload);
@@ -18989,8 +18989,8 @@ function generateNullableCheck(doc, ctx, schema, accessor, buildsValue = true) {
   return outputVar;
 }
 function generateSizeGate(doc, schema, size) {
-  for (const [max, check2] of sizeCaps(schema._zod.def.checks)) {
-    doc.write(`if (${size} > ${numericOperand(max, check2._zod.def.check)}) return INVALID;`);
+  for (const [max, check3] of sizeCaps(schema._zod.def.checks)) {
+    doc.write(`if (${size} > ${numericOperand(max, check3._zod.def.check)}) return INVALID;`);
   }
 }
 function generateArrayCheck(doc, ctx, schema, accessor, buildsValue = true) {
@@ -22290,8 +22290,8 @@ var ZodType = /* @__PURE__ */ $constructor("ZodType", (inst, def) => {
     reg.add(this, meta3);
     return this;
   },
-  refine(check2, params) {
-    return this.check(refine(check2, params));
+  refine(check3, params) {
+    return this.check(refine(check3, params));
   },
   superRefine(refinement, params) {
     return this.check(superRefine(refinement, params));
@@ -24509,7 +24509,7 @@ function visit(schema, fnOrHandlers) {
     return h ? h(node2, rewritten) : node2;
   };
   const cache = /* @__PURE__ */ new Map();
-  function run2(s) {
+  function run3(s) {
     const cached2 = cache.get(s);
     if (cached2 === RESOLVING) {
       return new $ZodLazy({
@@ -24535,21 +24535,21 @@ function visit(schema, fnOrHandlers) {
         let changed = false;
         const newShape = {};
         for (const k of keys) {
-          const mapped = run2(oldShape[k]);
+          const mapped = run3(oldShape[k]);
           if (mapped !== oldShape[k])
             changed = true;
           newShape[k] = mapped;
         }
         let newCatchall = def.catchall;
         if (def.catchall) {
-          newCatchall = run2(def.catchall);
+          newCatchall = run3(def.catchall);
           if (newCatchall !== def.catchall)
             changed = true;
         }
         return changed ? clone(s, { ...def, shape: newShape, catchall: newCatchall }) : s;
       }
       case "array": {
-        const mapped = run2(def.element);
+        const mapped = run3(def.element);
         return mapped === def.element ? s : clone(s, { ...def, element: mapped });
       }
       case "tuple": {
@@ -24557,14 +24557,14 @@ function visit(schema, fnOrHandlers) {
         let changed = false;
         const newItems = [];
         for (const item of oldItems) {
-          const mapped = run2(item);
+          const mapped = run3(item);
           if (mapped !== item)
             changed = true;
           newItems.push(mapped);
         }
         let newRest = def.rest;
         if (def.rest) {
-          newRest = run2(def.rest);
+          newRest = run3(def.rest);
           if (newRest !== def.rest)
             changed = true;
         }
@@ -24572,12 +24572,12 @@ function visit(schema, fnOrHandlers) {
       }
       case "record":
       case "map": {
-        const newKey = run2(def.keyType);
-        const newVal = run2(def.valueType);
+        const newKey = run3(def.keyType);
+        const newVal = run3(def.valueType);
         return newKey === def.keyType && newVal === def.valueType ? s : clone(s, { ...def, keyType: newKey, valueType: newVal });
       }
       case "set": {
-        const newVal = run2(def.valueType);
+        const newVal = run3(def.valueType);
         return newVal === def.valueType ? s : clone(s, { ...def, valueType: newVal });
       }
       case "union": {
@@ -24585,7 +24585,7 @@ function visit(schema, fnOrHandlers) {
         let changed = false;
         const newOptions = [];
         for (const opt of oldOptions) {
-          const mapped = run2(opt);
+          const mapped = run3(opt);
           if (mapped !== opt)
             changed = true;
           newOptions.push(mapped);
@@ -24593,8 +24593,8 @@ function visit(schema, fnOrHandlers) {
         return changed ? clone(s, { ...def, options: newOptions }) : s;
       }
       case "intersection": {
-        const newLeft = run2(def.left);
-        const newRight = run2(def.right);
+        const newLeft = run3(def.left);
+        const newRight = run3(def.right);
         return newLeft === def.left && newRight === def.right ? s : clone(s, { ...def, left: newLeft, right: newRight });
       }
       case "optional":
@@ -24606,23 +24606,23 @@ function visit(schema, fnOrHandlers) {
       case "nonoptional":
       case "promise":
       case "success": {
-        const newInner = run2(def.innerType);
+        const newInner = run3(def.innerType);
         return newInner === def.innerType ? s : clone(s, { ...def, innerType: newInner });
       }
       case "pipe": {
-        const newIn = run2(def.in);
-        const newOut = run2(def.out);
+        const newIn = run3(def.in);
+        const newOut = run3(def.out);
         return newIn === def.in && newOut === def.out ? s : clone(s, { ...def, in: newIn, out: newOut });
       }
       case "function": {
-        const newInput = run2(def.input);
-        const newOutput = run2(def.output);
+        const newInput = run3(def.input);
+        const newOutput = run3(def.output);
         return newInput === def.input && newOutput === def.output ? s : clone(s, { ...def, input: newInput, output: newOutput });
       }
       case "lazy": {
         const original = def.getter;
         const { _cachedInner, ...rest } = def;
-        return clone(s, { ...rest, getter: () => run2(original()) });
+        return clone(s, { ...rest, getter: () => run3(original()) });
       }
       // A leaf by choice: `parts` are regex fragments, not data positions.
       case "template_literal":
@@ -24653,7 +24653,7 @@ function visit(schema, fnOrHandlers) {
       }
     }
   }
-  return run2(schema);
+  return run3(schema);
 }
 
 // node_modules/zod/v4/classic/deep-partial.js
@@ -25464,6 +25464,7 @@ function listPieceNotes(root, note) {
     return id.success ? [id.data] : [];
   });
 }
+var writeCheck = (root, id, check3) => writeJson(pieceNoteFile(root, "checks", id), CheckNote.parse(check3));
 var writePieceUsage = (root, id, usage) => writeJson(pieceNoteFile(root, "usage", id), PieceUsage.parse(usage));
 var readPieceUsage = (root, id) => readJson(pieceNoteFile(root, "usage", id), PieceUsage);
 function listPieceUsage(root) {
@@ -25658,6 +25659,7 @@ import { dirname as dirname3, join as join4 } from "path";
 import { execFile } from "child_process";
 import { appendFileSync as appendFileSync2, existsSync as existsSync4, mkdirSync as mkdirSync2, readFileSync as readFileSync2 } from "fs";
 import { dirname as dirname2, isAbsolute as isAbsolute3, join as join3 } from "path";
+var integrationPath = (root) => join3(root, ".atree", "worktrees", "_integration");
 var PREFIX = "atree-feature/";
 var MAX_SLUG = 50;
 function slugify2(feature) {
@@ -25700,6 +25702,24 @@ async function pieceBase(root, env) {
     throw new Error(`the feature branch ${integration.branch} is missing; recreate it, or pick another with atree config --integration <branch>`);
   }
   return `refs/heads/${integration.branch}`;
+}
+async function ensureIntegrationWorktree(root, env) {
+  const integration = readIntegration(root);
+  if (integration === void 0) throw new GraphError("this plan has no feature branch; set one with atree config --integration <branch>");
+  const { branch } = integration;
+  const dir2 = integrationPath(root);
+  await excludeWorktrees(root, env);
+  if (!await hasBranch(root, branch, env)) {
+    throw new Error(`the feature branch ${branch} is missing; recreate it, or pick another with atree config --integration <branch>`);
+  }
+  if (existsSync4(join3(dir2, ".git"))) {
+    const on = (await git(dir2, env, "rev-parse", "--abbrev-ref", "HEAD")).trim();
+    if (on !== branch) await git(dir2, env, "switch", "--quiet", branch);
+    return dir2;
+  }
+  mkdirSync2(dirname2(dir2), { recursive: true });
+  await git(root, env, "worktree", "add", "--quiet", dir2, branch);
+  return dir2;
 }
 function readIntegration(root) {
   try {
@@ -25831,10 +25851,10 @@ async function start(root, plan, env, note = "") {
 async function openWindow(id, dir2, sessionId, env) {
   const attach = ["opencode", "-s", sessionId, dir2];
   const window = (where) => {
-    const run2 = ["-n", id, "-c", dir2, "--", ...attach];
-    if (where === "current") return ["new-window", "-d", ...run2];
-    if (where === "existing") return ["new-window", "-d", "-t", `=${TMUX_SESSION}:`, ...run2];
-    return ["new-session", "-d", "-s", TMUX_SESSION, ...run2];
+    const run3 = ["-n", id, "-c", dir2, "--", ...attach];
+    if (where === "current") return ["new-window", "-d", ...run3];
+    if (where === "existing") return ["new-window", "-d", "-t", `=${TMUX_SESSION}:`, ...run3];
+    return ["new-session", "-d", "-s", TMUX_SESSION, ...run3];
   };
   if (env.TMUX && await run("tmux", window("current"), dir2, { ...cleanEnv(env), TMUX: env.TMUX, TMUX_PANE: env.TMUX_PANE }).then(() => true, () => false)) {
     return `it is in tmux window ${id}`;
@@ -26088,6 +26108,153 @@ check: ${graph.check ?? "none"}
 `;
 }
 
+// src/gate.ts
+var import_proper_lockfile2 = __toESM(require_proper_lockfile(), 1);
+import { spawn as spawn3 } from "child_process";
+import { existsSync as existsSync6, mkdirSync as mkdirSync4 } from "fs";
+import { join as join5 } from "path";
+var LOCK_WAIT_MS = 30 * 6e4;
+var TAIL_LINES = 40;
+var TAIL_CHARS = 4e3;
+var NOTHING = { merge: false, check: false };
+var lockPath = (root) => join5(root, ".atree", "integration.lock");
+function checkFor(graph, id) {
+  const n = graph.nodes.find((x) => x.id === id);
+  const check3 = (n?.kind === "thread" ? n.check : void 0) ?? graph.check;
+  return check3 === void 0 || check3.trim() === "" ? null : check3;
+}
+async function hasWork(root, id, env) {
+  if (existsSync6(join5(worktreePath(root, id), ".git"))) return true;
+  return (await run2("git", ["rev-parse", "--verify", "--quiet", `refs/heads/${branchFor(id)}`], root, env)).code === 0;
+}
+async function gate(root, graph, id, env) {
+  const piece = worktreePath(root, id);
+  const hasTree = existsSync6(join5(piece, ".git"));
+  if (hasTree) {
+    const dirty = await uncommitted(piece, env);
+    if (dirty.length > 0) {
+      return {
+        ok: false,
+        reason: "dirty",
+        detail: `${piece} has uncommitted changes; commit them on ${branchFor(id)}, then run atree done again:
+${tail(dirty.join("\n"))}`
+      };
+    }
+  }
+  const check3 = checkFor(graph, id);
+  if (graph.integration === void 0) {
+    if (!hasTree) {
+      if (check3 !== null) throw new GraphError(`"${id}" has no worktree at ${piece} to run its check in`);
+      return { ok: true, merged: (await gitOk(root, env, "rev-parse", `refs/heads/${branchFor(id)}`)).trim(), ran: NOTHING };
+    }
+    const tip = (await gitOk(piece, env, "rev-parse", "HEAD")).trim();
+    if (check3 === null) return { ok: true, merged: tip, ran: NOTHING };
+    const result = await runCheck(check3, piece, env);
+    return result === null ? { ok: true, merged: tip, ran: { merge: false, check: true } } : { ok: false, reason: "check", detail: result };
+  }
+  const release2 = await takeLock(root);
+  try {
+    return await mergeAndCheck(root, graph.integration.branch, id, check3, env);
+  } finally {
+    await release2();
+  }
+}
+async function mergeAndCheck(root, feature, id, check3, env) {
+  const branch = branchFor(id);
+  const dir2 = integrationPath(root);
+  if (existsSync6(join5(dir2, ".git"))) {
+    await run2("git", ["merge", "--abort"], dir2, env);
+    await gitOk(dir2, env, "reset", "--quiet", "--hard");
+    await gitOk(dir2, env, "clean", "-fdq");
+  }
+  await ensureIntegrationWorktree(root, env);
+  const before = (await gitOk(dir2, env, "rev-parse", `refs/heads/${feature}`)).trim();
+  const tip = (await gitOk(root, env, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`).catch(() => {
+    throw new GraphError(`"${id}" has no branch ${branch} to merge`);
+  })).trim();
+  if ((await run2("git", ["merge-base", "--is-ancestor", tip, before], dir2, env)).code === 0) return { ok: true, merged: before, ran: NOTHING };
+  await gitOk(dir2, env, "switch", "--quiet", "--detach", before);
+  try {
+    const merge2 = await run2("git", ["merge", "--no-ff", "--no-edit", "-m", `Merge ${branch} into ${feature}`, branch], dir2, env);
+    if (merge2.code !== 0) {
+      const conflicts = (await run2("git", ["diff", "--name-only", "--diff-filter=U"], dir2, env)).stdout.trim();
+      await run2("git", ["merge", "--abort"], dir2, env);
+      if (conflicts === "") throw new Error(`git merge of ${branch} into ${feature} failed: ${tail(merge2.output)}`);
+      const files = conflicts.split("\n");
+      return {
+        ok: false,
+        reason: "conflict",
+        detail: `${branch} conflicts with ${feature} in ${files.join(", ")}. Merge ${feature} into ${branch}, resolve, commit, and run atree done again.
+${tail(merge2.output)}`
+      };
+    }
+    const merged = (await gitOk(dir2, env, "rev-parse", "HEAD")).trim();
+    if (check3 !== null) {
+      const failed = await runCheck(check3, dir2, env);
+      if (failed !== null) return { ok: false, reason: "check", detail: `${failed}
+The feature branch ${feature} is unchanged.` };
+    }
+    await gitOk(dir2, env, "update-ref", "-m", `atree: merge ${branch}`, `refs/heads/${feature}`, merged, before);
+    return { ok: true, merged, ran: { merge: true, check: check3 !== null } };
+  } finally {
+    await run2("git", ["reset", "--quiet", "--hard"], dir2, env);
+    await run2("git", ["clean", "-fdq"], dir2, env);
+    await run2("git", ["switch", "--quiet", feature], dir2, env);
+  }
+}
+async function runCheck(check3, cwd, env) {
+  const r = await run2("sh", ["-c", check3], cwd, env);
+  if (r.code === 0) return null;
+  const how = r.code === null ? "was stopped" : `exited ${r.code}`;
+  return `the check \`${check3}\` ${how} in ${cwd}. The end of its output:
+${tail(r.output)}`;
+}
+async function uncommitted(dir2, env) {
+  return (await gitOk(dir2, env, "status", "--porcelain", "--untracked-files=all")).split("\n").filter((l) => l.trim() !== "");
+}
+async function takeLock(root) {
+  mkdirSync4(join5(root, ".atree"), { recursive: true });
+  const file2 = lockPath(root);
+  const opts = { lockfilePath: file2, realpath: false, stale: 6e4, update: 1e4, onCompromised: () => {
+  } };
+  const deadline = Date.now() + LOCK_WAIT_MS;
+  for (; ; ) {
+    try {
+      return await import_proper_lockfile2.default.lock(file2, opts);
+    } catch (err) {
+      if (err.code !== "ELOCKED") throw err;
+      if (Date.now() > deadline) throw new Error(`another piece held ${file2} for ${LOCK_WAIT_MS / 6e4} minutes; run atree done again later`);
+      await new Promise((r) => setTimeout(r, 200 + Math.random() * 300));
+    }
+  }
+}
+function run2(cmd, args, cwd, env) {
+  return new Promise((resolve7, reject) => {
+    const child = spawn3(cmd, args, { cwd, env: cleanEnv(env), stdio: ["ignore", "pipe", "pipe"] });
+    let stdout = "";
+    let output2 = "";
+    child.stdout.on("data", (d) => {
+      stdout += d.toString();
+      output2 += d.toString();
+    });
+    child.stderr.on("data", (d) => output2 += d.toString());
+    child.once("error", reject);
+    child.once("close", (code) => resolve7({ code, stdout, output: output2 }));
+  });
+}
+async function gitOk(cwd, env, ...args) {
+  const r = await run2("git", args, cwd, env);
+  if (r.code !== 0) throw new Error(`git ${args[0]} failed: ${r.output.trim().split("\n").at(-1) ?? ""}`);
+  return r.stdout;
+}
+function tail(text) {
+  const lines = text.trimEnd().split("\n");
+  const end = lines.slice(-TAIL_LINES).join("\n");
+  const cut = end.length > TAIL_CHARS ? `\u2026${end.slice(-TAIL_CHARS)}` : end;
+  return lines.length > TAIL_LINES ? `\u2026
+${cut}` : cut;
+}
+
 // src/rollup.ts
 function rollUpText(root, graph, thread, fresh) {
   const finished = fresh.map((id) => {
@@ -26126,25 +26293,41 @@ async function tellWaiting(root, env) {
 
 // src/commands/done.ts
 function register3(program3) {
-  program3.command("done").argument("<id>").option("--summary <text>", "what the piece decided or built; it reaches the pieces that wait on this one").description("mark a thread done").action(
+  program3.command("done").argument("<id>").option("--summary <text>", "what the piece decided or built; it reaches the pieces that wait on this one").description("check a thread, merge it into the feature branch, and mark it done").action(
     command(async (id, opts) => {
       const nodeId = parseNodeId(id);
       if (opts.summary !== void 0 && opts.summary.trim() === "") throw new GraphError("--summary needs text");
       const root = repo();
       const summary = opts.summary;
+      const gated = await hasWork(root, nodeId, process.env);
       const at = now();
       let finished = null;
+      let checking = null;
       update(root, (g) => {
         const next = markDone(g, nodeId, at);
         const before = g.nodes.find((n) => n.id === nodeId);
-        finished = next !== g && before?.kind === "thread" ? { thread: before, from: before.status } : null;
-        if (summary === void 0) return next;
-        if (next === g) throw new GraphError(`"${nodeId}" is already done; give --summary with the first done`);
-        writeSummary(root, nodeId, summary);
+        if (before?.kind !== "thread") return next;
+        if (next === g) {
+          if (summary !== void 0) throw new GraphError(`"${nodeId}" is already done; give --summary with the first done`);
+          return g;
+        }
+        if (before.status === "checking") throw new GraphError(`"${nodeId}" is being checked by another atree done; wait for it to finish`);
+        if (gated) {
+          checking = { thread: before, from: before.status };
+          return replaceNode(g, { ...before, status: "checking", updated_at: at });
+        }
+        finished = { thread: before, from: before.status };
+        if (summary !== void 0) writeSummary(root, nodeId, summary);
         return next;
       });
+      const toCheck = checking;
+      if (toCheck !== null) {
+        logStatus(root, toCheck.thread, toCheck.from, "checking", at);
+        finished = await check2(root, toCheck.thread, summary);
+      }
       const change = finished;
-      if (change !== null) logStatus(root, change.thread, change.from, "done", at);
+      if (change === null) return;
+      if (toCheck === null) logStatus(root, change.thread, change.from, "done", at);
       try {
         const told = await tellWaiting(root, process.env);
         for (const line of told.lines) console.log(line);
@@ -26159,6 +26342,62 @@ function register3(program3) {
       }
     })
   );
+}
+async function check2(root, thread, summary) {
+  const id = thread.id;
+  let result;
+  try {
+    result = await gate(root, load(root), id, process.env);
+  } catch (err) {
+    backToBuilding(root, id);
+    throw err;
+  }
+  const at = now();
+  if (!result.ok) {
+    backToBuilding(root, id);
+    writeCheck(root, id, { at, ok: false, reason: result.reason, detail: result.detail });
+    appendLog(root, { at, kind: "checked", id, text: `${thread.title} ${FAILED[result.reason]}`, data: { ok: false, reason: result.reason } });
+    throw new GraphError(`"${id}" is not done: ${result.detail}`);
+  }
+  try {
+    update(root, (g) => {
+      const next = markDone(g, id, at);
+      if (summary !== void 0) writeSummary(root, id, summary);
+      return next;
+    });
+  } catch (err) {
+    backToBuilding(root, id);
+    throw err;
+  }
+  writeCheck(root, id, { at, ok: true, merged: result.merged });
+  const graph = load(root);
+  const feature = graph.integration?.branch;
+  if (result.ran.check) appendLog(root, { at, kind: "checked", id, text: `${thread.title} passed the check`, data: { ok: true } });
+  if (result.ran.merge && feature !== void 0) {
+    appendLog(root, { at, kind: "merged", id, text: `${thread.title} merged into ${feature}`, data: { branch: feature, commit: result.merged } });
+    console.log(`merged ${branchFor(id)} into ${feature} at ${result.merged.slice(0, 12)}${result.ran.check ? ", and the check passed" : ""}`);
+  } else if (result.ran.check) {
+    console.log(`the check passed`);
+  }
+  logStatus(root, thread, "checking", "done", at);
+  return { thread, from: "checking" };
+}
+var FAILED = {
+  dirty: "has uncommitted changes",
+  conflict: "conflicts with the feature branch",
+  check: "failed the check"
+};
+function backToBuilding(root, id) {
+  let from = null;
+  const at = now();
+  update(root, (g) => {
+    const n = g.nodes.find((x) => x.id === id);
+    if (n?.kind !== "thread" || n.status !== "checking") return g;
+    from = { thread: n, status: n.status };
+    return replaceNode(g, { ...n, status: "building", updated_at: at });
+  });
+  const change = from;
+  if (change !== null) logStatus(root, change.thread, change.status, "building", at);
 }
 
 // src/commands/plan.ts
@@ -26235,9 +26474,9 @@ function recordSubagent(_root, _id, _event, _at) {
 }
 
 // src/usage.ts
-import { mkdirSync as mkdirSync4, readFileSync as readFileSync3, readdirSync as readdirSync2, renameSync as renameSync2, writeFileSync as writeFileSync2 } from "fs";
-import { dirname as dirname4, join as join5 } from "path";
-var sessionFile = (root, id, sessionId) => join5(root, ".atree", "usage", id, `${sessionId}.json`);
+import { mkdirSync as mkdirSync5, readFileSync as readFileSync3, readdirSync as readdirSync2, renameSync as renameSync2, writeFileSync as writeFileSync2 } from "fs";
+import { dirname as dirname4, join as join6 } from "path";
+var sessionFile = (root, id, sessionId) => join6(root, ".atree", "usage", id, `${sessionId}.json`);
 function readSession(file2) {
   try {
     const parsed = PieceUsage.safeParse(JSON.parse(readFileSync3(file2, "utf8")));
@@ -26247,20 +26486,20 @@ function readSession(file2) {
   }
 }
 function writeSession(file2, usage) {
-  mkdirSync4(dirname4(file2), { recursive: true });
+  mkdirSync5(dirname4(file2), { recursive: true });
   const tmp = `${file2}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync2(tmp, JSON.stringify(usage) + "\n");
   renameSync2(tmp, file2);
 }
 function listSessions(root, id) {
-  const folder = join5(root, ".atree", "usage", id);
+  const folder = join6(root, ".atree", "usage", id);
   let files;
   try {
     files = readdirSync2(folder);
   } catch {
     return [];
   }
-  return files.filter((f) => f.endsWith(".json")).flatMap((f) => readSession(join5(folder, f)) ?? []);
+  return files.filter((f) => f.endsWith(".json")).flatMap((f) => readSession(join6(folder, f)) ?? []);
 }
 var later = (a, b) => Date.parse(a) > Date.parse(b);
 var addTokens = (a, b) => ({
@@ -26331,7 +26570,7 @@ async function recordEvent() {
 }
 
 // src/commands/run.ts
-import { spawn as spawn4 } from "child_process";
+import { spawn as spawn5 } from "child_process";
 import { fileURLToPath as fileURLToPath2 } from "url";
 
 // node_modules/open/index.js
@@ -26979,9 +27218,9 @@ defineLazyProperty(apps, "safari", () => detectPlatformBinary({
 var open_default = open2;
 
 // src/goto.ts
-import { execFile as execFile8, spawn as spawn3 } from "child_process";
-import { accessSync, constants, existsSync as existsSync6 } from "fs";
-import { basename as basename2, delimiter, join as join6 } from "path";
+import { execFile as execFile8, spawn as spawn4 } from "child_process";
+import { accessSync, constants, existsSync as existsSync7 } from "fs";
+import { basename as basename2, delimiter, join as join7 } from "path";
 var GotoRefused = class extends Error {
   constructor(reason, message) {
     super(message);
@@ -27008,12 +27247,12 @@ function viaTmux(piece, facts) {
   if (!w) return null;
   const client = [...facts.clients].sort((a, b) => Number(b.session === w.session) - Number(a.session === w.session) || b.activity - a.activity)[0];
   if (!client) return { attach: ["tmux", "attach", "-t", w.target] };
-  const run2 = [["tmux", "select-window", "-t", w.target]];
-  if (client.session !== w.session) run2.push(["tmux", "switch-client", "-c", client.tty, "-t", `=${w.session}`]);
+  const run3 = [["tmux", "select-window", "-t", w.target]];
+  if (client.session !== w.session) run3.push(["tmux", "switch-client", "-c", client.tty, "-t", `=${w.session}`]);
   const shown = `Showing ${piece.title} in tmux on ${client.tty}.`;
   const win = windowOf(lineage(facts.processes, client.pid), facts.hypr);
-  if (!win) return { run: run2, outcome: { result: "found", note: shown } };
-  return { run: [...run2, win.focus], outcome: { result: "focused", window: "terminal", note: `Focused ${win.app}. ${shown}` } };
+  if (!win) return { run: run3, outcome: { result: "found", note: shown } };
+  return { run: [...run3, win.focus], outcome: { result: "focused", window: "terminal", note: `Focused ${win.app}. ${shown}` } };
 }
 function opensSession(args, sessionId) {
   const words = args.split(/\s+/);
@@ -27040,7 +27279,7 @@ function onPath(file2, path4) {
   return (path4 ?? "").split(delimiter).some((dir2) => {
     if (dir2 === "") return false;
     try {
-      accessSync(join6(dir2, file2), constants.X_OK);
+      accessSync(join7(dir2, file2), constants.X_OK);
       return true;
     } catch {
       return false;
@@ -27107,14 +27346,14 @@ async function findSession(root, id, env) {
   if (!node2) throw new GotoRefused("unknown", `unknown id "${id}"`);
   if (node2.kind === "head") throw new GotoRefused("head", `"${id}" is a head; a head has no session`);
   const wt = worktreePath(root, id);
-  const plan = planGoto({ ...node2, dir: existsSync6(wt) ? wt : root }, await gather(env, root));
+  const plan = planGoto({ ...node2, dir: existsSync7(wt) ? wt : root }, await gather(env, root));
   if (!plan) throw new GotoRefused("no-session", `No session for ${id} yet`);
   return plan;
 }
 var TERMINAL_GRACE_MS = 500;
 function openTerminal(argv, env, cwd) {
   return new Promise((resolve7) => {
-    const child = spawn3(argv[0], argv.slice(1), { cwd, env: cleanEnv(env), detached: true, stdio: "ignore" });
+    const child = spawn4(argv[0], argv.slice(1), { cwd, env: cleanEnv(env), detached: true, stdio: "ignore" });
     const timer = setTimeout(() => {
       child.unref();
       resolve7(true);
@@ -27170,7 +27409,7 @@ function planCommands(plan) {
 // src/server.ts
 import { createReadStream, statSync as statSync2 } from "fs";
 import { createServer } from "http";
-import { extname as extname2, join as join13, resolve as resolve6, sep as sep4 } from "path";
+import { extname as extname2, join as join14, resolve as resolve6, sep as sep4 } from "path";
 
 // node_modules/chokidar/index.js
 import { EventEmitter as EventEmitter2 } from "events";
@@ -29860,11 +30099,11 @@ var ObservationEngine = class {
       const rootParentCloser = depth === 0 && !target ? this.watchRootParent(dir2, wh) : void 0;
       closer = this.subscribePath(dir2, reconcile, stats.isDirectory() ? stats : void 0, true, target ? sp5.join(dir2, target) : dir2);
       if (target && targetPath && closer) {
-        const check2 = recoveryTrigger(sp5.resolve(dir2));
+        const check3 = recoveryTrigger(sp5.resolve(dir2));
         await this.fsw.reconciliation.enqueue(targetPath, async () => {
           if (this.fsw.tree.getDirectory(dir2).has(target))
             return;
-          await reconcile(targetPath, void 0, check2);
+          await reconcile(targetPath, void 0, check3);
         }, targetPath);
       }
       if (!target) {
@@ -30802,7 +31041,7 @@ function servedFile(webDir, target) {
   if (target !== webDir && !target.startsWith(webDir + sep4)) return null;
   if (statSync2(target, { throwIfNoEntry: false })?.isFile()) return target;
   const isPagePath = extname2(target) === "";
-  return isPagePath ? join13(webDir, "index.html") : null;
+  return isPagePath ? join14(webDir, "index.html") : null;
 }
 async function startServer(opts) {
   const { root, port } = opts;
@@ -30824,9 +31063,9 @@ data: ${JSON.stringify(entry)}
 
 `);
   let logOffset = logSize(root);
-  const graphFile2 = join13(root, ".atree", "graph.json");
-  const logFile2 = join13(root, ".atree", "log.jsonl");
-  const watcher = watch(join13(root, ".atree"), { ignoreInitial: true, depth: 1 });
+  const graphFile2 = join14(root, ".atree", "graph.json");
+  const logFile2 = join14(root, ".atree", "log.jsonl");
+  const watcher = watch(join14(root, ".atree"), { ignoreInitial: true, depth: 1 });
   watcher.on("all", (event, path4) => {
     const id = activityId(root, resolve6(path4));
     if (id !== null) return activityChanged(id, event === "unlink");
@@ -31094,7 +31333,7 @@ async function openViewer() {
       throw new Error(`ports ${base}-${base + PORT_TRIES - 1} are all in use; set ATREE_PORT to a free port`);
     }
     port = free.port;
-    spawn4(process.execPath, [fileURLToPath2(import.meta.url), "serve"], {
+    spawn5(process.execPath, [fileURLToPath2(import.meta.url), "serve"], {
       cwd: root,
       detached: true,
       stdio: "ignore",

@@ -57,11 +57,14 @@ async function registerOpen(ctx) {
 
 // src/plugin/shell.ts
 import { delimiter } from "path";
+var DONE_TIMEOUT_MS = 30 * 6e4;
+var runsDone = (command) => /^\s*atree\s+done(\s|$)/.test(command);
 async function hookShell(ctx, bin, model) {
   await ctx.shell.hook("create.before", (e) => {
     const path = e.env.PATH ?? process.env.PATH ?? "";
     if (!path.split(delimiter).includes(bin)) e.env.PATH = path === "" ? bin : `${bin}${delimiter}${path}`;
     if (model !== void 0 && !e.env.ATREE_MODEL) e.env.ATREE_MODEL = model;
+    if (e.command !== void 0 && runsDone(e.command) && (e.timeout === void 0 || e.timeout < DONE_TIMEOUT_MS)) e.timeout = DONE_TIMEOUT_MS;
   });
 }
 

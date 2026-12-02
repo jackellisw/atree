@@ -14,13 +14,14 @@ export const runsDone = (command: string): boolean => /^\s*atree\s+done(\s|$)/.t
 
 /**
  * Puts the plugin's `atree` on PATH for the agent's shell, passes on the plugin's `model` option as ATREE_MODEL, and
- * raises the time limit of `atree done` to 30 minutes.
+ * raises the time limit of `atree done` to 30 minutes. `extra` is set on the env too, such as ATREE_NOTIFY=0.
  */
-export async function hookShell(ctx: ShellContext, bin: string, model: string | undefined): Promise<void> {
+export async function hookShell(ctx: ShellContext, bin: string, model: string | undefined, extra: Record<string, string> = {}): Promise<void> {
   await ctx.shell.hook("create.before", (e) => {
     const path = e.env.PATH ?? process.env.PATH ?? "";
     if (!path.split(delimiter).includes(bin)) e.env.PATH = path === "" ? bin : `${bin}${delimiter}${path}`;
     if (model !== undefined && !e.env.ATREE_MODEL) e.env.ATREE_MODEL = model;
+    Object.assign(e.env, extra);
     if (e.command !== undefined && runsDone(e.command) && (e.timeout === undefined || e.timeout < DONE_TIMEOUT_MS)) e.timeout = DONE_TIMEOUT_MS;
   });
 }

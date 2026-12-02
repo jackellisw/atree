@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { notifyEnv } from "../notify.js";
 import type { Context } from "./index.js";
 import { obj, str } from "./translate.js";
 
@@ -54,9 +55,11 @@ async function running(ctx: Context, sessionID: string): Promise<{ running: bool
   return { running: busy !== undefined && (idle === undefined || busy > idle), stamp: updated };
 }
 
-function markStopped(atree: string, root: string, piece: Held): Promise<void> {
+function markStopped(atree: string, root: string, piece: Held, env: Record<string, string>): Promise<void> {
   return new Promise((resolve) =>
-    execFile("node", [atree, "reconcile", piece.id, piece.session], { cwd: root, timeout: RECONCILE_TIMEOUT_MS }, () => resolve()),
+    execFile("node", [atree, "reconcile", piece.id, piece.session], { cwd: root, env: { ...process.env, ...env }, timeout: RECONCILE_TIMEOUT_MS }, () =>
+      resolve(),
+    ),
   );
 }
 
@@ -77,7 +80,7 @@ export async function reconcile(ctx: Context, atree: string, root: string): Prom
         const state = await running(ctx, piece.session);
         if (state === null || state.running) return;
         // `atree reconcile` checks the piece again under the graph's lock, so only the message needs a claim.
-        if (!plan.autopilot) return await markStopped(atree, root, piece);
+        if (!plan.autopilot) return await markStopped(atree, root, piece, notifyEnv(ctx.options));
         const key = `reconciled:${piece.session}`;
         if ((await ctx.storage.get(key)) === state.stamp) return;
         await ctx.storage.set(key, state.stamp);

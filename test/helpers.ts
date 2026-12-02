@@ -9,12 +9,12 @@ import { fileURLToPath } from "node:url";
 export const CLI = fileURLToPath(new URL("../dist/cli.js", import.meta.url));
 
 /**
- * A folder of stand-ins that fail for opencode, claude and tmux, first on every test's PATH, so a command a test runs
- * without stubs can never reach the user's OpenCode service, Claude Code or tmux server.
+ * A folder of stand-ins that fail for opencode, claude, tmux and notify-send, first on every test's PATH, so a command a test runs
+ * without stubs can never reach the user's OpenCode service, Claude Code, tmux server or desktop.
  */
 const GUARD = (() => {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), "atree-guard-")));
-  for (const tool of ["opencode", "claude", "tmux"]) {
+  for (const tool of ["opencode", "claude", "tmux", "notify-send"]) {
     const file = join(dir, tool);
     writeFileSync(file, `#!/bin/sh\nprintf '%s\\n' '{"message":"${tool} is not stubbed in this test"}'\necho "HTTP 500" >&2\nexit 1\n`);
     chmodSync(file, 0o755);

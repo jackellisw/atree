@@ -64,7 +64,7 @@ Make every plan change through `atree` commands, so it is logged.
 
 ## How you tell the user
 
-Escalate with `atree ask user "<question>"`. If the decision concerns one piece, that piece turns `needs_you` with the question attached. If it concerns the whole plan, your own session turns `needs_you`. Either way the user gets a desktop notification.
+Escalate with `atree ask user "<question>"`. If the decision concerns one piece, add `--about <piece>`, and that piece turns `needs_you` with the question attached. If it concerns the whole plan, your own session turns `needs_you`. Either way the user gets a desktop notification.
 
 - **Send each decision on its own, as soon as it comes up.** Do not batch decisions or hold them back.
 - **Write each ask so the user can decide from it alone:**

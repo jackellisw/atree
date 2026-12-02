@@ -1,0 +1,201 @@
+/* The timeline is a strip under the plan; its list opens above the strip and scrolls on its own. */
+.timeline {
+  flex: none;
+  border-top: 1px solid var(--rule);
+  background: var(--canvas);
+}
+
+/* Scrubbed back: the strip stands out, so the plan above is not taken for the live one. */
+.timeline.is-scrubbed .timeline__bar {
+  background: var(--raised);
+  box-shadow: inset 0 2px 0 var(--dusty-taupe);
+}
+
+.timeline__bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 16px;
+}
+
+.timeline__toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px 2px 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--title);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.timeline__toggle:hover {
+  border-color: var(--outline);
+}
+
+.timeline__toggle svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.timeline__count {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.timeline__scrub {
+  display: flex;
+  flex: 1 1 200px;
+  min-width: 120px;
+}
+
+.timeline__scrub input {
+  width: 100%;
+  accent-color: var(--dusty-taupe);
+  cursor: pointer;
+}
+
+.timeline__position {
+  flex: 0 1 34%;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.is-scrubbed .timeline__position {
+  color: var(--title);
+  font-weight: 600;
+}
+
+.timeline__live {
+  padding: 3px 10px;
+  border: 1px solid var(--outline);
+  border-radius: 4px;
+  background: var(--raised);
+  color: var(--title);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.timeline__live:disabled {
+  border-color: transparent;
+  background: none;
+  color: var(--quiet);
+  font-weight: 400;
+  cursor: default;
+}
+
+.timeline__panel {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 16px 8px;
+}
+
+.timeline__filter {
+  align-self: flex-start;
+}
+
+.timeline__list {
+  max-height: min(240px, 30vh);
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+}
+
+.timeline__entry button {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 4px 10px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.timeline__entry button:hover {
+  background: var(--card);
+}
+
+.timeline__entry.is-later button {
+  color: var(--quiet);
+}
+
+.timeline__entry.is-current button {
+  background: var(--raised);
+  color: var(--title);
+}
+
+.timeline__entry time {
+  flex: none;
+  min-width: 7.5em;
+  color: var(--muted);
+}
+
+.timeline__kind {
+  flex: none;
+  min-width: 5.5em;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.timeline__kind--needs_you,
+.timeline__kind--failed {
+  color: var(--title);
+}
+
+.timeline__kind--failed {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--alarm);
+}
+
+.timeline__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.timeline__empty {
+  padding: 6px 10px;
+  color: var(--quiet);
+}
+
+.timeline__past {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--dusty-taupe);
+  color: var(--black);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.timeline__scrub input:disabled {
+  cursor: default;
+  opacity: 0.4;
+}

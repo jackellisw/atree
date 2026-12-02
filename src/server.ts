@@ -6,6 +6,7 @@ import { GotoRefused, type Refusal, goto } from "./goto.js";
 import { setAutopilot } from "./autopilot.js";
 import { launch } from "./launch.js";
 import { pump } from "./queue.js";
+import { type HomePlan, homePlans } from "./registry.js";
 import {
   type Activity,
   type ActivityMessage,
@@ -243,6 +244,12 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     return json(res, 200, store.readLog(root, since === null ? {} : { since }) satisfies LogEntry[]);
   };
 
+  /** Every plan on the machine, for the home view. It names other repos and what their sessions said, so it is read like a piece's own files. */
+  const plans = (req: IncomingMessage, res: ServerResponse) => {
+    if (!ownHost(req, port)) return json(res, 403, { error: "only the viewer's own page, at 127.0.0.1 or localhost, can read this" });
+    void homePlans(process.env).then((body: HomePlan[]) => json(res, 200, body));
+  };
+
   const notes = (res: ServerResponse, id: NodeId) =>
     json(res, 200, { brief: store.readBrief(root, id), summary: store.readSummary(root, id) } satisfies Notes);
 
@@ -286,6 +293,7 @@ export async function startServer(opts: { root: string; port: number; webDir: st
     if (pathname === "/events") return events(req, res);
     if (pathname === "/log") return log(req, res, searchParams.get("since"));
     if (pathname === "/usage") return usage(res);
+    if (pathname === "/plans") return plans(req, res);
     if (pathname.startsWith("/subagents/")) return pieceRoute(req, res, pathname.slice("/subagents/".length), (id) => subagents(res, id));
     if (pathname.startsWith("/notes/")) return pieceRoute(req, res, pathname.slice("/notes/".length), (id) => notes(res, id));
     if (pathname.startsWith("/transcript/")) return pieceRoute(req, res, pathname.slice("/transcript/".length), (id) => void transcript(res, id));

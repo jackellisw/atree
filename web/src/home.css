@@ -1,0 +1,116 @@
+/* /home: every plan on the machine, one card each. */
+.home {
+  max-width: 960px;
+  margin: 0 auto;
+  padding: 28px 24px 48px;
+  overflow-y: auto;
+  height: 100%;
+}
+
+.home__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 16px;
+  margin-bottom: 20px;
+}
+
+.home__header h1 {
+  color: var(--title);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.home__summary,
+.home__empty {
+  color: var(--muted);
+}
+
+.home__plans {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.home-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--outline);
+  border-radius: 8px;
+  background: var(--card);
+}
+
+.home-plan--needs {
+  border-color: var(--title);
+}
+
+.home-plan__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+}
+
+.home-plan__feature {
+  color: var(--title);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.home-plan__feature a {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--outline);
+  text-underline-offset: 3px;
+}
+
+.home-plan__feature a:hover {
+  text-decoration-color: var(--title);
+}
+
+.home-plan__repo {
+  color: var(--ink);
+}
+
+.home-plan__when {
+  margin-left: auto;
+  color: var(--quiet);
+  font-size: 12px;
+}
+
+.home-plan__tally {
+  margin: 0;
+}
+
+.home-plan__needs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.home-plan__needs .chip {
+  max-width: 100%;
+  color: var(--title);
+  text-decoration: none;
+}
+
+.home-plan__needs .doing {
+  grid-column: 2 / -1;
+  max-width: 60ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-plan__off {
+  color: var(--muted);
+  font-size: 12px;
+}

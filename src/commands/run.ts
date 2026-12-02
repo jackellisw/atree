@@ -6,6 +6,7 @@ import { z } from "zod";
 import { findSession, goto, planCommands } from "../goto.js";
 import { launch } from "../launch.js";
 import { queueBuilds, unqueueBuild } from "../queue.js";
+import { touch } from "../registry.js";
 import { GraphError, OpenIn, parseNodeId } from "../schema.js";
 import { DEFAULT_PORT, serverPort, serverUrl, startServer } from "../server.js";
 import * as store from "../store.js";
@@ -102,6 +103,7 @@ export function register(program: Command): void {
       command(async () => {
         const root = repo();
         const url = await startServer({ root, port: serverPort(), webDir: fileURLToPath(new URL("./web/", import.meta.url)) });
+        await touch(root, { port: serverPort() });
         console.log(`atree: serving ${root} at ${url}`);
       }),
     );

@@ -3,6 +3,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { worktreePath } from "./hooks.js";
 import { excludeWorktrees, git, pieceBase } from "./integration.js";
+import { touch } from "./registry.js";
 import { cleanEnv, createSession, deleteSession, prompt } from "./opencode.js";
 import { type Graph, GraphError, type NodeId, SessionId, type Thread, blockers, isReady, replaceNode, upstream } from "./schema.js";
 import * as store from "./store.js";
@@ -116,6 +117,7 @@ export async function start(root: string, plan: Launch, env: NodeJS.ProcessEnv, 
     store.logStatus(root, started, "queued", "building", at);
     store.appendLog(root, { at, kind: "started", id, text: `Started ${started.title}${note}`, data: { session_id: sessionId, mode: plan.mode } });
   }
+  await touch(root, { env });
   if (plan.mode === "build") return `atree: started ${id}${note} in the background (session ${sessionId}); see it with atree goto ${id}`;
   const where = await openWindow(id, dir, sessionId, env);
   return `atree: started ${id}${note} (session ${sessionId}); ${where}`;
